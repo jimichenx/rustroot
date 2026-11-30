@@ -17,7 +17,7 @@ const t = isEn
 			desc: 'On the left, stack frame main. The binding user: User is marked partially moved and cannot be used as a whole value (E0382). Inside it, user.name is a dashed slot marked moved out, and user.age is a solid slot still holding 7: u32. Below the struct, name: String holds ptr, len 6, and cap 6. A solid arrow labeled move ownership runs from user.name down to name. On the right, the heap holds one buffer, Ferris, 6 bytes. A solid arrow runs from name to that buffer; name now frees it. When user leaves scope, only remaining unmoved fields are dropped.',
 			stack: 'stack frame · main',
 			heap: 'heap',
-			partial: 'partially moved · cannot use whole · E0382',
+			partial: 'partially moved · E0382 on whole',
 			moved: 'moved out (cannot read · E0382)',
 			alive: 'not moved (still usable)',
 			move: 'move ownership',

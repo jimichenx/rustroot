@@ -1,0 +1,133 @@
+---
+title: "模式匹配全景：出现位置与解构语法速查"
+description: 汇总模式匹配在六类语法位置的可反驳性分界、字面量区间与结构体切片等解构写法，以及通配符不移动、匹配守卫与 @ 绑定的规则。
+share: "模式按形状拆解各类数据，单独的 `_` 只核对形状而不移动值。"
+draft: true
+sidebar:
+  label: 模式匹配全景
+  order: 4
+  badge:
+    text: 草稿
+    variant: caution
+---
+
+import { Code } from '@astrojs/starlight/components';
+import patternPlaces from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-places.rs?raw';
+import patternShapes from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-shapes.rs?raw';
+import patternModifiers from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs?raw';
+
+> **关联主线**：本页是[模式匹配与穷尽性检查](/types/pattern-matching/)的配套语法速查。主线已经厘清了可反驳与不可反驳模式的分界、穷尽性检查（`E0004`）以及模式绑定中的移动与借用规则；本页横向汇总模式在六类语法位置的分布、复合结构的拆解写法，以及通配符 `_`、匹配守卫与 `@` 绑定的细节。
+
+## 一、模式能出现在哪六个位置
+
+在 Rust 中，凡是将一个值拆解并绑定给局部变量的位置，底层走的都是同一套模式语法。按编译器是否要求模式必然匹配成功，六处常见位置分为两组：
+
+| 模式类别 | 语法位置 | 典型写法 | 失配时的行为 |
+| --- | --- | --- | --- |
+| **不可反驳模式**<br />（必然匹配成功） | `let` 局部变量声明 | `let (x, y) = pair;` | 若写可反驳模式，编译期报 `E0005` |
+| 同上 | 函数与闭包形参 | `fn rect_area((w, h): (u32, u32))` | 同上 |
+| 同上 | `for` 循环头 | `for (idx, item) in iter.enumerate()` | 同上 |
+| **可反驳模式**<br />（允许匹配失败） | `match` 分支 | `match role { Role::Guest => ... }` | 须覆盖全部可能性（否则报 `E0004`） |
+| 同上 | `if let` / `while let` | `while let Some(step) = stack.pop()` | 未命中时跳过代码块或终止循环 |
+| 同上 | `let ... else` | `let Some(id) = input else { return; };` | 未命中时进入 `else` 发散退出 |
+
+除主线演示过的 `let`、`match`、`if let` 与 `let else` 外，下面这段程序集中展示了**函数形参解构**、**`for` 循环头解构**与 **`while let` 条件循环**：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-places.rs</code></small>
+<Code code={patternPlaces} lang="rust" />
+
+<small class="code-source">运行输出</small>
+```text
+area = 20
+#0: 8080
+#1: 9090
+pop: codegen
+pop: check
+pop: parse
+```
+
+- **函数形参解构**：`fn rect_area((w, h): (u32, u32))` 在接收元组参数的同时直接拆出 `w` 与 `h`，省去函数体内的 `.0`、`.1` 访问（闭包参数同样支持写 `|(k, v)| ...`）；
+- **`while let` 循环**：只要右侧 `stack.pop()` 返回 `Some(step)`，就提取载荷执行循环体；一旦栈排空返回 `None`，模式失配，循环自动结束。
+
+## 二、模式能拆解哪些目标形状
+
+无论是标量、复合类型还是连续内存切片，都可以按构造形状逆向拆开，且支持任意层级的嵌套组合。
+
+### 1. 字面量、多选或（`|`）与闭区间（`..=`）
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code>（节选）</small>
+<Code code={patternShapes} lang="rust" anchor="literal_and_range" />
+
+- **多模式或（`|`）**：`200 | 204` 表示命中任意一侧即进入同一分支。若 `|` 两侧包含变量绑定（如 `Err(Io(e)) | Err(Net(e))`），两侧必须绑定同名且同类型的变量；
+- **闭区间（`..=`）**：仅支持整数与 `char` 字面量（如 `400..=499`、`'a'..='z'`），包含左右两个端点。
+
+### 2. 元组、结构体与多层嵌套解构
+
+当枚举变体内部装着结构体或元组时，不需要分多层 `match` 逐级剥开，可以直接在一个模式里写到底：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code>（节选）</small>
+<Code code={patternShapes} lang="rust" anchor="nested_struct" />
+
+- **内联字面量过滤与字段重命名**：第一条分支 `Event::Click(Point { x: px, y: 0 })` 同时完成了三件事——核对外层变体为 `Click`、要求内部字段 `y` 等于 `0`、并将字段 `x` 重命名绑定为局部变量 `px`；
+- **忽略剩余字段（`..`）**：第二条分支 `Point { y, .. }` 只提取同名字段 `y`，用 `..` 略去其余不关心的字段。
+
+### 3. 数组与切片模式
+
+定长数组 `[T; N]` 与动态长度切片 `&[T]`（见[切片与胖指针](/types/slices/)）支持直接按元素位置与首尾结构匹配，在解析命令行参数或二进制协议头时非常紧凑：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code>（节选）</small>
+<Code code={patternShapes} lang="rust" anchor="slice_pattern" />
+
+对于编译期长度未知的切片 `&[&str]`，编译器会核对所有可能的长度：`[]` 匹配空切片，`[only]` 匹配单元素切片，而 `[first, .., last]` 匹配**至少包含两个元素**的切片（中间的 `..` 可跳过零个或多个元素，一个切片模式中最多只能出现一次 `..`）。
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code></small>
+<Code code={patternShapes} lang="rust" collapse={10} />
+
+<small class="code-source">运行输出</small>
+```text
+204 -> success, 404 -> client error
+on x-axis at 12
+off axis, y = 8
+quit
+no args
+help mode
+single: version
+span: build -> app
+```
+
+## 三、三个高频修饰符：`_`、匹配守卫与 `@` 绑定
+
+阅读开源库或审查生成代码时，还会频繁遇到三项控制绑定与条件过滤的修饰符。
+
+### 1. 单独的 `_` 与 `_name` 的所有权差异
+
+都是忽略不用的值，单写一个下划线 `_` 与写带名字的 `_s` 在所有权行为上截然不同：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs</code>（节选）</small>
+<Code code={patternModifiers} lang="rust" anchor="underscore_move" />
+
+<span class="rr-keypoint">单独的通配符 `_` 完全不产生变量绑定，因此即便按值匹配 `ticket`，也不会移走内部的 `String`；而 `_s` 依然是真实的变量绑定（仅关闭未使用变量警告），按值匹配时会立即触发移动。</span>取消源码中 `if let Some(_s) = ticket` 一段的注释后，后续打印 `ticket` 会报 `error[E0382]`（部分移动失效）。
+
+### 2. 匹配守卫（`if` 条件）与 `@` 绑定
+
+当结构形状本身不足以表达筛选条件，或者既想核对区间/子模式又想拿到原值时，使用**匹配守卫（Match Guard）**与 **`@` 绑定**：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs</code>（节选）</small>
+<Code code={patternModifiers} lang="rust" anchor="guard_and_at" />
+
+- **`@` 绑定（测试模式的同时保留值）**：`(code @ 400..=499, _)` 先核对状态码是否落在 `400..=499` 区间内，命中后将该具体数值绑定给变量 `code`；在切片模式 `[b'P', rest @ ..]` 中，则核对首字节为 `'P'`，同时把剩余子切片 `&[u8]` 绑定给 `rest`。
+- **匹配守卫（模式后追加 `if 布尔表达式`）**：`(200, body) if body.len() > 4` 在结构匹配成功后继续检查运行时条件。由于编译器无法静态证明任意 `if` 表达式恒为真，**带守卫的分支不会单独计入该模式的穷尽覆盖**——因此下方仍需保留无守卫的 `(200, _)` 或兜底分支。
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs</code></small>
+<Code code={patternModifiers} lang="rust" collapse={10} />
+
+<small class="code-source">运行输出</small>
+```text
+has ticket
+still valid: Some("T-1024")
+client err: 403
+large ok: 11B
+small ok
+code 100, payload = 3B
+other: 100
+```

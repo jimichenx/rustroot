@@ -1,0 +1,140 @@
+---
+title: "Errors as values: Result<T, E> and the ? operator"
+description: Contrast unchecked exceptions with value-based error modeling, declare success and failure in return signatures via Result<T, E>, and desugar suffix ? into its equivalent early-return match.
+share: "`Result<T, E>` puts success and failure into the return type; `?` unwraps `Ok` or returns `Err` early."
+sidebar:
+  label: Result and the ? operator
+  order: 4
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import parse from '../../../../../../../examples/types/result-and-panic/src/bin/parse.rs?raw';
+import propagateMatch from '../../../../../../../examples/types/result-and-panic/src/bin/propagate-match.rs?raw';
+import propagateQuestion from '../../../../../../../examples/types/result-and-panic/src/bin/propagate-question.rs?raw';
+import mixedErrors from '../../../../../../../examples/types/result-and-panic/src/bin/mixed-errors.rs?raw';
+
+`Option<T>` handles lookups where absence needs no explanation (`Some(T)` vs. `None`). When parsing `"forty-two"`, opening a config file, or dialing a socket fails, callers also need **the specific failure cause**—invalid digit, missing file, or permission denied.
+
+## Why Rust does not use `try / catch` exceptions
+
+Java, Python, and C++ report failures by throwing exceptions: the signature claims to return `int`, while errors abort normal return flow and unwind the call stack looking for a `try / catch` handler:
+
+```java
+int n = Integer.parseInt(input);
+```
+
+Measured by the same standard we applied to `null`, exception mechanisms get caught between two bad trade-offs:
+
+1. **Unchecked exceptions hide failure paths**: `Integer.parseInt(String s)` advertises `int`, concealing `NumberFormatException` from the signature so any call line can jump out of local control flow without a compiler check.
+2. **Checked exceptions split into a second grammar channel**: Java's `throws IOException` records failure in the signature, yet lives outside the return type—clashing with generic higher-order functions and collections until frameworks routinely wrap everything back into unchecked exceptions.
+
+Because "succeeded with `T`" and "failed with reason `E`" are two mutually exclusive outcomes of one call, Rust models both directly inside the ordinary return type.
+
+## Declaring outcomes with `Result<T, E>`
+
+The standard library defines the two-parameter sum type **`Result<T, E>`** (imported alongside **`Ok`** and **`Err`** in the prelude):
+
+```rust
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+```
+
+- Operations producing a value on success return `Result<i32, ParseIntError>`.
+- Side-effecting operations that carry no business payload on success combine `Result` with the 0-byte unit type `()` ([Tuples, functions, and expressions](/types/functions-and-expressions/)) as **`Result<(), std::io::Error>`**—returning `Ok(())` on success and `Err(e)` on failure.
+
+Inspect both arms when parsing integers:
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/parse.rs</code></small>
+<Code code={parse} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+42: 42
+forty-two: invalid digit found in string
+```
+
+`text.parse::<i32>()` returns `Result<i32, ParseIntError>`: `"42"` yields `Ok(42)`, `"forty-two"` yields `Err(e)` carrying the parse failure, and callers cannot use the result as an `i32` until they unpack it.
+
+<Aside type="caution" title="#[must_use] warns against silently dropping errors">
+What if a caller invokes a function returning `Result<(), io::Error>` and ignores the return value? The standard library marks `Result` with **`#[must_use]`**: writing a bare `text.parse::<i32>();` statement triggers `warning: unused Result that must be used`.
+</Aside>
+
+## Propagating errors with suffix `?`
+
+Intermediate functions rarely recover from I/O or parse errors themselves; instead, they forward failures to their caller. Parsing two strings into a port pair `(u16, u16)` with manual `match` blocks repeats four lines per step:
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/propagate-match.rs</code></small>
+<Code code={propagateMatch} lang="rust" />
+
+Running `propagate-match.rs` prints `Ok((80, 443))` and `Err(ParseIntError { kind: InvalidDigit })`. Every step unwraps `Ok(n)` or executes `return Err(e)`.
+
+To eliminate that boilerplate while preserving left-to-right method chaining (unlike the deprecated prefix `try!(...)` macro), Rust provides the **suffix `?` operator**:
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/propagate-question.rs</code> (excerpt)</small>
+<Code code={propagateQuestion} lang="rust" anchor="parse_pair" />
+
+### Equivalent `match` expansion of `?`
+
+<span class="rr-keypoint">Suffix `?` is not hidden stack-unwinding exception control flow—on `Result`, its short-circuiting behavior matches this early-return `match`</span> (lowered internally through a unified try trait protocol):
+
+```rust
+let x = match a.parse::<u16>() {
+    Ok(n) => n,
+    Err(e) => return Err(From::from(e)),
+};
+```
+
+On `Ok(n)`, evaluation extracts `n` into `x` and continues; on `Err(e)`, the enclosing function returns `Err(...)` immediately.
+
+### Chaining `?` across `Option`
+
+Inside a function returning `Option<...>`, suffix `?` works on `Option` values the exact same way—unwrapping `Some(v)` to continue chaining (paired cleanly with `.as_ref()`), or executing `return None;` on `None`:
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/propagate-question.rs</code> (excerpt)</small>
+<Code code={propagateQuestion} lang="rust" anchor="user_city" />
+
+Expand the full source and verify both outputs:
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/propagate-question.rs</code></small>
+<Code code={propagateQuestion} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+Ok((80, 443))
+Err(ParseIntError { kind: InvalidDigit })
+city = Some("Shanghai")
+```
+
+## Two return-signature rules on `?`
+
+Because `expr?` expands to `return Err(...)` or `return None;` inside the current function, the enclosing function's return signature governs where `?` is legal:
+
+### 1. Compatible outer carrier
+
+Using `?` inside a function returning `()` or `u16` (such as a default `fn main()`) fails with `error[E0277]` (`the ? operator can only be used in a function that returns Result or Option`). Likewise, `?` does not mix `Option` and `Result` implicitly—convert an `Option` with `.ok_or(err)?` before propagating inside a `Result`-returning function.
+
+### 2. Convertible error types
+
+Suppose a function calls `std::fs::read_to_string` (`io::Error`) followed by `.parse()` (`ParseIntError`), while declaring `-> Result<i32, ParseIntError>`:
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/mixed-errors.rs</code></small>
+<Code code={mixedErrors} lang="rust" />
+
+Uncommenting line 5 (`// let input = std::fs::read_to_string(input)?;`) fails with `error[E0277]`:
+
+<small class="code-source">Compiler output (after uncommenting line 5 in mixed-errors.rs)</small>
+```text
+error[E0277]: `?` couldn't convert the error to `ParseIntError`
+ --> types/result-and-panic/src/bin/mixed-errors.rs:5:47
+  |
+4 | fn read_number(input: &str) -> Result<i32, ParseIntError> {
+  |                                -------------------------- expected `ParseIntError` because of this
+5 |     let input = std::fs::read_to_string(input)?;
+  |                 ------------------------------^ the trait `From<std::io::Error>` is not implemented for `ParseIntError`
+```
+
+Notice `From::from(e)` in the expansion above: because the standard library defines no automatic conversion from `io::Error` into `ParseIntError`, `?` refuses to conflate them. Designing unified domain error enums and implementing `From` so `?` converts across error types automatically is unpacked in [From, Into, and blanket implementations](/abstraction/conversions-and-from/).
+
+`Option<T>` and `Result<T, E>` put recoverable absence and failure straight into return types; the final section of this part draws the boundary against unrecoverable bugs that call for `panic!`.

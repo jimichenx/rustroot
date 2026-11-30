@@ -258,16 +258,24 @@ starlight-toc {
 	line-height: 1.55;
 }
 
-/* 右栏目录下面的公众号码。收起时和列表一起藏进窄轨，不在 3.25rem 里硬塞。 */
+/* 右栏目录下面先放交流群，再放公众号。收起时和列表一起藏进窄轨，不在 3.25rem 里硬塞。 */
 .rr-toc-wechat {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	gap: 0.55rem;
+	gap: 2.25rem;
 	margin-top: 1.15rem;
 	padding-top: 0.9rem;
 	border-top: 1px solid var(--sl-color-gray-5);
 	text-align: center;
+}
+
+.rr-toc-wechat-block {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.55rem;
+	width: 100%;
 }
 
 .rr-toc-wechat img {
@@ -280,7 +288,6 @@ starlight-toc {
 .rr-toc-wechat img.is-group {
 	width: 7.25rem;
 	height: 7.25rem;
-	margin-top: 0.85rem;
 }
 
 .rr-toc-wechat p {

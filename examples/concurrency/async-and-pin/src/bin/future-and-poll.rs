@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 // ANCHOR: custom_future
-// 手写一个实现标准库 Future 契约的状态机：模拟一次异步网络查询
+// Hand-written Future for one simulated query.
 struct QueryUserFuture {
     username: String,
     io_completed: bool,
@@ -61,7 +61,7 @@ async fn fetch_user_profile(username: &str) -> String {
 // ANCHOR_END: async_fn_caller
 
 // ANCHOR: mini_executor
-// 实现标准库 Wake 契约：当 waker.wake() 被调用时，将就绪标记设为 true
+// impl Wake: waker.wake() sets the ready flag.
 struct TaskReadySignal {
     is_ready: AtomicBool,
 }

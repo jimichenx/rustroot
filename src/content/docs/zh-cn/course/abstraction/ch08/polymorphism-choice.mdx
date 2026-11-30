@@ -1,6 +1,6 @@
 ---
 title: "没有 class 和 extends，如何组织代码与选型多态？"
-description: 拆开传统面向对象 class 的三合一耦合结构，用结构体组合与 Trait 契约替代继承树，确立「闭合集合用 enum、开放集合用泛型或 dyn Trait」的架构选型判据。
+description: 拆开传统面向对象 class 的三合一耦合结构，用结构体组合与 Trait 替代继承树，确立「闭合集合用 enum、开放集合用泛型或 dyn Trait」的架构选型判据。
 share: "结构体组合管复用。变体固定选 `enum`，向外部开放扩展才选泛型或 `dyn Trait`。"
 sidebar:
   label: 多态架构选型与 OOP 对照
@@ -15,7 +15,7 @@ import closedVsOpen from '../../../../../../../examples/types/traits/src/bin/clo
 
 ## 拆开传统 `class` 的三合一结构
 
-传统面向对象语言中的 `class` 将三件职责耦合在同一个语法单元内：① 定义数据的物理内存布局；② 挂载该类型的固有方法；③ 绑定类继承树与多态契约（`extends Base implements Drawable`）。有时业务只想复用父类的两个字段，却不得不通过 `extends` 连带引入整条继承链、对象头与虚表耦合。
+传统面向对象语言中的 `class` 将三件职责耦合在同一个语法单元内：① 定义数据的物理内存布局；② 挂载该类型的固有方法；③ 绑定类继承树与多态行为（`extends Base implements Drawable`）。有时业务只想复用父类的两个字段，却不得不通过 `extends` 连带引入整条继承链、对象头与虚表耦合。
 
 Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨语言细节对照见附录「[没有 `class` 的对象感](/appendix/comparisons/oop/)」）：
 
@@ -23,7 +23,7 @@ Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨
 
 - **定义物理内存布局 → `struct` 或 `enum`**：只决定栈/堆字节如何排列，不附带隐藏对象头或虚表；
 - **复用字段与内部逻辑 → 结构体组合（Composition）**：若 `AdminUser` 与 `NormalUser` 都需要基础账号字段，直接定义 `struct AccountCore { id: u64, email: String }` 并作为普通字段内嵌进 `AdminUser { core: AccountCore, role_level: u8 }`，内存连续平铺；
-- **承诺跨类型多态契约 → 按需实现 `Trait`**：不需要多态的类型不承担任何虚表成本；需要时再通过 `<T: Trait>` 或 `dyn Trait` 接入。
+- **承诺跨类型多态行为 → 按需实现 Trait**：不需要多态的类型不承担任何虚表成本；需要时再通过 `<T: Trait>` 或 `dyn Trait` 接入。
 
 ## 多态选型判据：闭合集合与开放集合
 
@@ -47,7 +47,7 @@ Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/closed-vs-open.rs</code>（节选）</small>
 <Code code={closedVsOpen} lang="rust" anchor="open_trait" />
 
-在开放集合内部，再按是否需要混装或运行期擦除二选一：同质单类型调用（如通用矩阵运算）优先选静态泛型 **`<T: Notifier>`** 以保留编译期内联；确需把不同实现混装进同一列表（如 `&[&dyn Notifier]` 或 GUI 插件容器 `Vec<Box<dyn Widget>>`）时，再选动态分发 **`dyn Notifier`**。
+在开放集合内部，再按是否需要混装或运行期擦除二选一：同质单类型调用（如通用矩阵运算）优先选静态泛型 **`<T: Notifier>`** 以保留编译期内联；确需把不同实现混装进同一列表（如 `&[&dyn Notifier]` 或 GUI 插件容器 `Vec<Box<dyn Widget>>`）时，再选动态分发 **`dyn Notifier`**（「新增操作」与「新增数据类型」的双向权衡详见附录「[从「数据 × 操作」矩阵看面向对象、函数式与 Rust 的取舍](/appendix/comparisons/oop-and-fp/)」）。
 
 | 选型方案 | 适用前提 | 新增操作 | 新增数据类型/变体 | 内存与运行期成本 |
 | --- | --- | --- | --- | --- |

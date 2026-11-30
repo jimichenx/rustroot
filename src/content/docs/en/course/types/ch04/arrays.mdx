@@ -1,0 +1,135 @@
+---
+title: "Arrays: [T; N] and compile-time length"
+description: Start from array creation and indexed access, contrast runtime-sized arrays with compile-time [T; N] inline layout, and trace element-driven Copy/move rules alongside E0508 index-move restrictions.
+share: "`[i32; 3]` and `[i32; 4]` are distinct types. Length lives in the type, taking zero header bytes at runtime."
+sidebar:
+  label: Arrays
+  order: 2
+---
+
+import { Code } from '@astrojs/starlight/components';
+import ArrayStackLayout from '../../../../../../components/course/ArrayStackLayout.astro';
+import ArrayIndexMove from '../../../../../../components/course/ArrayIndexMove.astro';
+import arrayBasics from '../../../../../../../examples/types/slices/src/bin/array-basics.rs?raw';
+import arrayCopyMove from '../../../../../../../examples/types/slices/src/bin/array-copy-move.rs?raw';
+import arrayFixedLen from '../../../../../../../examples/types/slices/src/bin/array-fixed-len.rs?raw';
+
+When a program stores a fixed number of homogeneous elements in sequence (months of a quarter, three RGB color channels, or a small lookup table), it uses an **array (`[T; N]`)**.
+
+## Array basics
+
+Run a short program to inspect array creation, indexing, and stack byte width:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/array-basics.rs</code></small>
+<Code code={arrayBasics} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+first: 10, len: 4
+zeros: [0, 0, 0, 0]
+size of [i32; 4]: 16 bytes
+```
+
+Three syntax rules cover everyday array usage:
+
+- **Two literal forms**: list elements explicitly (`[10, 20, 30, 40]`), or repeat an initial value with **`[value; count]`** (`[0; 4]` produces four contiguous zeros, separated by a semicolon `;`).
+- **Type signature `[T; N]`**: element type `T` before the semicolon, compile-time element count `N` after it (`[i32; 4]`, usually inferred on local bindings).
+- **Zero-based indexing and bounds checks**: read via `a[0]`, query element count via `.len()`, and overwrite via `a[1] = 99;` when bound with `let mut a`. If a runtime index falls outside `0..len`, Rust panics immediately instead of silently reading out-of-bounds memory as C would.
+
+## Compile-time length and inline stack layout
+
+In Java or C#, you can size an array from a runtime variable (`int n = readInput(); new int[n];`). Try writing `[0; n]` with a runtime variable in Rust, and compilation fails—**the length `N` in `[T; N]` must be a compile-time constant** (sequences sized or grown at runtime belong to slices `&[T]` and vectors `Vec<T>` in the next two sections).
+
+The last output line above (`size of [i32; 4]: 16 bytes`) shows what that constraint buys. Four 4-byte `i32` values total `4 × 4 = 16` bytes, matching the information-conservation principle from [The two sides of a type](/types/representation-and-constraints/):
+
+- **Java's `new int[4]` lives on the heap**: because `int[]` erases length from the static type to accept any runtime count, the heap object carries a **12-byte object header plus a 4-byte `length` field** alongside the 16 element bytes (plus a reference on the stack), and `a.length` reads memory at runtime.
+- **Rust's `[i32; 4]` sits inline right where it is declared**: exactly **16 bytes** on the stack—no heap allocation, no pointer indirection, and zero runtime bytes spent storing `4`.
+
+Where do `a.len()` and runtime bounds checks get the number `4` if memory does not store it? Length `N` was fed into `[T; N]` as a **compile-time constant parameter** and lives in `[i32; 4]`'s type-table entry, allowing `rustc` to fold `4` straight into the emitted machine instructions.
+
+<ArrayStackLayout />
+
+By the same token, feeding `(i32, 2)` and `(i32, 4)` into `[-; -]` produces **`[i32; 2]`** and **`[i32; 4]`**—**two distinct, incompatible types**.
+
+## Copy, move, and why indexing cannot move out an element
+
+Whether `[T; N]` implements `Copy` follows directly from its element type `T`:
+
+- **When `T: Copy`** (such as `i32`), `[i32; 4]` implements `Copy`; `let b = a;` copies 16 stack bytes bitwise and leaves both arrays usable.
+- **When `T` is not `Copy`** (such as `String`), `[String; 2]` moves as a single unit; `let moved_names = names;` transfers ownership of the entire array and invalidates `names` (`E0382` on reuse).
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/array-copy-move.rs</code> (excerpt)</small>
+<Code code={arrayCopyMove} lang="rust" anchor="copy_vs_move,whole_move" />
+
+What if, instead of moving the whole `[String; 2]`, you write `let first = names[0];` to pull out element `0` alone?
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/array-copy-move.rs</code> (excerpt)</small>
+<Code code={arrayCopyMove} lang="rust" anchor="index_move" />
+
+Uncommenting line 11 (`// let first = names[0];`) fails with `error[E0508]`:
+
+<small class="code-source">Compiler output (after uncommenting line 11 in array-copy-move.rs)</small>
+```text
+error[E0508]: cannot move out of type `[String; 2]`, a non-copy array
+  --> types/slices/src/bin/array-copy-move.rs:11:17
+   |
+11 |     let first = names[0];
+   |                 ^^^^^^^^
+   |                 |
+   |                 cannot move out of here
+   |                 move occurs because `names[_]` has type `String`, which does not implement the `Copy` trait
+   |
+help: consider borrowing here
+   |
+11 |     let first = &names[0];
+   |                 +
+```
+
+Trace why moving the whole array works while moving `names[0]` cannot:
+
+1. `names[0]` names the stack slot of element `0` directly.
+2. Because `String` is not `Copy`, `let first = names[0];` would transfer cleanup duty for slot `0` to `first`, leaving a moved-from hole inside `names` while `names[1]` remains live.
+3. In general code, the index is a runtime expression `names[i]`. When `names` exits scope, a compiler looking only at the static type `[String; 2]` has no way to know which element slots were vacated at runtime and which still require dropping.
+
+<span class="rr-keypoint">Rust forbids moving individual elements out of a non-`Copy` array by index (`arr[i]`).</span> To inspect an element without disturbing ownership, borrow it with `let first_ref = &names[0];`. Expand the full source below to verify all three cases:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/array-copy-move.rs</code></small>
+<Code code={arrayCopyMove} lang="rust" collapse={6} />
+
+<ArrayIndexMove />
+
+## Where fixed-length types hit a wall
+
+Encoding `N` in the type eliminates header overhead, at the price of locking functions to a single length. Because `[i32; 4]` and `[i32; 3]` are distinct types, a helper taking `&[i32; 4]` rejects every other array length:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/array-fixed-len.rs</code></small>
+<Code code={arrayFixedLen} lang="rust" />
+
+Uncommenting line 11 (`// println!("sum3: {}", sum4(&a3));`) triggers a type mismatch:
+
+<small class="code-source">Compiler output (after uncommenting line 11 in array-fixed-len.rs)</small>
+```text
+error[E0308]: mismatched types
+  --> types/slices/src/bin/array-fixed-len.rs:11:31
+   |
+11 |     println!("sum3: {}", sum4(&a3));
+   |                          ---- ^^^ expected an array with a size of 4, found one with a size of 3
+   |                          |
+   |                          arguments to this function are incorrect
+```
+
+`sum4` can neither accept `[i32; 3]` or `[i32; 100]` nor sum a two-element subrange inside `a4`. `[T; N]` fits fixed-width data structures cleanly, yet cannot serve as a general sequence parameter.
+
+## Summary and quick check
+
+1. **Compile-time length, inline storage**: `N` in `[T; N]` lives in compile-time type metadata; runtime memory lays out `N` contiguous `T` values (`N × size_of::<T>()` bytes) with zero header overhead.
+2. **Different lengths, distinct types**: `[i32; 3]` and `[i32; 4]` do not interchange, so `&[T; N]` parameters cannot generalize across lengths.
+3. **Element-driven `Copy` and no index moves**: `[T; N]` implements `Copy` when `T: Copy`; non-`Copy` arrays reject moving out `arr[i]` (`E0508`) in favor of borrowing `&arr[i]`.
+
+### Quick check
+
+In `array-copy-move.rs`, why does reading `a[0]` out of `[i32; 4]` by value compile cleanly while reading `names[0]` out of `[String; 2]` triggers `E0508`?
+
+Answer: `i32` implements `Copy`, so `a[0]` duplicates 4 integer bytes while leaving slot `0` valid and intact; `String` does not implement `Copy`, so reading `names[0]` by value would move ownership out of slot `0` and leave an untracked hole inside `[String; 2]`.
+
+How do you write a single function that borrows arrays of any length, or a subrange right out of the middle—and where does the erased length `; N` go? The next section derives slices and fat pointers.

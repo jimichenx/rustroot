@@ -1,14 +1,8 @@
 use std::mem;
 
-// ANCHOR: port_contracts
+// ANCHOR: port_try_from
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Port(u16);
-
-impl Default for Port {
-    fn default() -> Self {
-        Port(8080)
-    }
-}
 
 impl TryFrom<u32> for Port {
     type Error = &'static str;
@@ -27,28 +21,52 @@ impl From<Port> for u16 {
         port.0
     }
 }
-// ANCHOR_END: port_contracts
+// ANCHOR_END: port_try_from
 
-// ANCHOR: to_owned_and_take
-fn build_authority(host: &str, port: Option<Port>) -> String {
-    let resolved = port.unwrap_or_default();
-    let mut authority: String = host.to_owned();
-    authority.push_str(&format!(":{}", u16::from(resolved)));
-    authority
+// ANCHOR: owned_and_default
+impl Default for Port {
+    fn default() -> Self {
+        Port(8080)
+    }
+}
+
+struct ServerConfig {
+    host: String,
+    port: Port,
+    max_conns: u32,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        ServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: Port::default(),
+            max_conns: 1024,
+        }
+    }
 }
 
 fn flush_buffer(buf: &mut String) -> Vec<u8> {
     let taken: String = mem::take(buf);
     taken.into_bytes()
 }
-// ANCHOR_END: to_owned_and_take
+// ANCHOR_END: owned_and_default
 
 fn main() {
-    println!("default = {}", build_authority("localhost", None));
+    let parsed: Result<Port, _> = 9000u32.try_into();
+    println!("try_from: ok={parsed:?}, err={:?}", Port::try_from(0));
+
+    let fallback = None::<Port>.unwrap_or_default();
+    let cfg = ServerConfig {
+        host: "0.0.0.0".to_owned(),
+        ..Default::default()
+    };
     println!(
-        "try_from: ok={:?}, err={:?}",
-        Port::try_from(9000),
-        Port::try_from(0),
+        "cfg = {}:{}, max_conns={}, fallback={}",
+        cfg.host,
+        u16::from(cfg.port),
+        cfg.max_conns,
+        u16::from(fallback),
     );
 
     let mut pending = String::from("PING");

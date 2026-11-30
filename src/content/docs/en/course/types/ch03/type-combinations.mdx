@@ -1,0 +1,141 @@
+---
+title: "Composing constructors: from pre-packaged bundles to orthogonal parts"
+description: See why Rust type signatures layer multiple constructors, peel nested types from the outside in, and separate built-in language constructors from standard-library types.
+share: "Heap allocation and GC are no longer bundled in. Shape, borrowing, and presence compose on demand."
+sidebar:
+  label: Composing constructors
+  order: 3
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import PeelOnionDiagram from '../../../../../../components/diagrams/PeelOnionDiagram.astro';
+import peelOnion from '../../../../../../../examples/types/representation-and-rules/src/bin/peel-onion.rs?raw';
+import builtinVsStd from '../../../../../../../examples/types/representation-and-rules/src/bin/builtin-vs-std.rs?raw';
+
+Developers arriving from Java, Python, or Go often share the same first impression when opening a production Rust codebase: type signatures look noticeably more granular than in other languages.
+
+Where Java or Go expresses a list of numbers or a lookup result as `int[]`, `List<Integer>`, or `*int`, Rust code distinguishes `[i32; 4]`, `&[i32]`, `Vec<i32>`, and `Option<&i32>`.
+
+Those signatures are not isolated syntax quirks to memorize one by one. **Other languages bundle four default decisions into pre-packaged reference types; Rust splits those decisions into orthogonal type constructors so you pay only for the capabilities you assemble.**
+
+## Pre-packaged bundles vs. orthogonal building blocks
+
+Return to the trade-offs in [The hard triangle](/memory/hard-triangle/). Writing `ArrayList` or an object reference in Java or Python quietly locks in four runtime choices at once:
+
+1. **Where data lives**: allocated on the heap by default.
+2. **Who reclaims it**: tracked by a runtime garbage collector.
+3. **Who may mutate it**: any holder of a reference can mutate the object by default.
+4. **Whether a value may be absent**: any reference variable may hold `null`.
+
+Pre-packaged bundles keep signatures short, at the cost of paying for object headers, GC tracing, and null hazards even when a call needs none of them.
+
+Rust pulls those axes apart into independent constructor families—capabilities you omit incur zero runtime cost, and capabilities you need are layered explicitly:
+
+| Design axis | Engineering question | Constructor building blocks |
+| --- | --- | --- |
+| **1. Data shape** | Single value or contiguous sequence? Fixed or growable length? | Single value `T`, compile-time array `[T; N]`, unsized slice `[T]`, growable heap buffer `Vec<T>` |
+| **2. Ownership and access** | Who owns cleanup? Shared read or exclusive write? | Owned inline `T` (or heap `Box<T>`), shared borrow `&T`, mutable borrow `&mut T` |
+| **3. Presence and failure** | Can the value be absent? Can the operation fail? | Guaranteed value `T`, optional `Option<T>`, fallible `Result<T, E>` |
+
+Every multi-layered Rust signature is built by picking one part from each relevant axis and nesting them.
+
+## Peeling nested types from the outside in
+
+Faced with `Option<&[i32]>` or `&mut Vec<String>`, where do you start reading?
+
+Follow the rule from the previous section: **the outermost constructor determines the variable's stack representation and top-level constraints**, so you peel any nested signature **from the outside in**. Trace three layers on `items: &mut Vec<String>`:
+
+<PeelOnionDiagram />
+
+Now verify two-layer nesting and stack byte widths in runnable code. Focus on the signature layers rather than the slice and `Option` methods unpacked later: `fn first_item(nums: &[i32]) -> Option<&i32>` takes `nums` and returns a read-only reference to the first element wrapped in `Option` (`None` if the slice is empty), while `{:?}` prints debug output (covered in [How to print variables](/appendix/basics/printing/)):
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/peel-onion.rs</code></small>
+<Code code={peelOnion} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+found: Some(3)
+size of [i32; 4]:     16 bytes
+size of &[i32]:       16 bytes
+size of Option<&i32>: 8 bytes
+```
+
+Peel both the parameter and return type of `first_item` from the outside in:
+
+1. **Parameter `nums: &[i32]`**:
+   - **Layer 1 (outermost `&`)**: the shared reference constructor fixes `nums` itself—no cleanup duty, implements `Copy`, read-only access inside the function.
+   - **Layer 2 (inner `[i32]`)**: the target is a slice `[i32]`, representing a contiguous sequence of `i32` elements whose length is not fixed in the type.
+2. **Return type `Option<&i32>`**:
+   - **Layer 1 (outermost `Option<...>`)**: ordinary Rust references are never null; because an empty slice has no first element, wrapping the return type in `Option` forces callers to handle both `Some(...)` and `None`.
+   - **Layer 2 (inner `&i32`)**: when present, `Some` carries an 8-byte shared reference into the caller's slice without copying the underlying array.
+
+Check the last two byte counts in the output as well—both demonstrate the outermost constructor rewriting physical representation: `&i32` to a fixed-size integer occupies 8 bytes, whereas `&[i32]` to an unsized slice widens to **16 bytes** (derived in [Slices and fat pointers](/types/slices/)); conversely, wrapping an 8-byte `&i32` inside `Option<&i32>` adds zero extra bytes and stays **8 bytes** (derived in [Eliminating null: Option\<T\> and niche optimization](/types/option-and-null/)).
+
+## Language built-ins vs. standard-library constructors
+
+Seeing `&T`, `[T; N]`, `Vec<T>`, `String`, and `Option<T>` side by side often gives the impression that all of them are baked into the compiler. Spelling out their full module paths draws a clean line between the language core and the library:
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/builtin-vs-std.rs</code></small>
+<Code code={builtinVsStd} lang="rust" />
+
+Only a small set of foundational constructors are **built into the language** and defined directly by the compiler:
+
+- **Reference and raw-pointer constructors**: `&T`, `&mut T` (along with `*const T` and `*mut T`)
+- **Array and slice constructors**: `[T; N]`, `[T]` (along with the string slice `str`)
+- **Tuple constructors**: `(T1, T2, ...)` and the unit type `()`
+
+Everyday workhorses such as `Vec<T>`, `String`, `Option<T>`, `Result<T, E>`, and `Box<T>` are not language keywords at all. They are ordinary `struct` and `enum` types defined in the standard library and imported automatically via `std::prelude` so you need not write `std::vec::Vec` by hand (see [Modules, visibility (pub), and the prelude](/appendix/basics/modules/) and [Rust's three design trade-offs](/appendix/comparisons/design-philosophy/) in the appendix).
+
+## Chapter wrap-up: three lenses for reading any Rust signature
+
+Across the three sections of this chapter, reading a Rust type shifts from memorizing surface punctuation to checking three underlying mechanisms:
+
+1. **From raw byte layouts to the compile-time type table ([The two sides of a type](/types/representation-and-constraints/))**: Rust has neither `class` definitions nor runtime object headers. Every concrete type maps to an entry in the compiler's type table pairing physical representation with safety constraints; `rustc` checks ownership, borrowing, and invariants against that table and erases it before emitting machine code.
+2. **From "type modifiers" to parameterized constructors ([Type constructors](/types/type-constructors/))**: `T`, `&T`, and `&mut T` are distinct types; even two local `: &String` bindings become separate concrete types when the compiler fills in different unnamed valid spans (needing no `'a` name unless tied across multiple positions). Stack size, `Copy`, and drop duty are always set by the **outermost constructor**.
+3. **From memorizing combinations to peeling orthogonal parts (this section)**: instead of bundling heap allocation, GC, mutability, and nullability into every value, Rust composes a small set of built-in constructors (`&T`, `[T; N]`, `[T]`, tuples) with standard-library generic types (`Vec<T>`, `Option<T>`, `Result<T, E>`, `Box<T>`). Peel any nested signature **from the outside in**, and the outer layer immediately settles stack size, copy versus move, and cleanup responsibility.
+
+<Aside type="note" title="Terminology going forward: concrete types and distinct types">
+Throughout this chapter, we pictured each fully parameterized type (including two `&i32` borrows with different valid spans) as its own standalone entry in the compiler's type table. With that mental model established, the chapters ahead leave the compiler-table visual in the background and refer to fully parameterized types directly by their standard names: **concrete types** or **distinct types**.
+</Aside>
+
+### Comprehensive check: applying all three lenses
+
+Work through three diagnostic checks using the rules from this chapter:
+
+1. **Type-table entries and unnamed valid spans**: inspect the block below:
+   ```rust
+   let s1 = String::from("outer");
+   let r1: &String = &s1;
+   {
+       let s2 = String::from("inner");
+       let r2: &String = &s2;
+       println!("{r1}, {r2}");
+   }
+   ```
+   - Both `r1` and `r2` occupy 8 stack bytes and are written `: &String`. Do they resolve to the same concrete type in the compile-time type table? Once machine code is emitted, where do their valid spans live in runtime memory?
+   - Why do you omit `'a`—and why would writing `let r1: &'a String = &s1;` fail?
+2. **Outside-in reading and outer constraint override**: review `fn update_cache(items: &mut Vec<String>)`.
+   - Peel all three layers from the outside in. How many stack bytes does `items` occupy on a 64-bit target, and does `items` drop the caller's `Vec` when `update_cache` returns?
+   - Inside the function, if you execute `let backup = items;`, does `items` remain usable afterward? How does the answer change if the parameter is `items: &Vec<String>`, and which constructor layer decides?
+3. **Assembling orthogonal parts and catching missing generics**: design a signature `fn find_port(...) -> ...` for a configuration lookup.
+   - **Input**: borrows a `User` struct for reading without taking ownership or permitting mutation.
+   - **Output**: returns a `u16` port number when configured, or represents absence explicitly without sentinel numbers like `0`. Write the full signature, and state what error occurs if you write bare `Option` without `<...>`.
+
+<details>
+<summary>Check the reference answers</summary>
+
+1. **`r1` vs. `r2`, type erasure, and omitting `'a`**:
+   - **Two distinct concrete types**: `rustc` feeds two unnamed valid spans (outer and inner) into the `&` constructor, producing two separate entries in the type table. After compilation erases the type table, only two raw 8-byte addresses remain on the stack, **storing zero span metadata at runtime**.
+   - **Why `'a` is omitted**: `r1`'s valid span is used locally on a single binding and never needs to be tied to another reference position; `'a` is a parameter name, so writing `&'a String` without declaring `<'a>` triggers `error[E0261]` (undeclared lifetime name).
+2. **Peeling `items: &mut Vec<String>` vs. `&Vec<String>`**:
+   - **Three layers and cleanup duty**: outermost `&mut` constructor → middle `Vec<...>` constructor → innermost element type `String`. Outermost `&mut` fixes `items` as an **8-byte** stack address with **no cleanup duty**, leaving the caller's `Vec` intact on return.
+   - **Outer `Copy` override**: on `&mut Vec<String>`, `let backup = items;` **moves** the mutable reference (`&mut` does not implement `Copy`), invalidating `items` (`E0382` on reuse). Change the outer layer to `&Vec<String>`, and even though `Vec<String>` itself is not `Copy`, outermost `&` makes `&Vec<String>` **`Copy`**, leaving both `items` and `backup` readable.
+3. **Designing `find_port`**:
+   - Full signature: `fn find_port(user: &User) -> Option<u16>`.
+   - Writing bare `Option` violates the rule that a type constructor must have all compile-time parameters filled to form a concrete type, triggering `error[E0107]: missing generics for enum Option`.
+
+</details>
+
+With these three lenses in place, the next chapter enters [References and data containers](/types/references-and-slices/) to unpack the memory layouts and safety boundaries of `&T` and `&mut T`, arrays, slices, `Vec<T>`, strings, and `HashMap<K, V>`, before [Functions and structs](/types/custom-types/) and [Enums, pattern matching, and error modeling](/types/enums-and-matching/) show how to define custom constructors and open up `Option<T>` and `Result<T, E>`.
+
+[Next chapter: References and data containers →](/types/references-and-slices/)

@@ -1,0 +1,132 @@
+---
+title: "The two sides of a type: where the metadata went"
+description: Trace how Rust replaces runtime object headers with a compile-time type table that pairs physical representation with safety constraints, then erases the table after checking.
+share: "`&i32` and `&mut i32` are both 8-byte addresses—one copies, the other moves."
+sidebar:
+  label: The two sides of a type
+  order: 1
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import CompilerTypeTableDiagram from '../../../../../../components/diagrams/CompilerTypeTableDiagram.astro';
+import TypeErasureDiagram from '../../../../../../components/diagrams/TypeErasureDiagram.astro';
+import TypeMemoryLayoutDiagram from '../../../../../../components/diagrams/TypeMemoryLayoutDiagram.astro';
+import sizes from '../../../../../../../examples/types/representation-and-rules/src/bin/type-sizes.rs?raw';
+import diffRules from '../../../../../../../examples/types/representation-and-rules/src/bin/same-size-diff-rules.rs?raw';
+import sameLayout from '../../../../../../../examples/types/representation-and-rules/src/bin/same-layout.rs?raw';
+
+Coming from Java, C#, or Python, seeing an entire part devoted to "types" can look disproportionate: primitives like `int`, `float`, and `boolean` fit in a one-page table, and everything larger belongs to classes and objects.
+
+That assumption marks the first structural split between Rust and object-oriented runtimes. Rather than cataloging scalar bit widths here (available anytime in [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/)), these three sections map out how Rust organizes type metadata as a whole. Composite types such as `Vec<u8>` appear briefly as test subjects; later chapters in this part unpack them in full.
+
+## From "everything is an object" to "everything is a type"
+
+Mainstream languages typically divide values across two tiers—or fold everything into runtime objects:
+
+- **Java** separates a handful of unboxed primitives (`int`, `double`, `boolean`) from `class` instances on the heap, where an object bundles field storage together with attached methods and a runtime header.
+- **Python** pushes "everything is an object" all the way down: even the integer `1` lives on the heap as a `PyObject` carrying more than 20 bytes of header metadata.
+
+Rust has no `class` keyword and makes no split between primitives and objects. Where object-oriented languages unify around runtime objects, Rust unifies at compile time around **types**:
+
+- A 4-byte integer `i32` is a type.
+- A heap-owning `String` and a user-defined struct `User` are types.
+- Constructs that other languages treat as access modifiers or syntax features (a read-only reference `&String`, a mutable reference `&mut i32`, a byte slice `&[u8]`, and even individual functions and closures) are each standalone, first-class **types**.
+
+And a Rust type carries far more than a C-style byte layout, yet nothing like a Java object header.
+
+## Is a type only a memory layout?
+
+Systems programmers coming from C often bring the opposite assumption: a type tells the compiler how many bytes to read and how to interpret the bit pattern.
+
+We can test that hypothesis directly. The standard-library function `std::mem::size_of::<T>()` returns how many stack bytes a value of type `T` occupies (the turbofish syntax `::<...>` passes a type argument to a function, covered in [Generics and monomorphization](/abstraction/generics-and-monomorphization/)). Run it across five types on a 64-bit target:
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/type-sizes.rs</code></small>
+<Code code={sizes} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+i32:       4 bytes
+&i32:      8 bytes
+&mut i32:  8 bytes
+String:    24 bytes
+Vec<u8>:   24 bytes
+```
+
+Two pairs in that output have identical stack layouts:
+
+1. **`&i32` and `&mut i32`** each occupy 8 bytes storing the memory address of an `i32` on the stack (`&mut i32` is a **mutable reference** permitting writes to its target; its exclusivity rules are derived in [References and mutable references](/types/reference-constructors/)).
+2. **`String` and `Vec<u8>`** (a growable byte vector) each occupy 24 stack bytes (`ptr`, `len`, and `cap`) pointing to contiguous bytes on the heap.
+
+<TypeMemoryLayoutDiagram />
+
+If a type were nothing more than its memory layout, types with identical layouts would allow the same operations and accept the same bytes. Two short experiments prove otherwise.
+
+First, test **`&i32` versus `&mut i32`**. Despite holding the same 8-byte address, `&i32` copies freely while `&mut i32` moves on assignment and invalidates the source variable:
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/same-size-diff-rules.rs</code></small>
+<Code code={diffRules} lang="rust" />
+
+In the first half, `let r2 = r1;` copies `&i32` so both references remain readable. In the second half, `let m2 = m1;` assigns an 8-byte `&mut i32`; uncommenting `// println!("{m1}");` immediately triggers a use-after-move error:
+
+<small class="code-source">Compiler output (after uncommenting the line in same-size-diff-rules.rs)</small>
+```text
+error[E0382]: borrow of moved value: `m1`
+```
+
+Second, test **`String` versus `Vec<u8>`**. Below, `vec![...]` allocates a byte sequence on the heap, and `String::from_utf8` attempts to turn that byte vector into a `String`, returning `true` via `.is_ok()` on success and `false` on rejection:
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/same-layout.rs</code></small>
+<Code code={sameLayout} lang="rust" />
+
+The program prints `true` followed by `false`. A `Vec<u8>` accepts arbitrary byte values including `0xff, 0xfe`, whereas `String` rejects the exact same bytes because it enforces a data invariant: its heap buffer must hold valid UTF-8 at all times.
+
+Physical layout alone cannot even predict whether an `=` assignment compiles. **In Rust, memory layout is only half of a type.**
+
+## Inside the compiler: the compile-time type table
+
+Where does the other half live, and what does it record?
+
+In source code, `: i32`, `: &i32`, `: &mut i32`, and `: String` look like brief annotations after a colon. Inside `rustc`, however, the compiler maintains a **compile-time type table**—much like the JVM maintains `Class` metadata objects at runtime, except Rust builds and consults its table strictly during compilation. Every concrete type used in your program corresponds to a standalone entry in that table, organized around two columns:
+
+| Entry column | Question answered | Metadata recorded |
+| --- | --- | --- |
+| **1. Physical representation** | How are the bytes **laid out** in memory? | 1. **Size and alignment**: byte width (4 bytes for `i32`, 24 bytes for `String`) and whether size is known at compile time (`Sized`).<br/>2. **Bit interpretation**: whether those bytes represent a signed integer, a memory address, or a multi-word control header. |
+| **2. Behavioral and safety constraints** | What operations are **allowed**, and who owns cleanup? | 1. **Callable behavior**: inherent methods and implemented traits.<br/>2. **Ownership and drop duty**: does `=` copy (`Copy`) or move? Does scope exit run `Drop` to free heap memory?<br/>3. **Access permissions and invariants**: shared read (`&T`) or exclusive write (`&mut T`)? Must contents satisfy an invariant such as valid UTF-8?<br/>4. **Valid span (lifetime)**: over which code region do any contained references remain valid? |
+
+Placing this **compile-time type table** alongside the **compile-time state table** from [Declarations and bindings](/memory/bindings/) shows how the compiler checks code in practice:
+
+<CompilerTypeTableDiagram />
+
+Walk through three consequences visible in the diagram:
+
+1. **Every reference entry is bound to a concrete valid span**: there is no span-free `&i32` floating in the compiler's type table. <span class="rr-keypoint">Although outer `r1` and inner `r2` are both written `&i32` in source code, their valid spans differ, making them two separate concrete types in the compile-time type table.</span> Assigning a longer outer reference into a shorter inner slot is safe, whereas assigning shorter-lived `r2` into outer `r1` fails span verification immediately (matching [Dangling references](/memory/lifetimes/)).
+2. **`&i32` and `&mut i32` carry opposite constraint columns**: both record an 8-byte address under representation, yet `&i32` records `Copy: yes` while `&mut i32` records `Copy: no`. When compiling `let m2 = m1;`, `rustc` looks up `m1`'s entry in the **type table**, reads `Copy: no`, and updates `m1` to **moved-from** in the **state table**.
+3. **`String` and `Vec<u8>` are likewise distinct entries**: both record a 24-byte header, while `String`'s constraint column additionally enforces valid UTF-8, gating every constructor and mutation method.
+
+## Conservation of information and zero-cost abstractions
+
+Running a program safely requires a fixed budget of information: how wide each value is, which methods apply, whether mutation is safe, and when memory can be reclaimed. That information cannot vanish—a language can only choose where to store it and when to pay for checking it.
+
+Comparing where Python, Java, C, and Rust keep that metadata exposes the physical basis of Rust's **zero-cost abstractions**:
+
+- **Python and Java attach metadata to runtime object headers.** In CPython, the integer `1` consumes 28 bytes on the heap, 24 of which form a `PyObject` header storing a reference count and type pointer. On a 64-bit JVM, stack references stay compact, while every heap object carries a 12-to-16-byte header tracking its class pointer, GC state, and monitor lock—costing both memory footprint and runtime indirection.
+- **C drops object headers, and drops safety metadata along with them.** Values pack tightly in memory, while types describe little beyond byte size and pointer stride. Who frees a pointer, whether it dangles, and whether aliased writes collide go unrecorded by the compiler and fall entirely on the programmer.
+- **Rust packs safety metadata into the compile-time type table, then erases the entire table.** At runtime, `"hello"` on the heap is five raw UTF-8 bytes and `i32` on the stack is four raw integer bytes—no object header, no mutability bit, no liveness tag. `rustc` resolves method addresses and verifies ownership, mutability, and lifetimes against its type table during compilation, then discards the table as it emits machine code, leaving raw bytes and direct jumps for the CPU.
+
+<TypeErasureDiagram />
+
+For a side-by-side comparison across five languages, see [From "everything is an object" to "everything is a type"](/appendix/comparisons/objects-to-types/) in the appendix; for how Rust unbundles the roles traditionally merged into `class`, see [Object-oriented ergonomics without class](/appendix/comparisons/oop/).
+
+<Aside type="note" title="When does type metadata survive until runtime?">
+Compile-time type erasure is Rust's default path. Metadata stays around at runtime only when a fact genuinely cannot be known until execution—such as the element count of a dynamically sized slice `&[T]` or the concrete method table behind a polymorphic `dyn Trait`. Even then, Rust attaches that single missing word (`len` or a `vtable` pointer) to the pointer rather than adding a header to the target data.
+</Aside>
+
+## Summary and what comes next
+
+Three facts anchor Rust's type model:
+
+1. **Everything is a type**: Rust has no primitive-versus-`class` split; `i32`, `String`, `&String`, and `&mut i32` are all first-class types on equal footing.
+2. **Each concrete type is an entry in the compile-time type table**: pairing physical representation with behavioral and safety constraints (including a reference's valid span), so two `&i32` borrows with different spans are distinct concrete types.
+3. **Metadata shifts to compile time and erases before execution**: Rust verifies rules by linking its type table with its variable state table, emitting header-free runtime layouts.
+
+Follow point two one step further, and a practical question emerges: when you write `struct User` in source code, you define only `User` itself—so what puts `&User` and `&mut User` into the compile-time type table, and when? The next section unpacks the mechanism that generates them.

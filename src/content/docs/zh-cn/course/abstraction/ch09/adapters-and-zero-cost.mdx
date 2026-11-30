@@ -56,7 +56,7 @@ impl<B, I: Iterator, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
 1. **泛型单态化消除间接跳转**：`Map<I, F>` 中的游标 `I` 与匿名结构体闭包 `F` 均为编译期静态泛型参数（见[泛型与单态化](/abstraction/generics-and-monomorphization/)），单态化后 `(self.f)(x)` 是地址确定的直接调用，无任何虚表或函数指针查表；
 2. **优化器内联消解包装层**：开启优化（`--release`）后，LLVM 将短小的多层 `.next()` 与闭包体全部内联展开进 `.sum()` 同一函数帧内，中间的 `Some(x)` / `None` 判别被常量传播抵消，<span class="rr-keypoint">最终生成的机器码与手写 `while` 裸循环一致。</span>
 
-在消费者中，最通用的收集器是依赖 `FromIterator` 契约的 **`.collect()`**（`fn collect<B: FromIterator<Self::Item>>(self) -> B`）。由于目标容器类型 `B` 仅出现在返回值位置，调用时需通过左侧绑定（`let evens: Vec<_> = ...collect();`）或涡轮鱼语法（`.collect::<Vec<_>>()`）指明目标集合类型。
+在消费者中，最通用的收集器是依赖 `FromIterator` Trait 的 **`.collect()`**（`fn collect<B: FromIterator<Self::Item>>(self) -> B`）。由于目标容器类型 `B` 仅出现在返回值位置，调用时需通过左侧绑定（`let evens: Vec<_> = ...collect();`）或涡轮鱼语法（`.collect::<Vec<_>>()`）指明目标集合类型。
 
 ## `Option` 与 `Result` 组合子
 
@@ -102,7 +102,7 @@ port = 8080
 
 走完本章，**[本篇](/abstraction/)**三章的跨类型抽象脉络已全部贯通：
 
-1. **[泛型与 Trait 契约](/abstraction/generics-and-traits/)**：由裸数据无对象头推出编译期单态化，用 `<T: Trait>`、关联类型、转换视图契约与孤儿规则构建起极小内核之上的标准库协议；
+1. **[泛型与 Trait](/abstraction/generics-and-traits/)**：由裸数据无对象头推出编译期单态化，用 `<T: Trait>`、关联类型、转换视图 Trait 与孤儿规则构建起极小内核之上的标准库协议；
 2. **[静态分发、动态分发与多态选型](/abstraction/dispatch-and-architecture/)**：在异构集合与运行期多态分支处引入 16 字节虚表胖指针 `dyn Trait`，确立「闭合集合用 `enum`、开放集合用泛型或 `dyn Trait`」的选型准则；
 3. **迭代器与闭包（本章）**：将 `for` 循环与闭包分别还原为 `IntoIterator` 游标与匿名捕获结构体，借单态化与内联优化实现声明式流水线的零成本执行。
 

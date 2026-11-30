@@ -1,0 +1,159 @@
+---
+title: "Strings: str, &str, and String"
+description: Start from the everyday split between &str and String, map them onto [u8] and Vec<u8> with a UTF-8 invariant, distinguish bytes, scalar values, and grapheme clusters, and set signature selection rules.
+share: "`String` owns heap bytes. `&str` is a borrowed slice view—both guarantee valid UTF-8."
+sidebar:
+  label: Strings
+  order: 5
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import StringMemoryViews from '../../../../../../components/course/StringMemoryViews.astro';
+import stringAndStr from '../../../../../../../examples/types/slices/src/bin/string-and-str.rs?raw';
+import utf8Indexing from '../../../../../../../examples/types/slices/src/bin/utf8-indexing.rs?raw';
+import utf8Boundary from '../../../../../../../examples/types/slices/src/bin/utf8-boundary.rs?raw';
+
+The previous two sections separated contiguous byte and element sequences across `[T; N]`, `&[T]`, and `Vec<T>`. When those bytes represent text, everyday Rust code alternates between two core types: the borrowed **string slice (`&str`)** and the owned, growable **`String`**.
+
+## `&str` and `String` basics
+
+Five lines show how both types work together:
+
+```rust
+let literal: &str = "hello";
+let mut msg: String = String::from("hello");
+msg.push_str(" world");
+msg.push('!');
+println!("{literal} -> {msg}");
+```
+
+Three rules cover everyday text handling:
+
+- **Read-only text uses `&str`**: a double-quoted string literal like `"hello"` has type `&str`. Use `&str` whenever code inspects text, logs messages, or accepts read-only string arguments.
+- **Owned, growable text uses `String`**: build one from a literal via `String::from("hello")` (or `String::new()` for an empty buffer), bind with `let mut`, and append string slices via `.push_str("...")`.
+- **Double quotes (`&str`) vs. single quotes (`char`)**: double quotes `"..."` produce a UTF-8 string slice `&str`; single quotes `'!'` produce a **`char`**—a fixed **4-byte Unicode scalar value** (see [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/)), appended via `.push('!')`.
+
+Moving from Java, Python, or Go to Rust immediately raises two questions: **why split text into `&str` and `String` when other languages get by with a single `String` type, and why does `s[0]` fail to compile?**
+
+## Why Rust separates `&str` from `String`
+
+In Java or Python, string literals, substrings, and runtime concatenations all present a single `String` type because heap objects, string interning, and a garbage collector absorb sharing and reclamation behind the scenes.
+
+Without a GC, collapsing every string into a heap-owning `String` would force two immediate penalties:
+
+1. **Every static literal would allocate on the heap**: the five bytes of `"hello"` already sit inside the compiled binary; forcing every variable to be a heap-owning `String` would allocate, copy, and free those bytes every time control passed through.
+2. **Every substring read would copy bytes**: inspecting the first five bytes of a 100-byte log line would require allocating a fresh heap buffer.
+
+Achieving both **deterministic heap cleanup for dynamically built text** and **zero-allocation, zero-copy views over literals and substrings** requires separating the heap owner `String` from the borrowed slice view `&str`.
+
+### Built-in primitive `str` vs. standard-library `String`
+
+Map the contiguous byte carriers from the previous two sections directly onto text—Rust's string family is `[u8]`, `&[u8]`, and `Vec<u8>` plus a type-level invariant: **the underlying bytes must always form valid UTF-8** (64-bit widths shown below; field order is illustrative):
+
+| Byte counterpart | String type | Stack layout (64-bit) | Role and definition layer |
+| --- | --- | --- | --- |
+| **`[u8]`** | **`str`** | Unsized (**DST**, never directly on stack) | **Compiler built-in primitive**: any contiguous valid UTF-8 byte sequence |
+| **`&[u8]`** | **`&str`** | **16-byte fat pointer** (`ptr`, `len`) | **String slice reference**: zero-copy read-only view over UTF-8 bytes |
+| **`Vec<u8>`** | **`String`** | **24-byte control header** (`ptr`, `len`, `cap`) | **Standard-library `struct`**: owns and drops a growable UTF-8 heap buffer |
+| **`&Vec<u8>`** | **`&String`** | **8-byte thin pointer** (`ptr`) | Thin shared reference pointing to a `String` header on the stack |
+
+Matching the core-versus-library split in [Composing constructors](/types/type-combinations/), `str` and `String` sit at two different layers:
+
+- **`str` is a language primitive**: the compiler parses `"hello rust"`, validates its UTF-8 at compile time, bakes the bytes into the executable's **read-only data segment**, and fixes `&str`'s fat-pointer layout. Because read-only data stays valid for the entire run of the process, string literals have the full type **`&'static str`** (unpacked in [Subtyping, variance, and 'static](/pointers/lifetime-variance-and-static/)). Methods such as `.len()`, `.trim()`, and `.split()` are then implemented on `impl str` in the standard library.
+- **`String` is an ordinary standard-library struct**: its definition wraps a single private field, `pub struct String { vec: Vec<u8> }`. <span class="rr-keypoint">`String`'s valid-UTF-8 guarantee requires no compiler special-casing—private field encapsulation hides the inner `Vec<u8>`, while every public constructor and mutator (`String::from_utf8`, `push_str(&str)`) preserves UTF-8 as a library invariant.</span> Checking a raw `&[u8]` into `&str` without copying likewise calls the library function `std::str::from_utf8`.
+
+Verify the stack sizes and watch a single `&str` parameter accept heap buffers, substrings, and static literals alike:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/string-and-str.rs</code></small>
+<Code code={stringAndStr} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+String:  24 bytes
+&String: 8 bytes
+&str:    16 bytes
+greeting (11 bytes): hello world
+greeting (5 bytes): hello
+greeting (10 bytes): hello rust
+```
+
+<StringMemoryViews />
+
+`print_greeting(text: &str)` takes a 16-byte fat pointer and reads zero-copy whether the bytes sit on the heap (`owned` or `&owned[0..5]`) or in read-only static data (`"hello rust"`); passing `&String` converts automatically to `&str` via `Deref` coercion.
+
+<Aside type="note" title="What about OS data that is not guaranteed to be valid UTF-8?">
+Across OS and C boundaries where raw bytes may not be valid UTF-8, the standard library mirrors the exact same `borrowed slice ↔ owned buffer` pairing: `&Path` ↔ `PathBuf` for file paths, `&OsStr` ↔ `OsString` for environment variables and OS arguments, `&CStr` ↔ `CString` for null-terminated C strings, and `&[u8]` ↔ `Vec<u8>` for arbitrary binary streams.
+</Aside>
+
+## Why `s[0]` is rejected and when range slicing panics
+
+Test `.len()`, `.chars().count()`, and integer indexing on `String::from("Rust语言")`, which combines four ASCII letters with two Chinese characters (`语` and `言`):
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/utf8-indexing.rs</code></small>
+<Code code={utf8Indexing} lang="rust" />
+
+<small class="code-source">Program output and compiler diagnostic (after uncommenting line 7 in utf8-indexing.rs)</small>
+```text
+byte length (.len()): 10
+char count (.chars()): 6
+slices: Rust | 语言
+chars: [R] [u] [s] [t] [语] [言] 
+
+error[E0277]: the type `str` cannot be indexed by `{integer}`
+ --> types/slices/src/bin/utf8-indexing.rs:7:19
+  |
+7 |     let first = s[0];
+  |                   ^ string indices are ranges of `usize`
+```
+
+Rust strings are encoded in variable-width **UTF-8**: ASCII characters occupy **1 byte**, accented Latin characters **2 bytes**, most CJK ideographs **3 bytes**, and emoji **4 bytes**.
+
+In `"Rust语言"`, the four ASCII letters take 4 bytes while `'语'` and `'言'` take 3 bytes each, so **`s.len()` returns the UTF-8 byte count (`10`)**, not the character count (`6`). That explains why `rustc` forbids `s[i]`: returning raw byte `s[4]` (`232`) would hand back a lone leading byte of `'语'`, whereas returning the fifth `char` would force an `O(N)` scan from byte `0`, breaking the `O(1)` guarantee expected of `[]` indexing.
+
+Instead, Rust requires call sites to pick one of three explicit levels of text granularity:
+
+- **1. Bytes (`u8`)**: `s.len()` returns byte length, `s.as_bytes()` borrows `&[u8]`, and `s.bytes()` iterates raw bytes.
+- **2. Unicode scalar values (`char`, 4 bytes each)**: `s.chars()` decodes UTF-8 into `char` values (`6` in the example above), and `s.char_indices()` yields each `char` paired with its starting byte offset.
+- **3. Grapheme clusters (user-perceived characters)**: accented sequences and multi-codepoint emoji combine multiple `char` values into one visual symbol; when counting or truncating display columns, reach for crates such as `unicode-segmentation`.
+
+Compared with UTF-32 (which quadruples ASCII memory) or UTF-16 (which still splits supplementary emoji across surrogate pairs and requires transcoding at network and file boundaries), UTF-8 keeps ASCII-heavy text compact and lets validated input buffers become `&str` views with zero transcoding.
+
+### Range slices must land on `char` boundaries
+
+Notice the compiler hint `string indices are ranges of usize`: byte-range slicing `&s[start..end]` constructs a fat pointer in `O(1)` time and compiles—provided **both `start` and `end` land on valid UTF-8 `char` boundaries**:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/utf8-boundary.rs</code></small>
+<Code code={utf8Boundary} lang="rust" />
+
+Running the default code prints `first char slice: 语`, `safe get 0..3: Some("语")`, and `safe get 0..1: None`. Uncommenting line 10 (`// let bad_slice = &s[0..1];`) slices 1 byte into the 3-byte character `'语'` (`0..3`), panicking at runtime:
+
+<small class="code-source">Runtime output (after uncommenting line 10 in utf8-boundary.rs)</small>
+```text
+thread 'main' panicked at types/slices/src/bin/utf8-boundary.rs:10:23:
+end byte index 1 is not a char boundary; it is inside '语' (bytes 0..3 of string)
+```
+
+Allowing `&s[0..1]` would manufacture a `&str` holding truncated UTF-8 bytes, violating `str`'s core invariant. <span class="rr-keypoint">During code review, flag any `&input[0..n]` byte slice over untrusted or multilingual text—if byte offset `n` lands inside a multi-byte character, the thread panics; use `input.get(0..n)` to receive `Option<&str>` safely.</span>
+
+## Choosing between `&str` and `String` in APIs
+
+Use these boundaries when designing signatures, structs, and string assembly:
+
+| Scenario | Signature rule | Cost rationale |
+| --- | --- | --- |
+| **Read-only function parameter** | **`fn process(s: &str)`** (never `&String`) | `&String` rejects literals and subslices while adding a pointer hop; `&str` accepts every source at zero allocation cost |
+| **Ownership-taking parameter** | **`fn register(name: String)`** | When storing text in a struct or forwarding ownership, accept `String` by value so callers with an existing `String` move it for free |
+| **Function return type** | **`String` for newly built text; `&str` when slicing an input** | Newly allocated heap text must hand cleanup duty to the caller; slicing an input `&str` returns a fat pointer directly |
+| **Struct fields** | **`String` by default for domain entities** | Lets the struct own its text and move freely without tying its lifetime to an external buffer |
+| **Construction and loop concatenation** | **`String::from` for literals; `.to_owned()` to promote `&str`; `format!` for templates** | Inside tight loops, pre-allocate with **`String::with_capacity(n)`** and append via **`.push_str(...)`** rather than allocating temporary buffers on every `format!` call |
+
+Watch for two recurring allocation anti-patterns in application and AI-generated code:
+
+1. **Taking `name: &str` only to call `name.to_owned()` on line 1**: if a caller already holds a `String` it no longer needs, `fn register(name: &str)` forces a redundant heap copy anyway. Taking `name: String` lets owning callers move in at zero cost while `&str` callers call `.to_owned()` explicitly at the call site.
+2. **Hardcoding `fn parse_header(line: &String) -> String` on a substring extractor**: widen the input to `line: &str` and return `Option<&str>` (via `line.split_once(':')` or `line.get(..idx)`), eliminating both heap allocation and byte copying.
+
+<Aside type="tip" title="Conversions, + concatenation, and method lookup">
+For the differences among `String::from`, `.to_owned()`, and `.to_string()`, why `s1 + &s2` moves its left operand to reuse heap capacity in place, and why `.trim()` and `.split()` live on `str` rather than `String`, see [String conversions, concatenation, and common operations](/appendix/mechanisms/strings/) in the appendix.
+</Aside>
+
+That completes contiguous sequence containers. The final section of this chapter turns to key-based lookups with `HashMap<K, V>`, tracing how inline bucket storage interacts with ownership handoff and borrowing.

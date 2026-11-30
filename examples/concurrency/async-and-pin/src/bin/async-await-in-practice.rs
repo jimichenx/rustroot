@@ -26,7 +26,7 @@ async fn record_and_notify(counter: Arc<Mutex<u64>>, user_id: u64) {
         *guard
     }; // <--- guard 在这里离开作用域自动 Drop 解锁，绝不跨过下面的 .await
 
-    // 锁已释放，此时安全地挂起等待异步 I/O，状态机依然满足 Send 契约
+    // Guard dropped above; this await stays Send.
     tokio::time::sleep(Duration::from_millis(20)).await;
     println!("  [后台任务 #{}] 已完成通知，当前累计访问计数 = {}", user_id, current_count);
 }

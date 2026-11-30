@@ -1,20 +1,45 @@
 ---
-title: "受检转换、切片升级与默认契约：TryFrom、ToOwned、Default 与成本命名"
-description: 补齐从动态大小切片升级为堆所有者的 ToOwned、返回 Result 的受检转换 TryFrom 与守住业务不变量的 Default，并将全章转换契约收束为 as_ / to_ / into_ 成本审查准则。
-share: "`ToOwned` 将切片升级为堆所有者，`TryFrom` 拦截越界输入。方法前缀直接标明分配成本。"
+title: "TryFrom、ToOwned 与 Default Trait：受检转换、切片升级与成本命名"
+description: "从标准库 `TryFrom`、`ToOwned` 与 `Default` Trait 的定义出发，掌握受检窄化与无损拆包的双向配合、动态大小切片升级、配置缺省组装及 `as_` / `to_` / `into_` 成本审查准则。"
+share: "`TryFrom` 拦截越界输入，`ToOwned` 将切片升级为堆所有者。方法前缀直接标明分配成本。"
 sidebar:
-  label: 受检转换、ToOwned 与成本法则
+  label: TryFrom、ToOwned 与 Default
   order: 6
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
 import conventionTraits from '../../../../../../../examples/types/traits/src/bin/convention-traits.rs?raw';
 
-前两节分别打通了必定成功的消费转换（`From` / `Into`）与零堆分配的只读视图提取（`AsRef` / `Borrow`）。沿着所有权流向与数据合法性继续核对，接口边界上还有三块拼图需要补齐：如何从动态大小切片 `&str` 反向升级为堆所有者 `String`？按值转换可能失败时如何避免 `panic!`？无隐式零值的 Rust 又靠什么提供安全的默认初值？这三项职责分别对应 **`ToOwned`、`TryFrom` 与 `Default`**。
+前两节处理的转换都有一个共同前提：源数据已经就绪，且转换**必定成功**——要么按值转交所有权，要么零分配借出引用视图。
+
+但在真实业务边界上，还剩三种常见处境需要处理：外部输入可能越界非法，转换未必成功；手里只有借用来的切片视图，需要反向复制成独立的所有者；配置结构体字段众多，需要一套统一的默认初值。标准库用 **`TryFrom`**、**`ToOwned`** 与 **`Default`** 三个 Trait 补齐了这三块拼图，并将整套转换的内存成本沉淀为统一的方法名前缀规则。
+
+## 受检转换：`TryFrom<T>` 与 `TryInto<U>`
+
+在[`From` / `Into` Trait 与一揽子实现](/abstraction/conversions-and-from/)中我们划定了硬性边界：禁止在 `From::from` 内部对可能非法的外部输入调用 `panic!` 或 `.unwrap()`。一旦源类型的取值范围大于目标类型的合法域（例如将外部传入的 `u32` 缩窄为限定在 `1..=65535` 内的非零端口 `Port`），必须改用 `core::convert` 中的受检转换 Trait：
+
+```rust
+pub trait TryFrom<T>: Sized {
+    type Error;
+    fn try_from(value: T) -> Result<Self, Self::Error>;
+}
+
+pub trait TryInto<U>: Sized {
+    type Error;
+    fn try_into(self) -> Result<U, Self::Error>;
+}
+```
+
+对照定义可以看到前几节机制的合流：给定源类型 `T` 与目标类型 `Self`，转换失败的错误类型唯一确定，因此用关联类型 `type Error;` 锁定（一对一）；同时标准库内置了一揽子实现，**自定义类型只需手写 `TryFrom`，即自动获得返回 `Result` 的 `.try_into()`**（且所有已实现无损 `From` 的类型也自动满足 `TryFrom`）。
+
+在领域建模中，`TryFrom` 与 `From` 常配合把守**「严进宽出」**的类型边界：外部不可信原始值进入领域类型 `Port` 必须走 `Port::try_from(raw)?` 受检拦截；而一旦持有合法的 `Port` 实例，向底层网络库提取 `u16` 则走必定无损的 `u16::from(port)`：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/convention-traits.rs</code>（节选）</small>
+<Code code={conventionTraits} lang="rust" anchor="port_try_from" />
 
 ## 切片升级：`ToOwned` 为何独立于 `Clone`
 
-对于编译期大小已知的具体类型，`Clone` 的签名为 `pub trait Clone: Sized { fn clone(&self) -> Self; }`——父契约 `: Sized` 与返回类型 `-> Self` 要求被借用目标与复制出的新值必须是**同一个固定大小的类型**。
+打通值转换后，再看借用视图的反向升级。对于编译期大小已知的具体类型，`Clone` 的签名为 `pub trait Clone: Sized { fn clone(&self) -> Self; }`——父 Trait `: Sized` 与返回类型 `-> Self` 要求被借用目标与复制出的新值必须是**同一个固定大小的类型**。
 
 而字符串切片 `&str` 指向的 `str` 是编译期大小未知的动态大小类型，函数在物理上无法按值返回裸 `str`，它对应的堆所有者是另一个结构体 **`String`**（同理 `[T]` 对应 **`Vec<T>`**）。为此，标准库在 `alloc::borrow` 中结合上一节的 `Borrow` 定义了 **`ToOwned`**：
 
@@ -25,55 +50,40 @@ pub trait ToOwned {
 }
 ```
 
-关联类型约束 `type Owned: Borrow<Self>` 锁定了双向对称关系：升级出的堆所有者 `Owned` 必须能反过来通过 `Borrow` 借出当前切片 `Self`。`str` 指定 `type Owned = String`（调用 `"localhost".to_owned()` 分配堆内存返回 `String`），`[T]` 指定 `type Owned = Vec<T>`，所有已实现 `Clone` 的定长类型 `T` 则通过一揽子实现自动满足 `ToOwned<Owned = T>`（后续[写时复制智能指针 `Cow<'a, B>`](/architecture/cow-clone-on-write/)即建立在这对桥接契约之上）。
+关联类型约束 `type Owned: Borrow<Self>` 锁定了双向对称关系：升级出的堆所有者 `Owned` 必须能反过来通过 `Borrow` 借出当前切片 `Self`。`str` 指定 `type Owned = String`，`[T]` 指定 `type Owned = Vec<T>`，所有已实现 `Clone` 的定长类型 `T` 则通过一揽子实现自动满足 `ToOwned<Owned = T>`（后续[写时复制智能指针 `Cow<'a, B>`](/architecture/cow-clone-on-write/)即建立在这两个 Trait 之上）。
 
-## 受检转换：`TryFrom<T>` 与 `TryInto<U>`
+在日常业务代码中，将字面量或 `&str` 升级为 `String` 时常遇到 `s.to_owned()` 与 `s.to_string()` 两种写法：`to_owned()` 来自 `ToOwned`，直接表达「从切片复制字节升级为堆所有者」（与 `slice.to_vec()` 同属一脉）；而 `to_string()` 来自格式化 Trait `Display` 的一揽子实现，本义是「将任意可打印类型格式化为文本」（标准库虽为 `str::to_string` 做了直接复制的底层特化，但在表达所有权升级意图时写 `.to_owned()` 或 `String::from(s)` 语义更准确）。
 
-编写转换实现或审查代码时有一条硬性边界：**禁止在 `From::from` 内部因外部输入越界或格式错误而调用 `panic!` 或 `.unwrap()`**。`From<T>` 只用于无损且必定成功的转换（如从合法 `Port` 提取底层 `u16`）。
+## 默认初值：`Default` 与配置组装
 
-一旦源类型的取值范围大于目标类型的合法域（例如把 `u32` 缩窄为限定在 `1..=65535` 内的非零端口 `Port`），必须改用受检转换契约 **`core::convert::TryFrom<T>`**：
+Rust 没有隐式零值初始化，结构体必须显式填满每个字段，由 `core::default::Default` 统一提供无参初始值约定：
 
 ```rust
-pub trait TryFrom<T>: Sized {
-    type Error;
-    fn try_from(value: T) -> Result<Self, Self::Error>;
+pub trait Default {
+    fn default() -> Self;
 }
 ```
 
-给定源类型 `T` 与目标类型 `Self`，失败的错误类型唯一确定，因此用关联类型 `type Error;` 锁定。标准库同样内置了一揽子实现，只需手写 `TryFrom`，调用方即自动获得返回 `Result` 的 `.try_into()` 方法并可直接配合 `?` 传播错误。
+在服务端与工具库开发中，实现 `Default` 主要解锁三项实用能力：
 
-## 默认初值：`Default` 与不变量保护
+1. **结构体更新语法组装业务配置**：为 `ServerConfig` 实现合理默认值后，调用方只需指定关心的字段并写上 `..Default::default()`，即可省去繁琐的全字段传参；
+2. **`Option<T>::unwrap_or_default()`**：可选参数为 `None` 时自动回退到 `T::default()`；
+3. **`std::mem::take(&mut target)` 零分配移交缓冲**：面对可变借用 `&mut String` 或 `&mut Vec<T>`，无需外包 `Option`（对比[消灭空指针：`Option<T>` 与空位优化](/types/option-and-null/)中的 `Option::take`），直接向原槽位填入 `Default::default()` 空壳并抽走原堆缓冲区所有权——空 `String::new()` 与 `Vec::new()` 容量为 `0`、不申请堆内存，整步置换零堆分配。
 
-Rust 要求实例化结构体时显式初始化每个字段，由 **`core::default::Default`**（`fn default() -> Self;`）统一提供无参初始值。实现 `Default` 后，除了支持 `Config { timeout: 30, ..Default::default() }` 更新语法外，还解锁两项实用工具：
-
-1. **`Option<T>::unwrap_or_default()`**：为 `None` 时自动调用 `T::default()` 回退；
-2. **`std::mem::take(&mut target)`**：面对可变借用 `&mut String` 或 `&mut Vec<T>`，无需外包 `Option`（对比[工程裁决：驾驭 `Option` / `Result`](/types/error-handling/)中的 `Option::take`），直接向原槽位填入 `Default::default()` 空壳并抽走原堆缓冲区所有权——空 `String::new()` 与 `Vec::new()` 容量为 `0`、不申请堆内存，整步置换零堆分配。
-
-<Aside type="caution" title="防止 #[derive(Default)] 绕过受检边界">
-`u16` 的默认值是 `0`。若对规定合法域为 `1..=65535` 的 `struct Port(u16)` 直接标注 `#[derive(Default)]`，编译器会生成返回 **`Port(0)`** 的实现，使外部调用 `Port::default()` 即可绕过 `TryFrom` 造出非法实例。带有合法域不变量的类型，应手写 `impl Default` 返回合法初值（如 `Port(8080)`），或直接不实现 `Default`。
-</Aside>
-
-运行实验源码，核对 `Port` 的受检转换、手写 `Default`、`ToOwned` 升级与 `mem::take` 零分配抽取：
+下面的代码为 `Port` 手写合法默认端口 `8080`，配合 `.to_owned()` 组装 `ServerConfig`，并在 `flush_buffer` 中通过 `mem::take` 零分配抽走字符串缓冲：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/convention-traits.rs</code>（节选）</small>
-<Code code={conventionTraits} lang="rust" anchor="port_contracts,to_owned_and_take" />
+<Code code={conventionTraits} lang="rust" anchor="owned_and_default" />
 
-<small class="code-source">源文件：<code>examples/types/traits/src/bin/convention-traits.rs</code></small>
-<Code code={conventionTraits} lang="rust" collapse={10} />
-
-<small class="code-source">运行输出</small>
-```text
-default = localhost:8080
-try_from: ok=Ok(Port(9000)), err=Err("port out of 1..=65535 range")
-as_bytes len = 4
-into_bytes = [80, 73, 78, 71], after take len = 0
-```
+<Aside type="caution" title="防止 #[derive(Default)] 绕过 TryFrom 约束">
+`u16` 的默认值是 `0`。若对规定合法域为 `1..=65535` 的 `struct Port(u16)` 直接标注 `#[derive(Default)]`，编译器会按字段自动生成返回 **`Port(0)`** 的实现，使外部调用 `Port::default()` 即可绕过 `TryFrom` 造出非法零端口。带有合法域不变量的类型，必须手写 `impl Default` 返回合法初值（如 `Port(8080)`），或直接不实现 `Default`。
+</Aside>
 
 ## 成本命名法则：`as_`、`to_` 与 `into_`
 
-汇总前三节的全部转换契约，标准库 [API 命名指南](https://rust-lang.github.io/api-guidelines/naming.html)（详查附录「[Rust 命名约定与工程惯例速查](/appendix/basics/conventions/)」）将所有权流向与堆分配成本直接编码进了方法名前缀：
+汇总前三节的全部生态转换与视图 Trait，标准库 [API 命名指南](https://rust-lang.github.io/api-guidelines/naming.html)（详查附录「[Rust 命名约定与工程惯例速查](/appendix/basics/conventions/)」）将所有权流向与堆分配成本直接编码进了方法名前缀：
 
-| 转换方向 | 代表 `Trait` | 方法前缀 | 接收者 | 分配成本与原变量状态 | 标准库示例 |
+| 转换方向 | 代表 Trait | 方法前缀 | 接收者 | 分配成本与原变量状态 | 标准库示例 |
 | --- | --- | --- | --- | --- | --- |
 | **借用取视图** | `AsRef` / `Borrow` | **`as_...`** | `&self` | **零堆分配**；构造引用或胖指针，原变量继续有效 | `s.as_str()`、`s.as_bytes()`、`v.as_slice()` |
 | **借用造新值** | `ToOwned` / `Clone` | **`to_...`** | `&self` | **有分配成本**；申请新堆块并复制字节，原变量继续有效 | `s.to_owned()`、`s.to_lowercase()`、`slice.to_vec()` |
@@ -82,4 +92,17 @@ into_bytes = [80, 73, 78, 71], after take len = 0
 
 <span class="rr-keypoint">审查循环热路径代码时，重点核查密集的 `.to_vec()`、`.to_owned()` 与 `.clone()`：下游仅只读时换用 `as_bytes()`，原值不再使用时换用 `into_bytes()`（或 `mem::take`）复用已有堆内存。</span>
 
-看到任何模块都能事后实现 `Trait`、标准库还存在大量 `impl<T>` 一揽子实现，下一个全局问题随之浮现：当成千上万个第三方包各自独立编译并链接进同一个程序时，编译器靠什么防止两份 `Trait` 实现发生冲突？下一节拆解孤儿规则与全局一致性。
+运行完整示例核对四类转换与成本行为：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/convention-traits.rs</code></small>
+<Code code={conventionTraits} lang="rust" collapse={10} />
+
+<small class="code-source">运行输出</small>
+```text
+try_from: ok=Ok(Port(9000)), err=Err("port out of 1..=65535 range")
+cfg = 0.0.0.0:8080, max_conns=1024, fallback=8080
+as_bytes len = 4
+into_bytes = [80, 73, 78, 71], after take len = 0
+```
+
+看到任何模块都能事后实现 Trait、标准库还存在大量 `impl<T>` 一揽子实现，下一个全局问题随之浮现：当成千上万个第三方包各自独立编译并链接进同一个程序时，编译器靠什么防止两份 Trait 实现发生冲突？下一节拆解孤儿规则与全局一致性。

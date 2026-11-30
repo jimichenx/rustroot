@@ -1,6 +1,7 @@
 ---
 title: "Declarations and bindings: copy, move, and borrowing"
 description: Learn basic syntax and how to read rustc diagnostics in a first runnable Rust program, then contrast how the same equals sign splits into copy, move, and borrowing across integers, String, and references.
+share: "`i32` copies, `String` moves ownership, and `&String` borrows an address."
 sidebar:
   label: Declarations and bindings
   order: 1
@@ -95,7 +96,7 @@ help: consider cloning the value if the performance cost is acceptable
 
 This is the first `rustc` diagnostic in this guide. Rather than memorizing error code `E0382`, read a Rust diagnostic by following the dashes (`-`) and carets (`^`) underneath the source lines—these three annotations replay the exact **compile-time state table** established in [Copy and move](/memory/minimal-model/):
 
-1. **The static criterion (line 3 annotation)**: `s` has type `String`, which does not implement the `Copy` trait (a trait is a compile-time behavioral contract). Inside the real Rust compiler, the single rule separating copy from move is **whether a type implements `Copy`**: scalars such as `i32` and `bool` implement `Copy` and follow copy semantics, whereas `String` does not implement `Copy` and follows move semantics.
+1. **The static criterion (line 3 annotation)**: `s` has type `String`, which does not implement the `Copy` trait (a trait declares the operations a type supports). Inside the real Rust compiler, the single rule separating copy from move is **whether a type implements `Copy`**: scalars such as `i32` and `bool` implement `Copy` and follow copy semantics, whereas `String` does not implement `Copy` and follows move semantics.
 2. **Transferring responsibility (line 4 `value moved here`)**: executing `let t = s;` copies only the 24-byte control header bitwise from `s` into `t` at runtime (`s`'s stack slot remains in the current stack frame, and code generation can often elide even that stack copy). Inside the compile-time state table, cleanup responsibility for the heap buffer transfers to `t`, and `s` is marked **invalid** (moved-from).
 3. **Blocking the invalid read (line 5 `value borrowed here after move`)**: `println!` borrows its argument to read it (which is why printing `t` on line 6 does not move `t`), yet `s` is already marked invalid in the state table, so the borrow checker blocks borrowing `s` on the spot.
 

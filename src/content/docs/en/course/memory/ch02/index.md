@@ -1,6 +1,7 @@
 ---
 title: Variables and assignment
 description: Bring the ownership and borrowing model into real Rust code, tracing the compile-time state table and cleanup responsibility across variable declarations, reassignment, and shadowing.
+share: "Declarations, reassignments, and shadowing each decide when old values drop."
 id: variables
 ---
 

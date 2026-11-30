@@ -1,0 +1,168 @@
+---
+title: "Pattern matching and exhaustiveness: match, let destructuring, if let, and let else"
+description: Trace why shared enum payloads forbid is/as casts, master exhaustive match destructuring, connect refutable patterns to if let and let else, and verify move-versus-borrow rules in pattern bindings.
+share: "Patterns fuse tag checking and payload extraction into one step; `match` enforces exhaustiveness."
+sidebar:
+  label: Pattern matching and exhaustiveness
+  order: 2
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import matchRole from '../../../../../../../examples/types/enum-option-match/src/bin/match-role.rs?raw';
+import letPatternRefutable from '../../../../../../../examples/types/enum-option-match/src/bin/let-pattern-refutable.rs?raw';
+import ifLetAndLetElse from '../../../../../../../examples/types/pattern-ownership/src/bin/if-let-and-let-else.rs?raw';
+import matchMoveAndBorrow from '../../../../../../../examples/types/pattern-ownership/src/bin/match-move-and-borrow.rs?raw';
+
+If `Role::Member(500)` and `Role::Admin { ... }` hold data inside their payload area, why can you neither access `r.security_key` with a dot nor check `if r is Member` followed by an `r as Member` cast?
+
+## Why dot access and `is` / `as` casts do not exist
+
+In a `struct`, every field exists simultaneously, so `user.name` is always valid. Inside `enum Role`'s fixed-size slot, variants time-share a single payload region—when the discriminant is `Guest`, those 16 bytes are uninitialized, so allowing `r.security_key` would read garbage bits.
+
+Splitting inspection into a separate tag test (`is`) and downcast (`as`) fails for two further reasons:
+
+1. **Variants are not types**: as the previous section verified (`E0573`), `Role::Member` is a variant constructor rather than a type, leaving nothing to cast *to*.
+2. **Decoupled checks can drift out of sync**: if tag testing and payload access were separate operations, nothing in the syntax would prevent testing `if (r instanceof Guest)` and accidentally casting `((Member) r)` inside the body.
+
+Rust therefore requires **destructuring through patterns**—<span class="rr-keypoint">fusing "verify the active runtime variant" and "extract payload fields under that variant's layout" into a single indivisible step.</span>
+
+## `match` and compile-time exhaustiveness
+
+When branching across every variant of an enum, reach for a **`match`** expression:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/match-role.rs</code></small>
+<Code code={matchRole} lang="rust" />
+
+Running `match-role.rs` prints `quotas: 10, 600, 11999`. Two syntax rules govern `match` arms:
+
+- **Top-to-bottom arm evaluation**: `match role` tests arms in order, each written **`pattern => expression,`** (wrapping multi-statement bodies in `{ ... }`).
+- **Destructuring mirrors construction**: unpack a variant using the exact shape that built it—`Role::Member(points)` binds the tuple payload to `points`, and `Role::Admin { dept_id, security_key }` binds named fields. Ignore unneeded payloads with `_` or `..` (`Role::Member(_)`, `Role::Admin { dept_id, .. }`).
+
+On top of that syntax, `rustc` enforces two static checks:
+
+1. **All arms must yield the same type**: like `if / else` in [Tuples, functions, and expressions](/types/functions-and-expressions/), `match` is an expression whose arms must agree on one return type (`u64` above, or `E0308` otherwise).
+2. **Exhaustiveness checking (`E0004`)**: `match` must cover **every inhabited value** of the scrutinee type. Commenting out line 12 (`Role::Admin`) fails immediately:
+
+<small class="code-source">Compiler output (after commenting out line 12 in match-role.rs)</small>
+```text
+error[E0004]: non-exhaustive patterns: `&Role::Admin { .. }` not covered
+ --> types/enum-option-match/src/bin/match-role.rs:9:11
+  |
+9 |     match role {
+  |           ^^^^ pattern `&Role::Admin { .. }` not covered
+```
+
+Exhaustiveness checks nested sub-patterns too: writing `Role::Member(0)` without covering non-zero point values triggers `E0004` the exact same way. During large refactors, adding a fourth variant `Auditor` to `enum Role` turns `cargo build` into a complete checklist of every `match` site across the codebase that needs updating.
+
+When only one or two variants need custom logic, a trailing wildcard arm `_ => default_val` catches everything else.
+
+<Aside type="caution" title="Avoid reflexively slapping _ onto core domain enums">
+A catch-all `_` arm silences future `E0004` compiler reminders—a newly added `Auditor` variant will silently fall into `_`. In authorization or state-machine code, list every variant explicitly (combining shared logic with `|` as `Role::Guest | Role::Member(_) => ...`).
+</Aside>
+
+## From `let` destructuring to `if let` and `let else`
+
+<Aside type="note" title="Patterns work far beyond enum and match">
+Pattern matching is Rust's universal destructuring syntax: alongside `enum` and `match`, the exact same patterns unpack tuples, structs, slices, and literal ranges inside ordinary `let` bindings, function parameters (`fn move_to((x, y): (i32, i32))`), and `for` loop headers (see [Pattern matching reference](/appendix/basics/pattern-matching/) and [The expression problem: OOP, FP, and Rust](/appendix/comparisons/oop-and-fp/)).
+</Aside>
+
+Every `let` statement already has the grammar `let pattern = expression;` (`let x = 5;` in [Declarations and bindings](/memory/bindings/) is an identifier pattern catching the whole value), which lets a single `let` unpack tuples and structs directly.
+
+If a block of code **only cares about `Role::Member`**, can you skip `match` and write a bare `let Role::Member(points) = role;`?
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/let-pattern-refutable.rs</code></small>
+<Code code={letPatternRefutable} lang="rust" />
+
+Lines 15 and 16 unpack `(x, y)` and `User { name, age }` cleanly (`point = (10, 20), user = Ferris (7)`), whereas uncommenting line 20 (`// let Role::Member(points) = _role;`) fails with `error[E0005]`:
+
+<small class="code-source">Compiler output (after uncommenting line 20 in let-pattern-refutable.rs)</small>
+```text
+error[E0005]: refutable pattern in local binding
+  --> types/enum-option-match/src/bin/let-pattern-refutable.rs:20:9
+   |
+20 |     let Role::Member(points) = _role;
+   |         ^^^^^^^^^^^^^^^^^^^^ patterns `Role::Guest` and `Role::Admin { .. }` not covered
+   |
+   = note: `let` bindings require an "irrefutable pattern", like a `struct` or an `enum` with only one variant
+```
+
+That error draws the exact line between product-type and sum-type destructuring:
+
+1. **Irrefutable patterns (guaranteed to match)**: `(i32, i32)` and `User` have only one possible shape, so `(x, y)` and `User { name, age }` always succeed and work directly in `let` statements and function parameters.
+2. **Refutable patterns (may fail to match)**: `Role` has three variants; if `_role` is `Guest` or `Admin` at runtime, `points` has nothing to bind to.
+
+Whenever a pattern is refutable, `rustc` requires control flow for the non-matching path—yielding two single-variant shorthands alongside `match`:
+
+| How non-matching variants are handled | Construct | Shape |
+| --- | --- | --- |
+| **Branch over every variant explicitly** | **`match`** | Exhaustive `pattern => expr` arms |
+| **Run a block on match; skip silently otherwise** | **`if let`** | Prefix `if` before `let pattern = expr` |
+| **Bind into outer scope on match; diverge otherwise** | **`let else`** | Append `else { return ...; }` after `let pattern = expr` |
+
+### `if let`: act on a single variant
+
+<small class="code-source">Source: <code>examples/types/pattern-ownership/src/bin/if-let-and-let-else.rs</code> (excerpt)</small>
+<Code code={ifLetAndLetElse} lang="rust" anchor="if_let" />
+
+When `&user` matches `Role::Member`, `points` is bound inside the `{ ... }` block; otherwise execution skips straight past (when you only want a `bool` test without binding any payload, reach for `matches!(user, Role::Member(_))`).
+
+### `let else`: guard and keep the happy path flat
+
+When subsequent logic requires a variant's payload to proceed, nesting `if let` blocks pushes code rightward. **`let else`** inverts the guard:
+
+<small class="code-source">Source: <code>examples/types/pattern-ownership/src/bin/if-let-and-let-else.rs</code> (excerpt)</small>
+<Code code={ifLetAndLetElse} lang="rust" anchor="let_else" />
+
+On match, `dept_id` and `security_key` bind directly into the **enclosing scope** at zero extra indentation; on mismatch, the `else` block runs—and `rustc` requires that `else` block to diverge (`return`, `break`, `continue`, or `panic!`) so outer code can never observe uninitialized bindings.
+
+<small class="code-source">Source: <code>examples/types/pattern-ownership/src/bin/if-let-and-let-else.rs</code></small>
+<Code code={ifLetAndLetElse} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+member bonus points = 500
+guest check = 0
+admin check = 10000
+```
+
+## Moves and borrows inside pattern bindings
+
+Across `match`, `let`, `if let`, and `let else`, ownership transfer only happens when a pattern actually binds a non-`Copy` payload to a variable. What happens to a `String` payload depends jointly on **the scrutinee expression** (`&task`, `&mut task`, or `task`) and **whether the pattern binds the payload**:
+
+<small class="code-source">Source: <code>examples/types/pattern-ownership/src/bin/match-move-and-borrow.rs</code></small>
+<Code code={matchMoveAndBorrow} lang="rust" />
+
+<small class="code-source">Program output and compiler diagnostic (after uncommenting line 32)</small>
+```text
+inspecting: backup-db
+has a run task
+consuming: backup-db (urgent)
+
+error[E0382]: borrow of partially moved value: `task`
+  --> types/pattern-ownership/src/bin/match-move-and-borrow.rs:32:28
+   |
+28 |         Task::Run(name) => println!("consuming: {name}"),
+   |                   ---- value partially moved here
+...
+32 |     println!("after move: {task:?}");
+   |                            ^^^^ value borrowed here after partial move
+```
+
+Trace the two rules across the four `match` blocks above:
+
+1. **Matching a reference pushes borrows into bindings automatically (match ergonomics)**: the first two `match` expressions inspect `&Task` and `&mut Task` while writing value-shaped `Task::Run(name)` patterns—`rustc` looks through the outer reference and binds `name` as `&String` or `&mut String`.
+2. **Matching by value only moves when a variable binding is created**: the third `match task` inspects `task` by value using wildcard `Task::Run(_)`, binding nothing and leaving `task` completely intact (note that `_name` with a leading underscore *is* still a real variable binding and moves ownership; only bare `_` skips binding—see [Pattern matching reference](/appendix/basics/pattern-matching/)). Only the fourth `match task` with `Task::Run(name)` moves the `String` into `name` (`E0382` on subsequent use of `task`).
+
+For a binding pattern `Task::Run(name)`, the three scrutinee forms parallel method receivers directly:
+
+| Scrutinee expression | Type of `name` in `Task::Run(name)` | Ownership effect | `task` after match |
+| --- | --- | --- | --- |
+| **`&task`** (shared ref) | **`&String`** | Shared read-only borrow | Valid (default for inspection) |
+| **`&mut task`** (mutable ref) | **`&mut String`** | Exclusive mutable borrow | Valid; mutates payload in place |
+| **`task`** (by value) | **`String`** | Moves payload (if non-`Copy`) | **Partially moved (`E0382`)** (`Task::Run(_)` does not move) |
+
+## Symmetry of construction and destructuring
+
+Construction (`Role::Member(500)`) packs a tag and payload together; destructuring (`match`, `if let`, `let else`) checks that tag and unpacks the payload along the exact inverse shape—catching omitted cases with `E0004`, refutable `let` bindings with `E0005`, and post-move reads with `E0382`.
+
+What happens when we apply closed sum types and exhaustive matching directly to software's most notorious bug—**a value that might be present or absent (`null`)**? The next section unpacks `Option<T>` and niche optimization.

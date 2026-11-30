@@ -1,69 +1,20 @@
 ---
-title: "工程裁决：驾驭 Option / Result 的表达力与 panic! 边界"
-description: 确立「系统边界拆包、内部传递有效值」的分层原则，掌握 unwrap_or、as_ref 与 take 的转换用法，并划清 Result 与 panic!（及 unwrap/expect）的代码审查边界。
-share: "在系统边界解开 `Option` 与 `Result`，内部传递有效值。预期失败用 `Result`，程序缺陷才 `panic!`。"
+title: "何时返回 Option 或 Result，何时触发 panic!？"
+description: 按接口约定划清允许调用方处理的失败结果（Result / Option）与违反前置承诺或内部不变量的缺陷（panic!），并确立审查 unwrap 与 expect 的准绳。
+share: "接口允许调用方处理的失败返回 `Result` 或 `Option`，违反前置条件才触发 `panic!`。"
 sidebar:
-  label: 工程裁决与 panic! 边界
+  label: 错误处理与 panic!
   order: 5
 ---
 
-import { Aside, Code } from '@astrojs/starlight/components';
-import asRefTake from '../../../../../../../examples/types/pattern-ownership/src/bin/as-ref-take.rs?raw';
+import { Code } from '@astrojs/starlight/components';
 import panicOrOption from '../../../../../../../examples/types/result-and-panic/src/bin/panic-or-option.rs?raw';
 
-掌握 `Option<T>` 与 `Result<T, E>` 的机制后，初次编写几百行真实业务代码的开发者通常会遇到两处工程疑问：一是觉得每走一步都在拆包，代码显得繁琐；二是既然 `v.get(i)` 返回 `Option` 如此安全，为什么标准库仍保留越界直接崩溃（`panic!`）的 `v[i]`？本节从架构分层、转换方法与错误分类三个层面给出裁决判据。
-
-## 在边界拆包，内部传递有效值
-
-回到[困难三角](/memory/hard-triangle/)的权衡视角：依靠栈内联枚举与空位优化，`Option` 和 `Result` 没有增加运行时开销；将空值与错误检查前移到编译期的代价，落在了**编写代码时必须当场交代失败分支**的表达约束上。
-
-初学者觉得「满屏都在拆包」，往往是因为沿用了其他语言「万事皆可空」的习惯，把内部业务函数的参数和结构体字段也普遍包上了 `Option<User>`，导致每个内部函数都在重复解包同一个值。
-
-消除冗余拆包的核心原则是**边界拦截、内部收窄**：
-
-- **只在系统输入或查询边界使用 `Option` / `Result`**（如解析 HTTP 请求参数、读取配置文件、按 ID 查询数据库）；
-- 在入口函数处，用上一节的 **`?`** 或 **`let Some(user) = ... else { return ...; }`** 一次性完成校验与解包；
-- **内部核心业务函数直接接收 `user: &User`、`amount: u64`**。由于普通类型编译期保证持有有效值，内部主干代码既无需反复拆 `Option`，也无需像其他语言那样到处补写 `if (user == null)`。
-
-## 常用转换：`unwrap_or`、`as_ref` 与 `take`
-
-在边界转换或访问结构体内的 `Option<T>`（对 `Result` 同理）时，以下三个标准库方法能省去绝大多数手写 `match`：
-
-<small class="code-source">源文件：<code>examples/types/pattern-ownership/src/bin/as-ref-take.rs</code></small>
-<Code code={asRefTake} lang="rust" />
-
-<small class="code-source">运行输出</small>
-```text
-display = anonymous
-peek = Some("Ferris")
-taken = Some("Ferris"), remaining u.name = None
-```
-
-### `unwrap_or` 与 `unwrap_or_else`
-
-需要「有值则取出、缺失或失败则回退到默认值」时，直接调用 **`.unwrap_or(默认值)`**（如第 12 行回退到 `"anonymous"`）。若默认值本身需要计算或分配堆内存（如构造新 `String`），则改用传闭包的 **`.unwrap_or_else(|| ...)`**，仅在遇到 `None` 或 `Err` 时才惰性求值。
-
-### `as_ref`：只读借出内部值
-
-当 `Option<String>` 作为结构体字段 `u.name` 存放，只想只读访问内部字符串而**不想触发部分移动掏空字段**时，调用 **`u.name.as_ref()`**。它借用原枚举并返回 `Option<&String>`，内部装的只是 8 字节只读引用，原字段保持有效。
-
-### `take`：从可变引用中移出值
-
-在 `&mut self` 方法中，如果手里只有可变引用 `&mut User`，却想把 `u.name: Option<String>` 里的 `String` 所有权移走返回，直接解构会因「引用背后禁止移出」（见[位置表达式与值表达式](/types/places-and-values/)）触发 `E0507`——移走后原字段会留下未初始化的空槽位。
-
-**`u.name.take()`** 通过「取出同时回填合法空值」化解了这条限制：它接收 `&mut Option<T>`，将原有的 `Some("Ferris")` 换出并返回给调用方，同时把原地 `u.name` 改写为合法的 `None`，既拿到了 `String` 所有权，又保持了结构体字段完整初始化。
-
-| 手里持有的值 | 目标操作 | 标准库方法 |
-| --- | --- | --- |
-| `Option<T>` / `Result<T, E>` | 缺失或失败时回退默认值 | `opt.unwrap_or(default)` |
-| `&Option<String>` | 只读借用内部值，不移动原字段 | `opt.as_ref()` → `Option<&String>` |
-| `&mut Option<String>` | 抽走内部 `String` 所有权，原地置空 | `opt.take()` → `Option<String>`（原处留 `None`） |
+前两节分别用 `Option<T>` 与 `Result<T, E>` 把「值缺失」与「操作失败」写进了函数返回签名。但翻看标准库会发现一个现象：同样面对索引越界，`v.get(i)` 返回 `Option<&T>`，下标语法 `v[i]` 却直接触发 **`panic!`**。本节围绕接口约定划清两类通道的职责边界，并给出审查 `.unwrap()` 与 `.expect()` 的裁决准绳。
 
 ## `Result` 与 `panic!` 的工程边界
 
-再回答第二个问题：为什么标准库同时提供返回 `Option<&T>` 的 `v.get(i)` 与越界直接 `panic!` 的 `v[i]`？若规定每次写 `v[i]` 或整数运算都必须返回 `Option` / `Result`，连 `for i in 0..v.len()` 这样下标已受循环边界保证的代码也会被拆包噪声淹没。
-
-Rust 按「失败源于外部环境还是程序内部缺陷」将异常状况分为两类通道：
+判断一次失败该返回 `Option` / `Result` 还是触发 `panic!`，如果只看「失败数据来自外部还是内部」并不够准确——同一个来自外部请求的索引 `i = 10`，传给 `v.get(i)` 与传给 `v[i]` 会得到截然不同的处理。<span class="rr-keypoint">真正立得住的首要判据是：这次失败是否属于该接口允许调用方处理的结果？</span>
 
 <small class="code-source">源文件：<code>examples/types/result-and-panic/src/bin/panic-or-option.rs</code></small>
 <Code code={panicOrOption} lang="rust" />
@@ -74,27 +25,29 @@ None
 42
 ```
 
-### 外部预期失败返回 `Result` / `Option`
+### 接口允许调用方处理的失败：返回 `Result` / `Option`
 
-当失败由**外部输入或运行环境**引起（用户输入格式非法、配置文件不存在、网络超时、用外部传入的未知索引调 `v.get(i)` 查询），即便代码逻辑完全正确，线上仍会正常发生。这类**可恢复失败**必须通过 `Result` 或 `Option` 写进函数签名，交由调用方决定重试、回退或向上传播。
+当接口约定本身**接纳可能失败的输入，并将「未命中 / 操作失败」作为正常业务结果的一部分**交给调用方决策时，必须通过 `Result` 或 `Option` 写进返回签名。例如 `v.get(i)` 允许传入任意未知索引查询，越界就返回 `None`；`str::parse` 允许传入任意文本解析，格式不合法就返回 `Err`；`File::open` 允许目标文件缺失或无权限，失败交由调用方重试、回退或向上传播。
 
-### 内部契约破坏触发 `panic!`
+### 违反接口前置条件或内部不变量：触发 `panic!`
 
-当失败意味着**代码自身的逻辑缺陷打破了前置契约或内部不变量**（如计算出的内部下标在 `v[i]` 处越界、切片落入 UTF-8 字符内部），调用方无法在运行期替程序员修复逻辑错误。此时应直接触发 **`panic!`**，打印出错位置并清理当前线程栈帧，防止带着损坏状态继续运行。
+当接口约定**要求调用方事先保证前置条件成立**（否则连每次 `for i in 0..v.len()` 已知合法的访问也要被迫写拆包分支），或函数内部检测到本不该出现的逻辑矛盾时，越界意味着调用方没有守住该前提，或程序自身存在缺陷。例如 `v[i]` 的前置条件就是 `i < v.len()`，一旦越界便直接触发 **`panic!`** 中止当前执行路径，防止带着损坏状态继续运行。
 
-| 维度 | 可恢复失败：`Result<T, E>` / `Option<T>` | 不可恢复缺陷：`panic!` |
+（注：默认配置 `panic = "unwind"` 下，`panic!` 会沿当前线程调用栈逐层展开并清理已初始化的局部值；若在 `Cargo.toml` 中配置了 `panic = "abort"`，则会直接终止整个进程而不展开栈帧。）
+
+| 维度 | 允许调用方处理的结果：`Result<T, E>` / `Option<T>` | 违反前置条件或内部不变量：`panic!` |
 | --- | --- | --- |
-| **问题根源** | 外部输入或环境（格式错误、文件缺失、未查到记录） | 程序内部逻辑缺陷（下标越界、不变量被破坏） |
-| **调用方职责** | 显式处理（重试、回退默认值或 `?` 传播） | 无法运行期恢复，需修复源码逻辑 |
+| **边界含义** | 失败是接口预期的合法分支（未查到、格式非法、I/O 失败） | 调用方违反前置条件，或程序内部逻辑出现缺陷 |
+| **调用方职责** | 显式处理分支（重试、回退默认值或 `?` 传播） | 调用前保证条件成立，或修复源码缺陷 |
 | **代表接口** | `v.get(i)`、`str::parse()`、`File::open()` | `v[i]`、`assert!()`、越界切片 `&s[0..99]` |
 
 ## 审查 `.unwrap()` 与 `.expect()`
 
-`.unwrap()` 与 `.expect("说明")` 的作用，是将原本可恢复的 `Option` / `Result` 转为「遇到 `None` 或 `Err` 当场 `panic!`」。编写或审查代码（包括 AI 生成的代码）时，按三条标准裁决：
+`.unwrap()` 与 `.expect("说明")` 的作用，是将原本允许恢复的 `Option` / `Result` 转为「遇到 `None` 或 `Err` 当场 `panic!`」。编写或审查代码（包括 AI 生成的代码）时，按三条标准裁决：
 
-1. **生产业务主干禁止对外部输入调用 `.unwrap()`**：解析请求头、读取环境变量或查表后直接接 `.unwrap()`（如 `req.headers.get("Authorization").unwrap()`），一旦收到缺失字段的外部请求就会令工作线程崩溃；审查时应改为 `?`、`let ... else` 或 `.unwrap_or`；
-2. **确认内部不变量成立时使用 `.expect("原因")`**：如上例第 8 行 `"42".parse().expect("a literal we wrote ourselves")`，字面量 `"42"` 在源码中已知合法，仅因 `parse` 签名统一返回 `Result` 才需拆包；此时用 `.expect(...)` 注明不变量成立的依据，万一日后改动破坏了假设也能在崩溃日志中直接定位原因；
-3. **测试与一次性脚本可放宽**：在 `#[test]` 单元测试中，希望失败时立即中止测试报错，可直接使用 `.unwrap()` 或 `?`。
+1. **生产业务主干禁止对未校验的外部输入调用 `.unwrap()`**：解析请求头、读取环境变量或按外部参数查表后直接接 `.unwrap()`（如 `req.headers.get("Authorization").unwrap()`），等于把本应交业务分支处理的正常缺失升级成了线程崩溃；审查时应改为 `?`、`let ... else` 或 `.unwrap_or`；
+2. **确认前置条件或内部不变量已成立时使用 `.expect("原因")`**：如上例第 8 行 `"42".parse().expect("a literal we wrote ourselves")`，字面量 `"42"` 在源码中已知合法，仅因 `parse` 签名面向任意字符串统一返回 `Result` 才需拆包；此时用 `.expect(...)` 写明不变量成立的依据，万一日后改动破坏了假设也能在崩溃日志中直接定位；
+3. **测试与原型脚本可按需简化**：在 `#[test]` 单元测试中，希望失败时立即中止当前测试报错，可直接使用 `.unwrap()`；若将测试函数签名写为返回 `Result<(), E>`（将在[测试体系](/architecture/testing-system/)中展开），也可在测试体内直接使用 `?`。
 
 ## 本篇收束
 
@@ -102,7 +55,7 @@ None
 
 1. **[一切皆类型](/types/constructors/)**：将具体类型拆解为编译期类型表中的「物理表示 + 行为与安全约束」，确立类型构造器由外向内生成并重写约束的规则；
 2. **[引用与数据容器](/types/references-and-slices/)**：落到 `&T` / `&mut T`、`[T; N]`、`&[T]`、`Vec<T>`、`&str` / `String` 与 `HashMap<K, V>` 上，看清内联布局与借用排他如何防止扩容悬垂和下标移空；
-3. **[函数与结构体](/types/custom-types/)**：通过函数签名隔离跨函数契约，用扁平内联的积类型 `struct`、接收者三件套与位置表达式规则组织自有数据与方法；
-4. **枚举、模式匹配与错误建模（本章）**：用闭合和类型 `enum` 与穷尽模式匹配表达互斥分支，借普通库类型 `Option<T>` 与 `Result<T, E>` 在编译期替代空指针与隐式异常。
+3. **[函数与结构体](/types/custom-types/)**：通过函数签名划定跨函数边界，用扁平内联的积类型 `struct`、接收者三件套与位置表达式规则组织自有数据与方法；
+4. **枚举、模式匹配与错误建模（本章）**：用闭合和类型 `enum` 与穷尽模式匹配表达互斥分支，借标准库类型 `Option<T>` 与 `Result<T, E>` 在编译期替代空指针与隐式异常。
 
 到目前为止，我们定义的函数与方法都绑定在单一具体类型上。当十几种不同的具体类型需要共享同一套抽象行为时，在没有 `class extends` 继承的 Rust 里该如何组织代码？下一篇进入**[泛型、Trait 与函数式组合](/abstraction/)**，看编译器如何通过静态单态化与动态虚表胖指针实现多态。

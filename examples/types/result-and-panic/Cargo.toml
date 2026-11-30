@@ -4,4 +4,4 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Lesson 2.8 · Result, the ? operator, and panic"
+description = "Result error modeling, the ? propagation operator, and panic boundaries"

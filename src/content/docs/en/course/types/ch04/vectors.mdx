@@ -1,0 +1,177 @@
+---
+title: "Vectors: Vec<T> and contiguous heap memory"
+description: Start from vector creation and appending, trace how Vec<T>'s 24-byte header and heap reallocation force out E0502 and E0507, and establish selection criteria across contiguous sequence types.
+share: "`Vec<T>` manages heap memory via pointer, length, and capacity. Pushing at capacity can relocate and free the old buffer."
+sidebar:
+  label: Vectors (Vec<T>)
+  order: 4
+---
+
+import { Code } from '@astrojs/starlight/components';
+import VecCapacityGrowth from '../../../../../../components/course/VecCapacityGrowth.astro';
+import vecLayoutAndGrow from '../../../../../../../examples/types/slices/src/bin/vec-layout-and-grow.rs?raw';
+import vecSafetyRules from '../../../../../../../examples/types/slices/src/bin/vec-safety-rules.rs?raw';
+
+Fixed-size arrays `[T; N]` own their elements inline with compile-time length `N`; slice references `&[T]` accept any runtime length without owning storage. When a program collects a runtime-determined number of items from disk or the network, owns the buffer, and appends or removes elements over time, it uses **`Vec<T>`** (the Rust counterpart to Java's `ArrayList<T>` or Python's `list`).
+
+## `Vec<T>` basics
+
+Inspect creation, appending, and indexed reads in a short example:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/vec-safety-rules.rs</code> (excerpt)</small>
+<Code code={vecSafetyRules} lang="rust" anchor="basics" />
+
+<small class="code-source">Program output</small>
+```text
+first: 10, len: 3, empty len: 0
+```
+
+Three patterns handle everyday setup:
+
+- **Known initial elements use the `vec!` macro**: `vec![10, 20]` (or repeat syntax `vec![0; 4]`). Keep the punctuation straight: bare `[10, 20]` is a stack array `[i32; 2]`, whereas `vec![10, 20]` allocates a heap-backed `Vec<i32>`.
+- **Empty vectors start with `Vec::new()`**: if a subsequent `.push(...)` supplies an element, `rustc` infers `T` from that call; if the vector stays empty like `empty` above, annotate `: Vec<i32>` explicitly to fill `T`.
+- **Appending and reading**: bind with `let mut`, append to the back with `.push(...)`, and read elements and count via `scores[0]` and `.len()`.
+
+In isolation, creating, pushing, and indexing look almost identical to `ArrayList` or Python's `list`. Combine borrowing an element with `.push(...)`, or try pulling an element out by index, and you immediately hit two compile-time walls that never appear in garbage-collected languages.
+
+## Why borrowing an element blocks `push`
+
+Suppose a roster holds two names: borrow the first element into `leader`, append `"Carol"` to the vector, and then print `leader`:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/vec-safety-rules.rs</code> (excerpt)</small>
+<Code code={vecSafetyRules} lang="rust" anchor="push_while_borrowed" />
+
+Uncommenting line 14 (`// names.push(String::from("Carol"));`) triggers the same `E0502` borrow conflict seen in [References and mutable references](/types/reference-constructors/):
+
+<small class="code-source">Compiler output (after uncommenting line 14 in vec-safety-rules.rs)</small>
+```text
+error[E0502]: cannot borrow `names` as mutable because it is also borrowed as immutable
+  --> types/slices/src/bin/vec-safety-rules.rs:14:5
+   |
+13 |     let leader = &names[0];
+   |                   ----- immutable borrow occurs here
+14 |     names.push(String::from("Carol"));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+15 |     println!("leader: {leader}");
+   |                        ------ immutable borrow later used here
+```
+
+Why does appending element `2` at the tail endanger a read-only reference to element `0`? This is the **reallocation-induced dangling reference** previewed in [References and mutable references](/types/reference-constructors/), rooted directly in `Vec<T>`'s control header and growth mechanics.
+
+### The 24-byte control header and reallocation
+
+Because element count grows at runtime, `Vec<T>` stores its elements contiguously on the heap. On a 64-bit target, a `Vec<T>` variable on the stack occupies **24 bytes** across three logical fields (field order is not an ABI guarantee, and an empty `Vec::new()` allocates no heap memory until the first push):
+
+| Header field | Size (64-bit) | Role |
+| --- | --- | --- |
+| **`ptr`** | 8 bytes | Starting address of the contiguous element buffer on the heap |
+| **`len`** | 8 bytes (`usize`) | **Initialized length**: number of live elements currently stored |
+| **`cap`** | 8 bytes (`usize`) | **Allocated capacity**: maximum elements the current heap block holds before reallocating |
+
+Spare capacity splits `push` into two runtime paths:
+
+- **`len < cap`**: unused slots remain; `push` writes the new element at index `len` and increments `len` with zero heap allocation.
+- **`len == cap`**: the buffer is full; the allocator either extends the block in place or allocates a larger heap block elsewhere, copies existing elements bitwise into the new buffer, and **frees the old heap block on the spot**.
+
+<VecCapacityGrowth />
+
+Verify the stack header size alongside `len`, `cap`, and the heap pointer (`{:p}` formats an address in hex) across growth:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/vec-layout-and-grow.rs</code></small>
+<Code code={vecLayoutAndGrow} lang="rust" />
+
+<small class="code-source">Sample output (64-bit target; growth factor and address depend on the allocator)</small>
+```text
+empty: len = 0, cap = 2, stack size = 24 bytes
+full:  len = 2, cap = 2, heap ptr = 0x95f037700
+grown: len = 3, cap = 4, heap ptr = 0x95f037700
+```
+
+In that run, free space happened to follow the original allocation so the allocator grew it in place; whenever adjacent heap bytes are occupied, the buffer relocates to a fresh address and frees the old block. When an approximate element count is known ahead of a loop, `Vec::with_capacity(n)` pre-allocates up front to avoid repeated reallocations.
+
+### Object references vs. inline element storage
+
+Contrast `ArrayList<String>` in Java with `Vec<String>` in Rust to see why `E0502` fires:
+
+- **Java's `ArrayList<String>` stores object references in its backing array**: the `"Alice"` `String` object lives separately elsewhere on the heap. Even when `add("Carol")` replaces the backing array, a local `leader` variable still points to the live `"Alice"` object kept alive by the GC.
+- **Rust's `Vec<String>` packs elements inline inside its heap buffer**: each slot in `names`'s buffer holds a 24-byte `String` header directly. Taking `let leader = &names[0];` records the address of slot `0` inside the current heap buffer. If `names.push(...)` hits `len == cap`, allocates a new block, and **frees the old buffer**, `leader` immediately dangles into freed memory.
+
+<span class="rr-keypoint">The borrow checker never gambles on whether a particular `push` happens to relocate at runtime: whenever an element borrow's valid span overlaps `push` (which takes `&mut self`), compilation fails with `E0502`.</span> Finish pushing before borrowing elements, or finish reading `leader` before calling `push`, and the hazard disappears.
+
+## Why indexing cannot move an element out
+
+In Java, `String first = names.get(0);` copies an object reference. In Rust, **`names[0]`** designates the **`String` slot itself** inside the heap buffer, having type `String` rather than `&String` (indexing implicitly dereferences the element pointer, a rule unified under [Place expressions and value expressions](/types/places-and-values/)).
+
+Evaluating `names[0]` on the right-hand side of `=` extracts a value from that slot: `scores[0]` copies 4 bytes because `i32: Copy`, whereas `let first = names[0];` on `Vec<String>` attempts to **move** slot `0` out of the vector:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/vec-safety-rules.rs</code> (excerpt)</small>
+<Code code={vecSafetyRules} lang="rust" anchor="move_out_of_index" />
+
+Uncommenting line 19 (`// let first = names[0];`) triggers `error[E0507]`:
+
+<small class="code-source">Compiler output (after uncommenting line 19 in vec-safety-rules.rs)</small>
+```text
+error[E0507]: cannot move out of index of `Vec<String>`
+  --> types/slices/src/bin/vec-safety-rules.rs:19:17
+   |
+19 |     let first = names[0];
+   |                 ^^^^^^^^ move occurs because value has type `String`, which does not implement the `Copy` trait
+   |
+help: consider borrowing here
+   |
+19 |     let first = &names[0];
+   |                 +
+```
+
+The invariant matches `E0508` in [Arrays](/types/arrays/): `Vec<T>` guarantees that every slot in `0..len` holds an initialized `T` so scope exit can drop all `len` elements cleanly; moving slot `0` alone would punch an uninitialized hole into the middle of `0..len`.
+
+Separate **borrowing an element in place** from **removing ownership while closing the gap**:
+
+1. **Read-only borrows (element stays inside `Vec`)**:
+   - **`&names[i]`**: borrows `&String` directly (panicking at runtime if `i >= len`).
+   - **`names.get(i)`**: preferred whenever `i` may be out of bounds. Instead of dereferencing, `.get(i)` returns **`Option<&T>`** (`Option<&String>`): `Some(&names[i])` carrying an 8-byte shared reference when in bounds, or `None` when out of bounds, never moving the element (unpacked in [Eliminating null: Option\<T\> and niche optimization](/types/option-and-null/)).
+2. **Ownership extraction (shrinks `len` so `0..len` stays dense)**:
+   - **`names.pop()`**: removes and returns the last element as **`Option<T>`** (`Option<String>`) in `O(1)` time while decrementing `len` (`None` if empty). Notice in the output below that `second` (`Option<&String>`) and `popped` (`Option<String>`) both format via `{:?}` as `Some("Bob")`, yet `get(1)` only borrowed `"Bob"` whereas `pop()` took ownership and left `["Alice"]` behind.
+   - **`names.remove(i)`**: moves out index `i` and shifts all trailing elements one slot left (`O(N)`).
+   - **`names.swap_remove(i)`**: moves out index `i` and swaps the last element into slot `i` in `O(1)` time when order does not matter.
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/vec-safety-rules.rs</code></small>
+<Code code={vecSafetyRules} lang="rust" collapse={8} />
+
+<small class="code-source">Program output</small>
+```text
+first: 10, len: 3, empty len: 0
+leader: Alice
+get(1): Some("Bob"), get(99): None
+popped: Some("Bob"), remaining: ["Alice"]
+```
+
+### Three ownership modes in `for` loops
+
+Moving from single-element indexing to `for` loops exposes a common pitfall: omitting `&` after `in` consumes the collection (`E0382` on any post-loop use). State your ownership intent explicitly after `in`:
+
+```rust
+let mut scores = vec![10, 20, 30];
+for s in &scores { println!("{s}"); }
+for s in &mut scores { *s += 5; }
+for s in scores { println!("{s}"); }
+```
+
+- **`for s in &scores` (shared borrow)**: yields `s: &i32` on each step and leaves `scores` intact afterward—the default choice for read-only iteration.
+- **`for s in &mut scores` (in-place mutation)**: yields `s: &mut i32` so `*s += 5` updates each slot in place while `scores` retains ownership.
+- **`for s in scores` (by-value consumption)**: moves `scores` into the loop, yields owned elements one by one, and frees the heap buffer when the loop finishes.
+
+## Choosing among `[T; N]`, `Vec<T>`, and `&[T]`
+
+All three contiguous sequence types are now in place, with both `[T; N]` and `Vec<T>` borrowing into `&[T]` / `&mut [T]` at zero allocation cost:
+
+| Dimension | Array `[T; N]` | Vector `Vec<T>` | Slice `&[T]` / `&mut [T]` |
+| --- | --- | --- | --- |
+| **Where elements live** | Inline in stack frame or enclosing struct | Contiguously on the heap; `Vec` holds the header | Owns nothing; borrows stack, heap, or static memory |
+| **Stack width (64-bit)** | `N × size_of::<T>()` | **24 bytes** (`ptr`, `len`, `cap`) | **16 bytes** (`ptr`, `len`) |
+| **When length is fixed** | **Compile time** (part of the type) | **Runtime** (grows and shrinks dynamically) | **Runtime** (set when sliced; view cannot grow) |
+| **When to choose it** | Small, compile-time fixed counts (such as RGB `[u8; 3]`) | Runtime-sized collections or owned struct fields | **Function parameters** reading or mutating sequences (`fn f(data: &[T])`, never `&Vec<T>`) |
+
+Spot both anti-patterns immediately during code review: a signature like `fn average(nums: &Vec<f64>) -> f64` opening with `let first = nums[0];` needlessly shuts out stack arrays and subslices (widen `&Vec<f64>` to `&[f64]`) and panics on empty input (check `nums.first()` instead of indexing `nums[0]` blindly).
+
+Next, layer a valid-UTF-8 invariant onto `[u8]`, `&[u8]`, and `Vec<u8>`, and the design of Rust's string types falls straight into place.

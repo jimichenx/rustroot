@@ -37,10 +37,15 @@ fn main() {
         size_of::<BadRole>(),
         size_of::<Role>()
     );
+    let r1_size = size_of_val(&r1);
+    let r2_size = size_of_val(&r2);
+    let r3_size = size_of_val(&r3);
+    let roles = [r1, r2, r3];
     println!(
-        "r1 = {}B, r2 = {}B, r3 = {}B",
-        size_of_val(&r1),
-        size_of_val(&r2),
-        size_of_val(&r3)
+        "r1 = {}B, r2 = {}B, r3 = {}B, [Role; 3] = {}B",
+        r1_size,
+        r2_size,
+        r3_size,
+        size_of_val(&roles)
     );
 }

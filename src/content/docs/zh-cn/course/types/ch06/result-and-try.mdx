@@ -1,7 +1,7 @@
 ---
-title: "错误即数据：Result<T, E> 与 ? 短路传播"
-description: 对比隐式异常跳转与返回值错误建模，掌握标准库和类型 Result<T, E> 如何将成功结果与失败原因写进函数签名，并拆解 ? 运算符在编译期展开为 match 提前返回的短路机制。
-share: "`Result<T, E>` 把成败写进返回签名。`?` 在编译期展开为 `match` 分支提前返回。"
+title: "Result 如何表示失败，? 如何传播错误？"
+description: 对比隐式异常跳转与返回值错误建模，掌握标准库和类型 Result<T, E> 如何将成功结果与失败原因写进函数签名，并通过等价的 match 提前返回写法理解 ? 运算符的短路传播机制。
+share: "`Result<T, E>` 把成败写进返回签名。`?` 按等价的 `match` 分支解包或提前返回。"
 sidebar:
   label: Result 与 ? 短路传播
   order: 4
@@ -23,12 +23,12 @@ import mixedErrors from '../../../../../../../examples/types/result-and-panic/sr
 int n = Integer.parseInt(input);
 ```
 
-用审视 `null` 的同一套标准衡量，非受检异常（Unchecked Exception）存在两处同样的签名缺口：
+用审视 `null` 的同一套标准衡量，主流语言的异常机制卡在两难处境里：
 
-1. **返回签名隐瞒了失败分支**：单看 `int parseInt(String s)`，调用方看不出该函数可能失败，也看不出可能抛出哪些异常；
-2. **控制流隐式跳转**：任意一行普通调用都可能中途跳出当前函数，编译器无法强制调用方处理错误分支。
+1. **非受检异常隐瞒了失败分支**：以 `Integer.parseInt(String s)` 为代表，返回类型写着 `int`，签名里看不出该函数可能失败，也看不出会抛出 `NumberFormatException`；任意一行调用都可能隐式中断控制流向上跳转，编译器不强制调用方处理错误；
+2. **受检异常虽写进签名，却与返回值通道割裂**：Java 的受检异常（`throws IOException`）虽然在签名上标明了异常种类，但它属于独立于返回值的第二套语法通道，难以直接放进容器或与通用回调签名组合，导致现代工程与框架又大量退回非受检异常。
 
-既然「成功产出 `T`」与「失败给出原因 `E`」是同一次调用的两种互斥结果，Rust 直接用和类型把两者并列写进函数返回签名。
+既然「成功产出 `T`」与「失败给出原因 `E`」本就是同一次调用的两种互斥结果，Rust 没有另设一套异常跳转通道，而是直接用和类型把两者并列写进普通返回签名。
 
 ## 用 `Result<T, E>` 声明成败
 
@@ -63,24 +63,24 @@ forty-two: invalid digit found in string
 
 ## 用 `?` 运算符传播错误
 
-在实际调用链中，中间函数遇到错误时往往无法自行恢复，需要将错误向上返回给调用方。若只用手写 `match` 传播两次解析错误，代码会写成：
+在实际调用链中，中间函数遇到错误时往往无法自行恢复，需要将错误向上返回给调用方。若把两个输入字符串依次解析为端口对 `(u16, u16)`，只用手写 `match` 传播两次解析错误会写成：
 
 <small class="code-source">源文件：<code>examples/types/result-and-panic/src/bin/propagate-match.rs</code></small>
 <Code code={propagateMatch} lang="rust" />
 
-默认运行输出 `Ok(3)` 与 `Err(ParseIntError { kind: InvalidDigit })`。每一步调用后都跟着固定四行模板：命中 `Ok(n)` 取出值继续，命中 `Err(e)` 当场 `return Err(e)`。
+默认运行输出 `Ok((80, 443))` 与 `Err(ParseIntError { kind: InvalidDigit })`。每一步调用后都跟着固定四行模板：命中 `Ok(n)` 取出值继续，命中 `Err(e)` 当场 `return Err(e)`。
 
 为省去重复模板并保持从左到右的链式调用顺序（无需像早期废弃的前置宏 `try!(...)` 那样层层套括号），Rust 提供了紧跟在表达式末尾的**后缀 `?` 运算符**：
 
 <small class="code-source">源文件：<code>examples/types/result-and-panic/src/bin/propagate-question.rs</code>（节选）</small>
-<Code code={propagateQuestion} lang="rust" anchor="sum_two" />
+<Code code={propagateQuestion} lang="rust" anchor="parse_pair" />
 
-### `?` 的编译期 `match` 展开
+### `?` 的等价 `match` 写法
 
-<span class="rr-keypoint">`?` 并非隐式异常机制，它在编译期直接展开为带提前 `return` 的 `match` 分支：</span>
+<span class="rr-keypoint">`?` 并非隐式异常机制；对 `Result` 而言，它的短路行为可以用下面这段等价的 `match` 提前返回写法来理解</span>（编译器内部实际经由统一的短路协议处理，并非逐字照抄此源码）：
 
 ```rust
-let x = match a.parse::<i32>() {
+let x = match a.parse::<u16>() {
     Ok(n) => n,
     Err(e) => return Err(From::from(e)),
 };
@@ -90,7 +90,7 @@ let x = match a.parse::<i32>() {
 
 ### 在 `Option` 上链式短路
 
-在返回类型为 `Option<...>` 的函数中，`?` 同样可以直接作用于 `Option` 值——遇到 `Some(v)` 解包继续访问下一层，遇到 `None` 当场展开为 `return None;`：
+在返回类型为 `Option<...>` 的函数中，`?` 同样可以直接作用于 `Option` 值——配合上一节的 `.as_ref()`，遇到 `Some(v)` 解包继续访问下一层，遇到 `None` 当场执行 `return None;`：
 
 <small class="code-source">源文件：<code>examples/types/result-and-panic/src/bin/propagate-question.rs</code>（节选）</small>
 <Code code={propagateQuestion} lang="rust" anchor="user_city" />
@@ -102,18 +102,18 @@ let x = match a.parse::<i32>() {
 
 <small class="code-source">运行输出</small>
 ```text
-Ok(3)
+Ok((80, 443))
 Err(ParseIntError { kind: InvalidDigit })
 city = Some("Shanghai")
 ```
 
 ## `?` 的两条返回签名约束
 
-因为 `expr?` 会展开出针对当前所在函数的 `return Err(...)` 或 `return None;`，它直接受当前函数返回类型的约束：
+因为 `expr?` 等价于在失败分支向当前函数执行 `return Err(...)` 或 `return None;`，它直接受当前函数返回类型的约束：
 
 ### 函数返回类型必须兼容
 
-在返回 `()` 或普通整数 `u16` 的函数（如默认的 `fn main()`）内使用 `?`，展开出的 `return Err(e)` 会与返回签名冲突并触发 `error[E0277]`（`the ? operator can only be used in a function that returns Result or Option`）。同理，也不能在返回 `Result` 的函数里直接对 `Option` 用 `?`，需先调 `.ok_or(err)?` 将 `Option` 转为 `Result`。
+在返回 `()` 或普通整数 `u16` 的函数（如默认的 `fn main()`）内使用 `?`，失败分支的 `return Err(e)` 会与返回签名冲突并触发 `error[E0277]`（`the ? operator can only be used in a function that returns Result or Option`）。同理，也不能在返回 `Result` 的函数里直接对 `Option` 用 `?`，需先调 `.ok_or(err)?` 将 `Option` 转为 `Result`。
 
 ### 错误类型必须一致或可转换
 
@@ -135,6 +135,6 @@ error[E0277]: `?` couldn't convert the error to `ParseIntError`
   |                 ------------------------------^ the trait `From<std::io::Error>` is not implemented for `ParseIntError`
 ```
 
-标准库未定义从 `io::Error` 到 `ParseIntError` 的自动转换（`From` 转换契约与跨模块错误归并将在[转换契约与一揽子实现](/abstraction/conversions-and-from/)中展开；当前阶段也可用 `.map_err(|e| e.to_string())?` 显式转为统一的错误类型）。
+标准库未定义从 `io::Error` 到 `ParseIntError` 的自动转换。如何定义统一的业务错误类型、借助 `From` Trait 让 `?` 自动完成跨模块错误归并，将在[`From` / `Into` Trait 与一揽子实现](/abstraction/conversions-and-from/)中展开。
 
-至此，`Option<T>`、`Result<T, E>` 与 `?` 已全部就位。下一节进入本章收官，解决日常工程中的两个实操问题：如何在不频繁手写 `match` 的前提下转换引用后的 `Option` / `Result`，以及何时应当返回 `Result`、何时直接触发 `panic!`。
+至此，`Option<T>` 与 `Result<T, E>` 将可能缺失与可能失败全部纳入了普通返回签名；至于哪些失败不该放进返回值而应直接中止执行，由下一节划清边界。

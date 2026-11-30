@@ -65,7 +65,7 @@ error[E0382]: borrow of moved value: `team`
 
 ## 为什么持有查询结果时不能 `insert`
 
-再看查询环节。注意开篇与下方代码中的一个实用细节：尽管键类型 `K` 是 `String`，调用 `scores.get("Blue")` 时可以直接传入字面量 `"Blue"`（`&str`），无需为单次查询额外调用 `String::from` 分配堆内存（底层的 `Borrow` 等价查询契约将在[借用视图与只读 API 设计](/abstraction/asref-and-borrow/)中拆解）。
+再看查询环节。注意开篇与下方代码中的一个实用细节：尽管键类型 `K` 是 `String`，调用 `scores.get("Blue")` 时可以直接传入字面量 `"Blue"`（`&str`），无需为单次查询额外调用 `String::from` 分配堆内存（底层的 `Borrow` Trait 将在[`AsRef`、`AsMut` 与 `Borrow` Trait](/abstraction/asref-and-borrow/)中拆解）。
 
 接下来按 Java 的日常习惯写：先查出 `"Blue"` 的分数握在手里，顺手往表里写入另一支互不相干的队伍 `"Red"`，最后打印刚才查出的结果：
 
@@ -155,4 +155,4 @@ fn record_login(logins: &mut HashMap<String, u32>, user: String) {
 - **`VecDeque<T>`（双端队列）**：`Vec<T>` 在头部增删需整体平移后方元素（`O(N)`），高频在首尾两端增删元素时使用基于环形缓冲区的 `VecDeque<T>`。
 </Aside>
 
-走完本章，从基础引用 `&T` / `&mut T`、连续内存三载体 `[T; N]` / `&[T]` / `Vec<T>`、UTF-8 字符串到双参数键值容器 `HashMap<K, V>`，你已经看到同一套「物理表示 + 编译期安全约束」规则如何贯通所有内置与标准库容器。下一章进入[函数与结构体](/types/custom-types/)，看如何定义函数签名契约并组装自己的复合类型。
+走完本章，从基础引用 `&T` / `&mut T`、连续内存三载体 `[T; N]` / `&[T]` / `Vec<T>`、UTF-8 字符串到双参数键值容器 `HashMap<K, V>`，你已经看到同一套「物理表示 + 编译期安全约束」规则如何贯通所有内置与标准库容器。下一章进入[函数与结构体](/types/custom-types/)，看如何定义函数签名并组装自己的复合类型。

@@ -45,8 +45,12 @@ impl MyIterator for Counter {
 //     fn next_item(&mut self) -> Option<String> { None }
 // }
 
-fn inspect_first<C: MyIterator>(c: &mut C) -> Option<C::Item> {
-    c.next_item()
+fn log_first<C>(c: &mut C)
+where
+    C: MyIterator,
+    C::Item: std::fmt::Debug,
+{
+    println!("first = {:?}", c.next_item());
 }
 // ANCHOR_END: assoc_type
 
@@ -56,5 +60,5 @@ fn main() {
     println!("packets: {}, {}", p1.len, p2.len);
 
     let mut c = Counter { current: 0 };
-    println!("first = {:?}", inspect_first(&mut c));
+    log_first(&mut c);
 }

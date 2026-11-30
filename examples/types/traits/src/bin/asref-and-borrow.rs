@@ -8,13 +8,16 @@ pub fn has_toml_ext<P: AsRef<Path>>(path: P) -> bool {
 }
 
 fn has_toml_ext_inner(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "toml")
+    match path.extension() {
+        Some(ext) => ext == "toml",
+        None => false,
+    }
 }
 
 pub fn join_hosts<S: AsRef<str>>(hosts: &[S]) -> String {
     let mut out = String::new();
-    for (idx, host) in hosts.iter().enumerate() {
-        if idx > 0 {
+    for host in hosts {
+        if !out.is_empty() {
             out.push_str(", ");
         }
         out.push_str(host.as_ref());
@@ -22,6 +25,28 @@ pub fn join_hosts<S: AsRef<str>>(hosts: &[S]) -> String {
     out
 }
 // ANCHOR_END: path_and_slice
+
+// ANCHOR: frame_buf
+struct FrameBuf(Vec<u8>);
+
+impl AsRef<[u8]> for FrameBuf {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for FrameBuf {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+fn xor_mask<B: AsMut<[u8]>>(mut buf: B, key: u8) {
+    for byte in buf.as_mut() {
+        *byte ^= key;
+    }
+}
+// ANCHOR_END: frame_buf
 
 // ANCHOR: borrow_lookup
 struct RouteEntry<K> {
@@ -57,6 +82,12 @@ fn main() {
     let dynamic_hosts: Vec<String> = vec![String::from("cache-01"), String::from("cache-02")];
     println!("static  = {}", join_hosts(static_hosts));
     println!("dynamic = {}", join_hosts(&dynamic_hosts));
+
+    let mut frame = FrameBuf(vec![0x01, 0x02, 0x03]);
+    let mut stack_hdr = [0x10u8, 0x20];
+    xor_mask(&mut frame, 0xFF);
+    xor_mask(&mut stack_hdr, 0xFF);
+    println!("masked frame={:?}, hdr={:?}", frame.as_ref(), stack_hdr);
 
     let route = RouteEntry {
         key: String::from("gateway"),

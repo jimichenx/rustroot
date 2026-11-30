@@ -1,6 +1,7 @@
 ---
 title: "References: using data without taking cleanup responsibility"
 description: Move semantics alone consumes arguments even on read-only function calls; starting from the hardware idea of passing a memory address, we examine why C raw pointers break exclusive cleanup and strip away unchecked privileges to design a restricted pointer—the reference.
+share: "A reference is an address stripped of cleanup duty: read data, never free it."
 sidebar:
   label: References
   order: 4

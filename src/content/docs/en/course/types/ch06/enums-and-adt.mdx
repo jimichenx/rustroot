@@ -1,0 +1,177 @@
+---
+title: From constant enums to algebraic data types (ADTs)
+description: Start from the limits of ad-hoc structs and class inheritance, introduce sum types in algebraic data types (ADTs), and unpack Rust enum variant constructors alongside the discriminant-plus-shared-payload layout.
+share: "An `enum` is a closed sum type: a discriminant and a shared payload work together inside one fixed-size slot."
+sidebar:
+  label: Enums and ADTs
+  order: 1
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import flagAndField from '../../../../../../../examples/types/enum-option-match/src/bin/flag-and-field.rs?raw';
+import enumBasics from '../../../../../../../examples/types/enum-option-match/src/bin/enum-basics.rs?raw';
+import variantNotType from '../../../../../../../examples/types/enum-option-match/src/bin/variant-not-type.rs?raw';
+import enumAdtLayout from '../../../../../../../examples/types/enum-option-match/src/bin/enum-adt-layout.rs?raw';
+import EnumTagPayload from '../../../../../../components/course/EnumTagPayload.astro';
+
+Up to this point, our only custom composite type has been [`struct`](/types/structs/), which bundles fields that exist **at the same time** (an account always has both a username and a creation timestamp).
+
+Real systems regularly face the opposite shape: **a value occupies one of several mutually exclusive states at any given moment, and each state carries its own distinct data.** Consider an access-control role with three valid states:
+
+1. **Unauthenticated `Guest`**: carries no extra attributes.
+2. **Registered `Member`**: holds `vip_points: u64`.
+3. **`Admin`**: holds `dept_id: u64` and `security_key: u64`.
+
+Test what happens when you model those three roles using only structs or traditional class inheritance.
+
+## Where ad-hoc structs and class hierarchies fall short
+
+### A struct with a tag field
+
+With only `struct` in your toolkit, the common workaround adds a `role_tag: u8` field alongside every role's fields inside one `BadRole` struct:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/flag-and-field.rs</code></small>
+<Code code={flagAndField} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+member points = 500, leaked security_key = 9999
+```
+
+Forcing mutually exclusive states into a single struct exposes three immediate flaws:
+
+1. **Mandatory dummy values**: constructing a `Member` (`role_tag: 1`) still forces callers to invent filler numbers for `dept_id` and `security_key`.
+2. **Unchecked cross-branch reads**: even inside `if user.role_tag == 1`, nothing stops code from reading `user.security_key`.
+3. **Wasted memory**: even a `Guest` (`role_tag: 0`) carries all four fields side by side on the stack.
+
+### Base classes and subclasses
+
+Object-oriented languages typically define an abstract base class `Role` with three subclasses holding role-specific fields:
+
+```java
+abstract class Role {}
+class Guest extends Role {}
+class Member extends Role { long vipPoints; }
+class Admin extends Role { long deptId; long securityKey; }
+```
+
+Subclasses isolate per-role fields, yet misfire on two counts when modeling a fixed set of alternatives:
+
+1. **Open hierarchies defeat exhaustiveness**: ordinary inheritance stays open to new subclasses (`class Hacker extends Role`), so the compiler cannot flag a missing `Admin` branch in an `instanceof` chain (Java 17+ had to bolt on `sealed` classes specifically to close the set).
+2. **Fragmented subtypes require heap indirection**: `Guest`, `Member`, and `Admin` are separate classes of different sizes; storing them in one collection reduces elements to `Role` heap references and runtime downcasts rather than flat, fixed-width inline values.
+
+<Aside type="tip" title="Cross-language comparison">
+For how C `union`, C++ `std::variant`, Java `sealed class`, and TypeScript discriminated unions each trade off safety and layout, see [How different languages implement sum types](/appendix/comparisons/sum-types/) in the appendix.
+</Aside>
+
+## Product types, sum types, and algebraic data types
+
+Step back from syntax, and these two shapes correspond to the two fundamental logical combinators—**AND** and **OR**:
+
+```text
+Account = Username × CreatedAt
+Role    = Guest | Member(u64) | Admin(u64, u64)
+```
+
+The first line joins simultaneous fields with `×`; the second separates mutually exclusive possibilities with `|` under a single type `Role`.
+
+Type theory groups both structures together as **algebraic data types (ADTs)**, named after how you count their inhabited states—suppose a payload-free `Direction` has `4` values and `bool` has `2`:
+
+- **Product types (`×`, `struct` / tuple)** express **AND**: holding both `Direction` and `bool` **multiplies** state counts (`4 × 2 = 8`). `BadRole` allowed a member to carry an admin key precisely because multiplying mutually exclusive fields together turns every cross-combination into a representable state.
+- **Sum types (`+` / `|`, `enum`)** express **OR**: choosing one of `Direction`, `bool`, or a single unit state **adds** state counts (`4 + 2 + 1 = 7`), keeping each branch's payload isolated by construction.
+
+| Dimension | Product type (`struct` / tuple) | Sum type (`enum`) |
+| --- | --- | --- |
+| **Logical relation** | **AND**: holds field `A` and field `B` simultaneously | **OR**: stands in variant `A` or variant `B` |
+| **Inhabited state count** | **Product** of field cardinalities (`\|A\| × \|B\|`) | **Sum** of variant cardinalities (`\|A\| + \|B\|`) |
+| **Modeling role** | Bundles attributes that coexist on one entity | Closes over mutually exclusive roles, lifecycle stages, or outcomes |
+
+Without class inheritance, composing product types and sum types expresses nearly any domain model cleanly. A subtle anti-pattern to catch during design and AI code review is defining a bare status `enum` (`OrderStatus`) and placing it inside a `struct` next to stage-specific fields (`payment_id`, `tracking_no`, `cancel_reason`)—leaving invalid combinations like an unpaid order carrying a tracking number legal at the type level.
+
+<span class="rr-keypoint">Whenever a `struct` grows fields that are only meaningful in certain states or categories, extract a sum-type `enum` and move each stage's payload inside its own variant</span>—making illegal state combinations unrepresentable at compile time.
+
+## Native sum types with `enum`
+
+### From C-style variants to data-carrying variants
+
+Rust supports C-style payload-free enums out of the box: declare the type with **`enum`**, list its **variants** inside braces, and construct values under the enum's `::` namespace:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/enum-basics.rs</code> (excerpt)</small>
+<Code code={enumBasics} lang="rust" anchor="direction,direction_use" />
+
+Going beyond integer constants, each variant can attach its own **payload** directly, translating `Role = Guest | Member(u64) | Admin(u64, u64)` straight into Rust:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/enum-basics.rs</code> (excerpt)</small>
+<Code code={enumBasics} lang="rust" anchor="role_def,role_use" />
+
+Notice how the three variant shapes mirror the three [`struct`](/types/structs/) forms one-for-one:
+
+1. **Unit-like variant (`Guest`)**: carries no payload; constructed as `Role::Guest`.
+2. **Tuple-like variant (`Member(u64)`)**: declares positional payload types in parentheses; constructed like a function call, `Role::Member(500)`.
+3. **Struct-like variant (`Admin { ... }`)**: declares named fields in braces; constructed as `Role::Admin { dept_id: 1, security_key: 9999 }`.
+
+Like structs, enums support `#[derive(Debug)]` and accept associated functions and methods via `impl Role` (`r2.inspect()`):
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/enum-basics.rs</code></small>
+<Code code={enumBasics} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+heading: North
+role = Member(500)
+role = Admin { dept_id: 1, security_key: 9999 }
+total roles = 3
+```
+
+### The enum is the type; variants are constructors
+
+Look at `let roles: [Role; 3] = [r1, r2, r3];` in `enum-basics.rs`: three values built from three different variants with different payloads sit directly inside a homogeneous fixed-size array `[Role; 3]`.
+
+Conditioned by OOP subclasses, newcomers often mistake `Role::Member` for a subtype and write `fn check_member(m: Role::Member)`:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/variant-not-type.rs</code></small>
+<Code code={variantNotType} lang="rust" />
+
+Uncommenting line 9 (`// fn check_member(m: Role::Member) {}`) fails with `error[E0573]`:
+
+<small class="code-source">Compiler output (after uncommenting line 9 in variant-not-type.rs)</small>
+```text
+error[E0573]: expected type, found variant `Role::Member`
+ --> types/enum-option-match/src/bin/variant-not-type.rs:9:20
+  |
+9 | fn check_member(m: Role::Member) {}
+  |                    ^^^^^^^^^^^^ not a type
+```
+
+<span class="rr-keypoint">In `enum Role`, only `Role` is a type—`Guest`, `Member`, and `Admin` are variant constructors that build `Role` values, never standalone types.</span> Every instance has concrete type `Role`, packs inline into `Vec<Role>`, and locks down all legal branches at its declaration site.
+
+## Discriminant tag and shared payload
+
+Packing `[r1, r2, r3]` into `[Role; 3]` raises an immediate physical question: [Arrays](/types/arrays/) require every element to occupy **the exact same compile-time byte width**, and a mutable `let mut r: Role` can be overwritten from `Guest` (0-byte payload) to `Admin` (16-byte payload) in place at runtime. Without heap-boxing variants, how do different payloads fit into identical slots?
+
+Conceptually, a data-carrying enum lays out memory as a **discriminant tag plus a shared payload sized to its largest variant** (a tagged union). Measure `Direction`, `BadRole`, and `Role` on a 64-bit target:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/enum-adt-layout.rs</code></small>
+<Code code={enumAdtLayout} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+Direction: 1B, BadRole (struct): 32B, Role (enum): 24B
+r1 = 24B, r2 = 24B, r3 = 24B, [Role; 3] = 72B
+```
+
+<EnumTagPayload />
+
+Pair those measurements with the schematic above to keep physical structure and language guarantees clear:
+
+1. **Fixed total footprint**: regardless of active variant, every `Role` value occupies **24 bytes** (`[Role; 3]` takes `24 × 3 = 72B`), beating the 32-byte `BadRole` struct.
+2. **Discriminant tag + shared payload**: a discriminant records which variant is active (`0`, `1`, or `2`), while the 16-byte payload area (sized to the largest variant `Admin`, two `u64`s) is time-shared across variants: unused under `Guest`, half-used under `Member`, and filled under `Admin` (payload-free `Direction` needs only `1B`, whereas `Role` pads its 1-byte tag out to an 8-byte slot on this compiler to keep `u64` 8-byte aligned).
+3. **Default `repr(Rust)` leaves internal offsets unspecified**: without an explicit `#[repr(C)]` or `#[repr(u8)]` attribute, `rustc` chooses tag width, tag placement, and field offsets freely.
+
+Viewed through [The two sides of a type](/types/representation-and-constraints/), runtime memory retains only what cannot be known ahead of time (the active discriminant and payload bytes, with zero object header), while `Role`'s compile-time entry records how to interpret and drop those payload bytes under each tag.
+
+<Aside type="caution" title="Watch out for one oversized variant bloating every instance">
+Because the shared payload accommodates the **largest variant**, an enum with nine 8-byte variants and one rare 1,024-byte struct variant inflates every instance past a kilobyte. When reviewing lopsided enums, move the outlier payload onto the heap behind [`Box<T>`](/pointers/box-smart-pointer/) to shrink that variant back down to an 8-byte pointer.
+</Aside>
+
+Because the shared payload holds different layouts under different variants (or sits uninitialized under `Guest`), `rustc` forbids reading `r2.0` or `r3.security_key` directly. Checking the runtime tag and extracting payload fields safely in one atomic step is the job of pattern matching in the next section.

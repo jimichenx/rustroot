@@ -8,7 +8,7 @@
  * - og:image：首页用 public/og/<lang>.png。正文写了 share 的页面用构建时
  *   生成的专属图（src/og/，写进 dist 的 /og/<slug>-<hash>.png）。
  *   Starlight 本身不输出 og:image，只能在这里补。
- * - 百度统计：只在中文构建写入 `<head>`。英文站不加载。
+ * - 百度统计、51.la：只在中文正式站写入 `<head>`。英文站与预览站不加载。
  * - Google 分析：只在英文构建写入 `<head>`。中文站不加载。
  *
  * 前提：两种语言的内容目录保持相同的相对路径。
@@ -40,6 +40,9 @@ const ogImage =
 		? `${currentOrigin}${ogPublicPath({ slug: page.id, title: pageTitle, share })}`
 		: `${currentOrigin}/og/${CURRENT.code}.png`;
 const hasAlternate = hasLivePage(CURRENT.code, pathname) && hasLivePage(OTHER.code, pathname);
+// 51.la 官方安装片段。放进字符串再 set:html，避免花括号被当成 Astro 表达式。
+const laCollect =
+	'!function(p){"use strict";!function(t){var s=window,e=document,i=p,c="".concat("https:"===e.location.protocol?"https://":"http://","sdk.51.la/js-sdk-pro.min.js"),n=e.createElement("script"),r=e.getElementsByTagName("script")[0];n.type="text/javascript",n.setAttribute("charset","UTF-8"),n.async=!0,n.src=c,n.id="LA_COLLECT",i.d=n;var o=function(){s.LA.ids.push(i)};s.LA?s.LA.ids&&o():(s.LA=p,s.LA.ids=[],o()),r.parentNode.insertBefore(n,r)}()}({id:"3RxOX7p5ektG6BlA",ck:"3RxOX7p5ektG6BlA"});';
 
 const homeJsonLd = isHome
 	? JSON.stringify({
@@ -135,15 +138,18 @@ const homeJsonLd = isHome
 <meta name="twitter:image" content={ogImage} />
 {
 	isZh && !preview && (
-		<script is:inline>
-			var _hmt = _hmt || [];
-			(function () {
-				var hm = document.createElement('script');
-				hm.src = 'https://hm.baidu.com/hm.js?a30192f3557171faa25cf09c4b35669c';
-				var s = document.getElementsByTagName('script')[0];
-				s.parentNode.insertBefore(hm, s);
-			})();
-		</script>
+		<>
+			<script is:inline>
+				var _hmt = _hmt || [];
+				(function () {
+					var hm = document.createElement('script');
+					hm.src = 'https://hm.baidu.com/hm.js?a30192f3557171faa25cf09c4b35669c';
+					var s = document.getElementsByTagName('script')[0];
+					s.parentNode.insertBefore(hm, s);
+				})();
+			</script>
+			<script is:inline set:html={laCollect} />
+		</>
 	)
 }
 {

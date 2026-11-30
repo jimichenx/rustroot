@@ -1,6 +1,7 @@
 ---
 title: "The stack and the heap: why the heap needs separate cleanup"
 description: Local stack frames are reclaimed automatically when a function returns, whereas dynamically allocated heap buffers stay behind—a contrast that reveals our clue for automatic cleanup.
+share: "Stack frames vanish on return. Heap buffers rely on stack headers to free them."
 sidebar:
   label: Stack and heap
   order: 2

@@ -1,18 +1,18 @@
 use std::num::ParseIntError;
 
-fn sum_two(a: &str, b: &str) -> Result<i32, ParseIntError> {
-    let x = match a.parse::<i32>() {
+fn parse_pair(a: &str, b: &str) -> Result<(u16, u16), ParseIntError> {
+    let x = match a.parse::<u16>() {
         Ok(n) => n,
         Err(e) => return Err(e),
     };
-    let y = match b.parse::<i32>() {
+    let y = match b.parse::<u16>() {
         Ok(n) => n,
         Err(e) => return Err(e),
     };
-    Ok(x + y)
+    Ok((x, y))
 }
 
 fn main() {
-    println!("{:?}", sum_two("1", "2"));
-    println!("{:?}", sum_two("1", "two"));
+    println!("{:?}", parse_pair("80", "443"));
+    println!("{:?}", parse_pair("80", "http"));
 }

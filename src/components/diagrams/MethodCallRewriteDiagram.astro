@@ -1,0 +1,108 @@
+---
+/**
+ * 5.3「点号调用的两路还原」。
+ * 上排自动借用：v.push(4) 对照 &mut self，补成 &mut v，还原成 Vec::push(&mut v, 4)。
+ * 下排自动解引用：rr.get()（rr: &&Counter）对照 &self，补成 *rr，还原成 Counter::get(*rr)。
+ * 停在调用点补运算符。* 与 Deref 的分工在 10.3，Deref Coercion 在 10.4，这里不画。
+ * 变量与签名对齐 examples/types/methods/src/bin/auto-ref.rs。
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'v.push(4) 对照接收者 &mut self，补上 &mut，还原成 Vec::push(&mut v, 4)。rr.get() 对照接收者 &self，补一层 *，还原成 Counter::get(*rr)。补上的运算符仍要经过借用检查。',
+		title: '点号先补运算符，再还原成普通函数调用',
+		desc: '上排是自动借用。写下 v.push(4)，绑定是 let mut v: Vec<i32>。中间一格是点号补上的接收者 &mut v，因为方法接收者是 &mut self。右格还原成 Vec::push(&mut v, 4)。下排是自动解引用。写下 rr.get()，rr 的类型是 &&Counter。中间一格是点号补上的 *rr，因为方法接收者是 &self。右格还原成 Counter::get(*rr)。两排补上的运算符都还要经过借用检查。',
+		colWritten: '写下的调用',
+		colInsert: '点号补上',
+		colFn: '还原成的函数',
+		rowBorrow: '自动借用',
+		rowDeref: '自动解引用',
+		borrowCall: 'v.push(4)',
+		borrowBind: 'let mut v: Vec<i32>',
+		borrowOp: '&mut v',
+		borrowWhy: '接收者 &mut self',
+		borrowFn: 'Vec::push(&mut v, 4)',
+		derefCall: 'rr.get()',
+		derefBind: 'rr: &&Counter',
+		derefOp: '*rr',
+		derefWhy: '接收者 &self',
+		derefFn: 'Counter::get(*rr)',
+	},
+	en: {
+		caption:
+			'v.push(4) matches receiver &mut self, so the dot inserts &mut and resolves to Vec::push(&mut v, 4). rr.get() matches receiver &self, so the dot inserts one * and resolves to Counter::get(*rr). The inserted operators still go through the borrow checker.',
+		title: 'The dot inserts an operator, then resolves an ordinary call',
+		desc: 'The top row is autoref. The written call is v.push(4), and the binding is let mut v: Vec<i32>. The middle cell is the receiver the dot inserts, &mut v, because the method receiver is &mut self. The right cell resolves to Vec::push(&mut v, 4). The bottom row is autoderef. The written call is rr.get(), and rr has type &&Counter. The middle cell is *rr, because the method receiver is &self. The right cell resolves to Counter::get(*rr). In both rows the inserted operator still goes through the borrow checker.',
+		colWritten: 'written call',
+		colInsert: 'dot inserts',
+		colFn: 'resolved call',
+		rowBorrow: 'autoref',
+		rowDeref: 'autoderef',
+		borrowCall: 'v.push(4)',
+		borrowBind: 'let mut v: Vec<i32>',
+		borrowOp: '&mut v',
+		borrowWhy: 'receiver &mut self',
+		borrowFn: 'Vec::push(&mut v, 4)',
+		derefCall: 'rr.get()',
+		derefBind: 'rr: &&Counter',
+		derefOp: '*rr',
+		derefWhy: 'receiver &self',
+		derefFn: 'Counter::get(*rr)',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 680 320" role="img" aria-labelledby="mcr-title mcr-desc">
+		<title id="mcr-title">{t.title}</title>
+		<desc id="mcr-desc">{t.desc}</desc>
+
+		<text class="label" x="118" y="18" text-anchor="middle">{t.colWritten}</text>
+		<text class="label" x="318" y="18" text-anchor="middle">{t.colInsert}</text>
+		<text class="label" x="538" y="18" text-anchor="middle">{t.colFn}</text>
+
+		<rect class="panel" x="12" y="32" width="656" height="132" rx="12"></rect>
+		<text class="edge-label" x="28" y="54">{t.rowBorrow}</text>
+		<rect class="slot" x="28" y="66" width="180" height="80" rx="8"></rect>
+		<text class="code" x="118" y="98" text-anchor="middle">{t.borrowCall}</text>
+		<text class="edge-sub" x="118" y="122" text-anchor="middle">{t.borrowBind}</text>
+		<path class="arrow" d="M 212 106 H 244" marker-end="url(#mcr-head)"></path>
+		<rect class="slot" x="248" y="66" width="140" height="80" rx="8"></rect>
+		<text class="name" x="318" y="98" text-anchor="middle">{t.borrowOp}</text>
+		<text class="edge-sub" x="318" y="122" text-anchor="middle">{t.borrowWhy}</text>
+		<path class="arrow" d="M 392 106 H 424" marker-end="url(#mcr-head)"></path>
+		<rect class="slot" x="428" y="66" width="220" height="80" rx="8"></rect>
+		<text class="code" x="538" y="112" text-anchor="middle">{t.borrowFn}</text>
+
+		<rect class="panel" x="12" y="176" width="656" height="132" rx="12"></rect>
+		<text class="edge-label" x="28" y="198">{t.rowDeref}</text>
+		<rect class="slot" x="28" y="210" width="180" height="80" rx="8"></rect>
+		<text class="code" x="118" y="242" text-anchor="middle">{t.derefCall}</text>
+		<text class="edge-sub" x="118" y="266" text-anchor="middle">{t.derefBind}</text>
+		<path class="arrow" d="M 212 250 H 244" marker-end="url(#mcr-head)"></path>
+		<rect class="slot" x="248" y="210" width="140" height="80" rx="8"></rect>
+		<text class="name" x="318" y="242" text-anchor="middle">{t.derefOp}</text>
+		<text class="edge-sub" x="318" y="266" text-anchor="middle">{t.derefWhy}</text>
+		<path class="arrow" d="M 392 250 H 424" marker-end="url(#mcr-head)"></path>
+		<rect class="slot" x="428" y="210" width="220" height="80" rx="8"></rect>
+		<text class="code" x="538" y="256" text-anchor="middle">{t.derefFn}</text>
+
+		<defs>
+			<marker id="mcr-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

@@ -29,7 +29,7 @@ import tracingSource from '../../../../../../../examples/architecture/observabil
 
 ## 二、 为什么现代 Rust 从平面 `log` 进化到了 `tracing`？
 
-如果只是打印单行文本，`log` 已经够用。为什么今天以 `tokio` 为代表的现代异步生态转向了 **`tracing`**？这背后有两股物理推力——其中第二股直接源自[Future 与 poll：状态机的推进契约](/concurrency/future-and-poll/)中的底层运行机制。
+如果只是打印单行文本，`log` 已经够用。为什么今天以 `tokio` 为代表的现代异步生态转向了 **`tracing`**？这背后有两股物理推力——其中第二股直接源自[`Future` Trait 与 `poll`：状态机的推进机制](/concurrency/future-and-poll/)中的底层运行机制。
 
 ### 1. 从「拼字符串」走向「结构化键值（Structured Logging）」
 

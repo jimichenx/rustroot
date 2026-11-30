@@ -1,6 +1,7 @@
 ---
 title: From automatic reclamation to ownership
 description: Without syntax clutter, derive an automatic memory reclamation model from stack and heap mechanics—requiring neither a runtime garbage collector nor manual free calls.
+share: "Stack frames vanish on return. Heap buffers stay put until an owner frees them."
 id: ownership
 ---
 

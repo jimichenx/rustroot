@@ -18,7 +18,7 @@ const copy = {
 	zh: {
 		caption:
 			'同样是 8 字节、两个 i32。let b = a; 之后，(i32, i32) 与 [i32; 2] 自动复制，a 和 b 都仍然有效。struct Point 默认移动，a 失效，再读报 E0382。体积再小、字段全是 Copy，也不会自动复制；要复制必须写 #[derive(Copy)]，字段里有 String 时该标注报 E0204。',
-		title: '同样 8 字节，复制契约不同',
+		title: '同样 8 字节，复制语义不同',
 		desc: '三行都是两个 i32，共 8 字节，赋值都写成 let b = a。第一行 (i32, i32) 与第二行 [i32; 2] 自动 Copy，a 和 b 里都仍是 1, 2。第三行 struct Point 默认移动：a 标成已移动，b 持有 1, 2，再读 a 报 E0382。复制必须显式写 #[derive(Copy)]；字段含 String 时该标注报 E0204。',
 		code: 'let b = a;',
 		size: '每个值 8 字节',
@@ -40,7 +40,7 @@ const copy = {
 	en: {
 		caption:
 			'The same 8 bytes, two i32 values. After let b = a;, (i32, i32) and [i32; 2] copy, so both bindings stay valid. struct Point moves by default: a is moved-from, and reading it is E0382. A small all-Copy struct still does not copy until you write #[derive(Copy)]. A String field makes that attribute E0204.',
-		title: 'Same 8 bytes, different copy contract',
+		title: 'Same 8 bytes, different copy behavior',
 		desc: 'Three rows each hold two i32 values, 8 bytes, and each assignment is let b = a. Row one, (i32, i32), and row two, [i32; 2], copy automatically, so both a and b still hold 1, 2. Row three, struct Point, moves by default: a is marked moved-from, b holds 1, 2, and reading a is E0382. Copy requires an explicit #[derive(Copy)]; a String field makes that attribute E0204.',
 		code: 'let b = a;',
 		size: 'each value is 8 bytes',

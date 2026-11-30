@@ -1,0 +1,133 @@
+---
+title: "Place expressions and value expressions: reading, writing, borrowing, and moving"
+description: Separate place expressions designating existing memory slots from value expressions computing fresh results, unifying assignment, borrowing, and move restrictions across bindings, dereferences, indices, and fields.
+share: "Place expressions designate memory slots; value expressions compute fresh results. Naming a slot does not guarantee moving out of it."
+sidebar:
+  label: Places and values
+  order: 4
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import PlaceChain from '../../../../../../components/course/PlaceChain.astro';
+import placeAndValue from '../../../../../../../examples/types/structs/src/bin/place-and-value.rs?raw';
+
+[Tuples, functions, and expressions](/types/functions-and-expressions/) introduced expressions like `a + b` and `Counter::new()` that compute a fresh result. Across the last two chapters, however, another group of expressions has also appeared on the left-hand side of `=` or right after `&mut`:
+
+```rust
+count = 20;
+*editor = 8;
+scores[0] = 95;
+user.age = 29;
+```
+
+Write `(a + b) = 20;` or `names.get(0) = ...;` instead, and compilation fails on the spot. Why can some expressions receive writes and borrows while others only yield values—and among expressions that do designate existing memory, why does `let s = single.name;` move a `String` cleanly while `let s = people[1].name;` and `let s = *r;` fail?
+
+Both answers turn on whether an expression designates an existing storage slot.
+
+## Place expressions vs. value expressions
+
+Rust partitions every expression into **place expressions** and **value expressions** (where C and C++ literature uses the historical terms *lvalue* and *rvalue*, Rust names them directly after their physical role):
+
+1. **Place expressions (designating an existing memory slot)**: name where data lives in memory. Four core forms cover nearly all everyday code:
+   - **Variable bindings**: `count` names a slot in the current stack frame.
+   - **Dereferences**: `*editor` follows an address to its target slot.
+   - **Index expressions**: `scores[0]` offsets from the start of a contiguous sequence to element slot `0`.
+   - **Field projections**: `user.age` or `pair.0` offsets from the start of a struct or tuple to a specific field slot.
+2. **Value expressions (computing a fresh result)**: produce a value without naming an existing writable slot—literals (`42`), arithmetic and logic (`a + b`), function and method calls (`Vec::new()`, `people.len()`, `names.get(1)`), and struct literals (`Person { ... }`).
+
+Keep a **place** distinct from a **reference (`&T`)**: a reference `&T` is an 8-byte (or 16-byte) runtime value that can be stored in variables or passed to functions, whereas a place expression is a syntactic path naming a slot—a slot you can write into, read out of, or take the address of with `&` / `&mut`.
+
+### Chained places and the left-hand side of `=`
+
+Place forms chain step by step from an outer binding down to a nested slot:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/place-and-value.rs</code> (excerpt)</small>
+<Code code={placeAndValue} lang="rust" anchor="place_chain" />
+
+Starting at `people`, `[0]` selects the first `Person` slot and `.name` projects to its inner `String` slot. Both direct assignment and `&mut people[0].name` act strictly on that terminal `name` slot without disturbing `age` or `people[1]` (if an index mid-chain falls out of bounds at runtime, evaluation panics before reaching any field).
+
+<PlaceChain />
+
+Line 16 (`// people.len() = 1;`) puts a method call (a value expression) on the left-hand side of `=`. Uncommenting it fails with `error[E0070]`:
+
+<small class="code-source">Compiler output (after uncommenting line 16 in place-and-value.rs)</small>
+```text
+error[E0070]: invalid left-hand side of assignment
+  --> types/structs/src/bin/place-and-value.rs:16:18
+   |
+16 |     people.len() = 1;
+   |     ------------ ^
+   |     |
+   |     cannot assign to this expression
+```
+
+`people.len()` computes the `usize` result `2` without naming any variable or field slot waiting to receive a write.
+
+<Aside type="note" title="What happens when & borrows a value expression directly?">
+If value expressions name no existing slot, why does `let r = &String::from("temp");` compile? When `&` applies directly to a value expression, `rustc` materializes an anonymous **temporary** slot in the current stack frame to hold the fresh value and extends its lifetime across `r`—the exact lifetime boundaries and `E0716` pitfalls of temporaries are covered in [Temporaries and place expressions in depth](/appendix/mechanisms/place-and-value/).
+</Aside>
+
+## Three evaluation contexts: write, borrow, and value
+
+Depending on where a place expression (`people[0].name` or `*name_slot`) sits syntactically, the compiler performs one of three actions:
+
+- **Mutating context (left of `=` or `+=`)**: overwrites the slot (dropping any live previous value in place per [Mutability and reassignment](/memory/reassignment/)). Requires mutable access via `let mut` or `*m` (`E0384` otherwise).
+- **Borrowing context (after `&` or `&mut`)**: leaves the value inside the slot and creates a reference to its address (`&mut` additionally requires mutability and exclusive span access, rejecting violations with `E0596` or `E0502`).
+- **Value context (right of `=`, function arguments, return tails)**: extracts a value from the slot. What happens next depends on the slot's **type**: `Copy` types (`people[0].age: u32`) duplicate bytes bitwise and leave the slot intact; non-`Copy` types (`String`) attempt to **move** the value out of the slot.
+
+## When can a non-`Copy` value move out of a place?
+
+Inspect the second half of `place-and-value.rs` to compare all four place forms in a value context:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/place-and-value.rs</code> (excerpt)</small>
+<Code code={placeAndValue} lang="rust" anchor="move_from_places" />
+
+Uncommenting lines 23 and 24 triggers `E0508` on the indexed chain `people[1].name` and `E0507` on the dereference `*r`:
+
+<small class="code-source">Compiler output (after uncommenting lines 23 and 24 in place-and-value.rs)</small>
+```text
+error[E0508]: cannot move out of type `[Person; 2]`, a non-copy array
+  --> types/structs/src/bin/place-and-value.rs:23:23
+   |
+23 |     let _from_index = people[1].name;
+   |                       ^^^^^^^^^^^^^^ cannot move out of here
+
+error[E0507]: cannot move out of `*r` which is behind a shared reference
+  --> types/structs/src/bin/place-and-value.rs:24:21
+   |
+24 |     let _from_ref = *r;
+   |                     ^^ move occurs because `*r` has type `String`, which does not implement the `Copy` trait
+```
+
+<span class="rr-keypoint">A place expression only answers *where* a slot lives; whether a non-`Copy` value can move out of that slot depends on whether the compiler can statically track drop responsibility for everything left behind:</span>
+
+| Place form | Value-context read (`String`) | Can move out? | Compile-time verdict and physical reason |
+| --- | --- | --- | --- |
+| **1. Variable binding** | `let s = title;` | **Yes (whole move)** | Binding owns the slot outright; state table marks `title` moved-out (`E0382` on reuse) |
+| **2. Struct / tuple field** | `let s = single.name;` | **Yes (partial move)** | Field names are fixed statically; state table marks `single.name` moved-out while sibling fields stay valid and drop cleanly |
+| **3. Array / `Vec` index** | `let s = names[0];`<br/>`let s = people[1].name;` | **No (`E0508` / `E0507`)** | Runtime indices prevent static per-slot tracking, and contiguous buffers cannot hold uninitialized holes (borrow `&names[0]`, call `.get(0)`, or extract via `pop`) |
+| **4. Reference dereference** | `let s = *r;`<br/>`r.into_bytes()` | **No (`E0507`)** | Neither `&T` nor `&mut T` owns its target, so neither may vacate the borrowed slot (heap-owning `Box<T>` is a special case covered in [Built-in \* and the Deref trait](/pointers/deref-mechanism/)) |
+
+Expand the full experiment source and output below:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/place-and-value.rs</code></small>
+<Code code={placeAndValue} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+updated: Al (28)
+moved: Carol, rest age: 25, borrowed: Carol
+```
+
+Contrast four everyday lines on `mut logs: Vec<String>` through this lens:
+
+```rust
+let a = logs.get(0);
+let b = &logs[0];
+// let c = logs[0];
+let d = logs.pop();
+```
+
+`logs.get(0)` and `logs.pop()` are method calls (**value expressions**) returning freshly constructed `Option<&String>` (borrowed) and `Option<String>` (ownership extracted after shrinking `len`); `&logs[0]` borrows the place `logs[0]` into `&String`; uncommenting `let c = logs[0];` puts the index place `logs[0]` directly into a value context, attempting to move out of a contiguous buffer (`E0507`).
+
+Throughout this chapter, `struct` packed fields that exist **simultaneously** into product types. How do you model a value that stands in **one of several mutually exclusive states**? The next chapter enters [Enums, pattern matching, and error modeling](/types/enums-and-matching/).

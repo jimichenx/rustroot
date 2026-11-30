@@ -1,0 +1,61 @@
+---
+title: "When to return Option or Result, and when to panic!"
+description: Draw the API boundary between caller-handled outcomes (Result / Option) and precondition or invariant violations (panic!), establishing code-review standards for unwrap and expect.
+share: "Return `Result` or `Option` when callers handle failure; trigger `panic!` when preconditions or invariants break."
+sidebar:
+  label: Error handling and panic!
+  order: 5
+---
+
+import { Code } from '@astrojs/starlight/components';
+import panicOrOption from '../../../../../../../examples/types/result-and-panic/src/bin/panic-or-option.rs?raw';
+
+The previous two sections put missing values (`Option<T>`) and failed operations (`Result<T, E>`) into return signatures. Look across the standard library, however, and out-of-bounds indexing exposes both channels side by side: `v.get(i)` returns `Option<&T>`, whereas `v[i]` aborts execution with **`panic!`**. This section draws the engineering boundary between those two channels and sets concrete review rules for `.unwrap()` and `.expect()`.
+
+## The boundary between `Result` / `Option` and `panic!`
+
+Splitting failures by "external input vs. internal data" misses the mark—the exact same request parameter `i = 10` returns `None` from `v.get(i)` yet panics inside `v[i]`. <span class="rr-keypoint">The decisive question is: does the API specification treat this failure as an outcome the caller is invited to handle?</span>
+
+<small class="code-source">Source: <code>examples/types/result-and-panic/src/bin/panic-or-option.rs</code></small>
+<Code code={panicOrOption} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+None
+42
+```
+
+### Expected failure outcomes: return `Result` or `Option`
+
+Whenever an API **accepts potentially failing inputs and hands "not found" or "operation failed" back to the caller as a normal decision branch**, encode it in the return type with `Option` or `Result`. `v.get(i)` accepts arbitrary unchecked indices and returns `None` when out of range; `str::parse` accepts arbitrary text and returns `Err` on malformed input; `File::open` expects missing files or permission denials so callers can retry, fall back, or propagate with `?`.
+
+### Precondition or invariant violations: trigger `panic!`
+
+Whenever an API **requires the caller to establish a precondition up front** (otherwise every known-valid `for i in 0..v.len()` index access would force redundant unwrapping), or internal logic detects a broken invariant that indicates a bug in the program itself, continuing execution risks corrupting state. `v[i]` requires `i < v.len()` as a caller precondition; violating it triggers **`panic!`** immediately.
+
+(Under the default `panic = "unwind"` profile, `panic!` unwinds the current thread's stack frame by frame, running destructors for live local values; setting `panic = "abort"` in `Cargo.toml` terminates the process immediately without unwinding.)
+
+| Dimension | Caller-handled outcome: `Result<T, E>` / `Option<T>` | Broken precondition or bug: `panic!` |
+| --- | --- | --- |
+| **API meaning** | Anticipated outcome branch (not found, bad format, I/O error) | Caller violated a documented precondition, or internal state is corrupt |
+| **Caller's job** | Handle the branch explicitly (retry, default, or propagate with `?`) | Uphold preconditions before calling, or fix the bug in source code |
+| **Standard examples** | `v.get(i)`, `str::parse()`, `File::open()` | `v[i]`, `assert!()`, mid-character `&s[0..1]` |
+
+## Reviewing `.unwrap()` and `.expect()`
+
+Both `.unwrap()` and `.expect("reason")` convert a recoverable `Option` or `Result` into an immediate `panic!` on `None` or `Err`. Apply three rules when writing or reviewing code (especially AI-generated patches):
+
+1. **Ban `.unwrap()` on unvalidated external inputs in production paths**: chaining `.unwrap()` onto request headers, environment variables, database lookups, or network reads (`req.headers.get("Authorization").unwrap()`) promotes routine missing inputs into thread crashes—replace with `?`, `let ... else`, or `.unwrap_or`.
+2. **Use `.expect("invariant proof")` when a precondition is statically guaranteed by surrounding code**: on line 8 above, `"42".parse().expect("a literal we wrote ourselves")` parses a hardcoded ASCII literal known to succeed, calling `parse` only because its signature serves arbitrary strings. Documenting *why* `Err` is impossible inside `.expect(...)` turns any future regression into a self-explaining crash message.
+3. **Keep tests and throwaway prototypes concise**: inside `#[test]` functions where failure should abort the test immediately, `.unwrap()` is idiomatic—or return `Result<(), E>` from the test signature to use `?` directly (covered in [Testing in Rust](/architecture/testing-system/)).
+
+## Wrapping up this part
+
+Across the four chapters of **[this part](/types/)**, concrete data modeling in Rust now forms a single connected system:
+
+1. **[Everything is a type](/types/constructors/)**: decomposed concrete types into runtime byte layout plus compile-time constraints, showing how outer type constructors generate types and rewrite capabilities from the outside in.
+2. **[References and data containers](/types/references-and-slices/)**: traced `&T` / `&mut T`, `[T; N]`, `&[T]`, `Vec<T>`, `&str` / `String`, and `HashMap<K, V>`, connecting inline memory layouts and exclusive borrow spans to reallocation safety and index-move rules.
+3. **[Functions and structs](/types/custom-types/)**: set explicit function signature boundaries and organized custom product types (`struct`) through flat inline fields, the three method receivers, and place-versus-value expressions.
+4. **Enums, pattern matching, and error modeling (this chapter)**: modeled mutually exclusive states with closed sum types (`enum`) and exhaustive matching, replacing null pointers and unchecked exceptions at compile time via `Option<T>` and `Result<T, E>`.
+
+Every function and method we have written so far is tied to one concrete type. How do a dozen distinct types share behavior in a language without `class extends` inheritance? The next part enters **[Generics, traits, and functional composition](/abstraction/)**, unpacking static monomorphization and dynamic `dyn Trait` vtable fat pointers.

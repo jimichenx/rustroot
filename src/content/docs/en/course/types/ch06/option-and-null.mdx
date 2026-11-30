@@ -1,0 +1,145 @@
+---
+title: "Eliminating null: Option<T> and niche optimization"
+description: See why implicit null breaks static type guarantees, isolate optionality in Option<T> at zero pointer overhead via niche optimization, and master boundary unwrapping alongside unwrap_or, as_ref, and take.
+share: "Ordinary types always hold valid values; absence is `Option<T>`, and `Option<&T>` costs zero extra bytes."
+sidebar:
+  label: Option and niche optimization
+  order: 3
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import option from '../../../../../../../examples/types/enum-option-match/src/bin/option.rs?raw';
+import optionRefSize from '../../../../../../../examples/types/enum-option-match/src/bin/option-ref-size.rs?raw';
+import asRefTake from '../../../../../../../examples/types/pattern-ownership/src/bin/as-ref-take.rs?raw';
+
+Consider looking up a user profile with `find_user(name)`. Two mutually exclusive outcomes exist: a valid `User` is found, **or** no such user exists—by [From constant enums to algebraic data types (ADTs)](/types/enums-and-adt/), a sum type `User | Absent`.
+
+## Why implicit `null` is a type-system flaw
+
+Java object references and C, C++, and Go pointers smuggle an empty sentinel (`null`, `nullptr`, `nil`) silently into every reference or pointer type:
+
+```java
+User u = findUser("Ferris");
+System.out.println(u.name);
+```
+
+Evaluated against [The two sides of a type](/types/representation-and-constraints/), those two lines fail in two places:
+
+1. **The signature disguises a sum type as a single type**: the return type claims `User`, while runtime execution actually yields `User | null`.
+2. **Exhaustiveness checking becomes impossible**: because *every* `User` reference might be `null`, the compiler cannot distinguish an unchecked `u.name` from one already guarded by `if (u != null)`, letting missing checks ship straight to production crashes (what Tony Hoare famously called his "billion-dollar mistake").
+
+<Aside type="note" title="Why could Java 8's Optional<T> not eliminate NullPointerException?">
+Adding `Optional<User>` as a library wrapper left `null` intact underneath: ordinary `User` references can still be `null`, even an `Optional<User>` reference itself can be `null`, and on the JVM `Optional` allocates an extra heap wrapper object with its own header and pointer hop.
+</Aside>
+
+## Encoding absence explicitly with `Option<T>`
+
+Rust has no `null` keyword, splitting presence and absence across two complementary rules:
+
+1. **Every ordinary type `T` is guaranteed initialized and non-null**: a binding typed `u32`, `String`, `User`, or `&User` always holds a live value—read fields directly with zero defensive null checks.
+2. **Potential absence wraps `T` in `Option<T>`**: whenever an operation may legitimately produce nothing, return the standard-library generic enum **`Option<T>`**:
+
+```rust
+enum Option<T> {
+    None,
+    Some(T),
+}
+```
+
+Because `Option` appears everywhere, the standard prelude imports `Option`, **`Some`**, and **`None`** into every module automatically—write `Some(7)` and `None` directly without an `Option::` prefix (see [Modules, visibility (pub), and the prelude](/appendix/basics/modules/)).
+
+### `T` and `Option<T>` are distinct types
+
+Applying [Type constructors](/types/type-constructors/), **`Option<u32>`** and **`u32`** are two incompatible concrete types:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/option.rs</code></small>
+<Code code={option} lang="rust" />
+
+Running `option.rs` prints `next year: 8`. Uncommenting line 8 (`// let next = age + 1;`) to add `1` directly to `Option<u32>` fails with `error[E0369]`:
+
+<small class="code-source">Compiler output (after uncommenting line 8 in option.rs)</small>
+```text
+error[E0369]: cannot add `{integer}` to `Option<u32>`
+ --> types/enum-option-match/src/bin/option.rs:8:20
+  |
+8 |     let next = age + 1;
+  |                --- ^ - {integer}
+  |                |
+  |                Option<u32>
+```
+
+`Option<u32>` does not implement `+` with integers, and `Option<User>` has no `.name` field. <span class="rr-keypoint">Extracting `Some(a)` requires pattern matching or a combinator method, forcing call sites to account for `None` at compile time.</span>
+
+| Dimension | Nullable reference `User` | Rust `User` / `&User` | Rust `Option<User>` |
+| --- | --- | --- | --- |
+| **Type guarantee** | Ambiguous (valid or `null`) | **Guaranteed valid** | **Explicitly optional (`Some` or `None`)** |
+| **Direct `.name` read** | Compiles; crashes on `null` at runtime | **Compiles safely** | **Rejected until unpacked** |
+| **Where null checks live** | Repeated defensively by memory | **None needed** | Enforced once at the optional boundary |
+
+## Niche optimization: why `Option<&T>` is the same size as `&T`
+
+From the tagged-union model in [From constant enums to algebraic data types (ADTs)](/types/enums-and-adt/), wrapping a type in `Option` looks as if it ought to add a discriminant tag. Measure `u32`, `&i32`, and `String` alongside their `Option` counterparts on a 64-bit target:
+
+<small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/option-ref-size.rs</code></small>
+<Code code={optionRefSize} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+u32: 4B -> Option<u32>: 8B
+&i32: 8B -> Option<&i32>: 8B
+String: 24B -> Option<String>: 24B
+```
+
+`Option<u32>` grows from `4B` to `8B` (4-byte tag slot plus 4-byte payload), whereas **`Option<&i32>` stays `8B` and `Option<String>` stays `24B`**—zero extra bytes.
+
+The difference comes down to whether the inner type has **invalid bit patterns (niches)** that a valid value can never occupy:
+
+1. **`u32` has no niche**: all \(2^{32}\) bit patterns across 4 bytes represent valid integers (`0` through `4,294,967,295`), requiring an external discriminant slot.
+2. **`&T` has a guaranteed niche, and composite types expose internal niches**: as established in [References](/memory/references/), a valid reference can never hold the zero address. Keep two guarantees distinct: first, for *any* `T` (both 8-byte `&i32` and 16-byte `&[i32]`), the standard library **guarantees that `Option<&T>`, `Option<&mut T>`, and `Option<Box<T>>` have the exact same size and alignment as the inner pointer**; second, **representing `None` specifically as all-zero bits** is guaranteed for sized targets (`T: Sized`), not for fat pointers. That `Option<String>` also measures `24B` reflects `rustc` exploiting a non-null niche inside `String`'s internal buffer pointer automatically (without promising which internal field carries it).
+
+Rust calls this layout compression **niche optimization**. <span class="rr-keypoint">In memory, `Option<&T>` takes the exact same 8 bytes as a nullable C pointer; at compile time, `rustc` forbids dereferencing it until `None` is handled, while preserving `Some` vs. `None` semantics at runtime.</span> (Nesting `Option<Option<&i32>>` consumes the lone zero niche on the inner `None`, expanding the outer `Option` to 16 bytes; full ABI and niche rules are detailed in [Niche optimization in depth](/appendix/mechanisms/niche/).)
+
+## Does eliminating `null` drown code in unwrapping boilerplate?
+
+Seeing `age + 1` expand into a four-line `match` often sparks a fair concern: if every nullable value becomes `Option<T>`, won't business logic drown in unwrapping branches?
+
+In real codebases, the exact opposite happens:
+
+1. **Absence was always there—`Option` only stops hiding it**: "user not found" is an inherent domain branch. Languages with `null` either crash when a check is forgotten or litter every internal helper with defensive `if (user == null) return null;` guards.
+2. **Non-optional types free the entire interior call graph**: boilerplate piles up only when you carry "everything might be null" habits over and wrap internal parameters and struct fields in `Option` unnecessarily. Because absence *must* say `Option<T>`, every plain `User` and `&User` is guaranteed present—unwrap once at the system edge, and a dozen downstream functions accept `&User` with zero checks.
+
+## Idiomatic `Option` modeling and ergonomics
+
+### Modeling rules: narrow optionality at the source
+
+1. **Unwrap at boundaries, pass plain `T` / `&T` inward**: confine `Option` to external inputs, collection lookups (`Vec::get`, `HashMap::get`), and genuinely optional settings; resolve `None` early so core domain functions take `T` or `&T`.
+2. **Group co-optional fields into one `Option`**: if an auth token and its expiration timestamp are always present or absent together, never declare `token: Option<String>` beside `expire_at: Option<u64>`—pack `struct Session { token: String, expire_at: u64 }` and store a single **`session: Option<Session>`**.
+
+### Four everyday idioms: `let else`, `unwrap_or`, `as_ref`, and `take`
+
+You rarely need a full two-arm `match` to work with `Option`:
+
+<small class="code-source">Source: <code>examples/types/pattern-ownership/src/bin/as-ref-take.rs</code></small>
+<Code code={asRefTake} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+serving 127.0.0.1:8080
+peek = founder
+claimed = Some("founder"), remaining = None
+```
+
+1. **Guard early with `let else` (or side-effect with `if let`)**: line 23 writes **`let Some(host) = raw_host else { return; };`**, bailing out on `None` and binding `host: &str` flat in the outer scope.
+2. **Fall back to a default (`unwrap_or`)**: line 24's **`profile.port.unwrap_or(8080)`** extracts `p` from `Some(p)` or substitutes `8080` on `None`.
+3. **Borrow inside a struct field without moving (`as_ref`)**: `unwrap_or(self, ...)` consumes `self` by value, so calling `profile.badge.unwrap_or(...)` directly on `Option<String>` would partially move `profile`. Line 28 calls **`profile.badge.as_ref()`** first, borrowing `&Option<String>` into **`Option<&String>`** (`.as_mut()` for mutable borrows) so `.unwrap_or(&fallback)` reads the string while leaving `profile.badge` untouched.
+4. **Extract ownership behind `&mut` while leaving `None` behind (`take`)**: inside `claim_badge(&mut self)`, moving `self.badge` directly out of `&mut Profile` would hit `E0507` ([Place expressions and value expressions](/types/places-and-values/)). Calling **`self.badge.take()`** swaps `None` into `self.badge` and hands out the previous `Some("founder")` by value (`.replace(new_val)` swaps in a replacement `Some`).
+
+| Starting value | Goal | Idiom |
+| --- | --- | --- |
+| `Option<T>` | Require value to continue; exit early on `None` | `let Some(v) = opt else { return ...; };` |
+| `Option<T>` | Run optional side effect; skip `None` | `if let Some(v) = opt { ... }` |
+| `Option<T>` | Substitute an eager constant default | `opt.unwrap_or(default)` |
+| `&Option<String>` | Read inner reference without moving field | `opt.as_ref()` → `Option<&String>` |
+| `&mut Option<String>` | Extract owned value, leaving `None` in place | `opt.take()` → `Option<String>` |
+
+`Option<T>` answers *whether* a value is present. When a failed operation must also report *why* it failed (and propagate errors up a call stack without repetitive `match` blocks), the next section introduces `Result<T, E>` and the `?` operator.

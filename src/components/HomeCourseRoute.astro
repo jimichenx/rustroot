@@ -44,25 +44,39 @@ const chineseParts = [
 const englishParts = [
 	{
 		title: 'Memory and ownership',
-		description: 'Explore ownership, borrowing, and assignment, starting with the stack and the heap.',
+		description:
+			'Set aside garbage-collected assumptions and derive ownership, moves, borrowing, and variable bindings from stack frames and heap cleanup responsibility.',
 		slug: 'memory',
 	},
 	{
 		title: 'Types and data',
-		description: 'Understand type representation and constraints, and how types combine to organize data.',
+		description:
+			'View every type as physical representation plus compile-time constraints; unpack slice fat pointers, collections, structs, and algebraic data types without null pointers or implicit exceptions.',
 		slug: 'types',
 	},
 	{
-		title: 'Abstraction and composition',
-		description: 'Express shared behavior with generics, traits, iterators, and closures.',
+		title: 'Generics, traits, and functional composition',
+		description:
+			'Move beyond class inheritance; separate compile-time monomorphization from dyn Trait dynamic dispatch, and connect iterators with closures.',
+		slug: 'abstraction',
 	},
 	{
-		title: 'Sharing and concurrency',
-		description: 'Understand shared ownership, interior mutability, and thread safety.',
+		title: 'Smart pointers, borrowing, and lifetime boundaries',
+		description:
+			'Map out references, smart pointers, and raw pointers; master Box, Deref, and Drop, and read lifetime constraints across function and struct boundaries.',
+		slug: 'pointers',
 	},
 	{
-		title: 'System boundaries',
-		description: 'Explore advanced lifetimes, unsafe Rust, and asynchronous programming.',
+		title: 'Sharing, concurrency, and async',
+		description:
+			'Cross single-owner and single-thread limits with Rc / RefCell, multithreaded Arc / Mutex, Send / Sync, and async / Pin state machines.',
+		slug: 'concurrency',
+	},
+	{
+		title: 'Engineering architecture and system boundaries',
+		description:
+			'Apply multi-crate encapsulation, type-driven API design, compile-time macros, and production service patterns down to sound unsafe abstractions and FFI.',
+		slug: 'architecture',
 	},
 ];
 

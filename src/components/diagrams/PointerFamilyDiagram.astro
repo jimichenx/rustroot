@@ -2,7 +2,7 @@
 /**
  * 10.1「广义指针一分为三概念图」。
  * 顶层：物理层共性——广义物理指针（栈槽位存放目标内存地址：8B 瘦指针 / 16B 胖指针）。
- * 下层：按编译期安全契约与释放责任拆分为三列：
+ * 下层：按编译期安全约束与释放责任拆分为三列：
  *   ① 引用（Reference）：&T / &mut T —— 纯借用、借用检查器保护、内建 * 安全解引用
  *   ② 智能指针（Smart Pointer）：Box<T> / Rc<T> / Vec<T> / String —— 管理资源、实现 Deref + Drop
  *   ③ 裸指针（Raw Pointer）：*const T / *mut T —— 纯物理地址、剥离编译期检查、解引用需 unsafe
@@ -18,12 +18,12 @@ const copy = {
 	zh: {
 		caption:
 			'底层同为存放内存地址的广义物理指针（8B 瘦指针或 16B 胖指针），Rust 按「谁负责释放、受不受借用检查器保护、能否直接安全解引用」三条编译期边界，将它拆成引用、智能指针与裸指针三大家族。',
-		title: '广义物理指针按编译期契约一分为三：引用、智能指针与裸指针',
-		desc: '顶层面板展示物理层共性：广义物理指针（栈槽位存放目标内存地址），包含 8B 瘦指针（ptr）与 16B 胖指针（ptr + meta）。向下引出三条分支：前两条实线箭头挂载编译期安全契约，第三条虚线箭头剥离编译期安全检查。下方并排三列卡片：① 引用（Reference，&T / &mut T），纯借用无释放责任，受借用检查器（生命周期 \'a + 读写排他）保护，支持内建 * 直接安全解引用；② 智能指针（Smart Pointer，Box<T> / Rc<T> / Vec<T> / String），持有所有权或管理资源，实现 Drop 离开作用域自动清理，实现 Deref 支持 *p 与点号透明解引用；③ 裸指针（Raw Pointer，*const T / *mut T），无所有权且不自动清理，剥离全部编译期检查（可能为空或悬垂），解引用必须放进 unsafe 块。',
+		title: '广义物理指针按编译期约束一分为三：引用、智能指针与裸指针',
+		desc: '顶层面板展示物理层共性：广义物理指针（栈槽位存放目标内存地址），包含 8B 瘦指针（ptr）与 16B 胖指针（ptr + meta）。向下引出三条分支：前两条实线箭头附加编译期安全约束，第三条虚线箭头剥离编译期安全检查。下方并排三列卡片：① 引用（Reference，&T / &mut T），纯借用无释放责任，受借用检查器（生命周期 \'a + 读写排他）保护，支持内建 * 直接安全解引用；② 智能指针（Smart Pointer，Box<T> / Rc<T> / Vec<T> / String），持有所有权或管理资源，实现 Drop 离开作用域自动清理，实现 Deref 支持 *p 与点号透明解引用；③ 裸指针（Raw Pointer，*const T / *mut T），无所有权且不自动清理，剥离全部编译期检查（可能为空或悬垂），解引用必须放进 unsafe 块。',
 		topHead: '广义物理指针 · 栈槽位存放目标内存地址',
 		thinChip: '8B 瘦指针 (ptr)',
 		fatChip: '16B 胖指针 (ptr + meta)',
-		branchSafe: '挂载编译期安全契约',
+		branchSafe: '附加编译期安全约束',
 		branchRaw: '剥离编译期安全检查',
 		col1Title: '① 引用',
 		col1En: 'Reference',
@@ -120,7 +120,7 @@ const t = copy[locale];
 		<rect class="slot" x="332" y="48" width="224" height="38" rx="6"></rect>
 		<text class="code" x="444" y="72" text-anchor="middle">{t.fatChip}</text>
 
-		{/* 分叉箭头：前两支实线挂载编译期契约，第三支虚线剥离编译期检查 */}
+		{/* 分叉箭头：前两支实线附加编译期安全约束，第三支虚线剥离编译期检查 */}
 		<text class="edge-sub" x="216" y="113" text-anchor="middle">{t.branchSafe}</text>
 		<text class="edge-sub" x="424" y="113" text-anchor="middle">{t.branchRaw}</text>
 

@@ -1,0 +1,157 @@
+---
+title: Tuples, functions, and expressions
+description: Start from heterogeneous fixed-length tuples and the 0-byte unit type (), establish explicit function-signature rules, and see how trailing semicolons separate value-yielding expressions from ()-yielding statements.
+share: "Omitting a return type returns `()`. Without a trailing semicolon, a block yields its value; with `;`, it yields `()`."
+sidebar:
+  label: Tuples, functions, and expressions
+  order: 1
+---
+
+import { Code } from '@astrojs/starlight/components';
+import tuplesAndUnit from '../../../../../../../examples/types/structs/src/bin/tuple-and-unit.rs?raw';
+import fnAndUnit from '../../../../../../../examples/types/structs/src/bin/fn-and-unit.rs?raw';
+import exprBlocks from '../../../../../../../examples/types/structs/src/bin/expr-blocks.rs?raw';
+
+Both [Arrays](/types/arrays/) `[T; N]` and `Vec<T>` require every element to share a single type. Before defining custom `struct` types, this section puts four everyday building blocks in place: heterogeneous **tuples**, the 0-byte **unit type `()`** that replaces `void`, **function signatures and semicolon return rules**, and **blocks and control-flow expressions** that evaluate directly to values.
+
+## Tuples: grouping values of different types
+
+Grouping a fixed handful of values of different types (such as an HTTP status code paired with a boolean flag, or a 2D coordinate pair) uses a parenthesized **tuple**:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/tuple-and-unit.rs</code> (excerpt)</small>
+<Code code={tuplesAndUnit} lang="rust" anchor="tuple_basics" />
+
+<small class="code-source">Program output</small>
+```text
+status = 200, ok = true, first = 200
+```
+
+Three rules govern tuple usage:
+
+- **Compile-time arity and element types**: a tuple's type lists each slot's type in order inside parentheses—such as `(i32, bool)`, inferred automatically when omitted on a local binding. Once declared, neither the element count nor any slot's type can change.
+- **Destructuring and dot-index access**: unpack every slot at once with **`let (status, ok) = record;`** (**destructuring**), or read individual positions using zero-based dot indices (`record.0`, `record.1`).
+- **Element-driven `Copy` and move rules**: like arrays, a tuple implements `Copy` automatically when every element implements `Copy` (`(i32, bool)` copies bitwise, leaving `record` valid after destructuring); if any slot holds a non-`Copy` type such as `(String, i32)`, assigning the tuple or extracting its `String` slot moves ownership.
+
+## The unit type `()`: the 0-byte empty tuple
+
+Put two values in parentheses and you get `(i32, bool)`; put **zero elements** inside and you write empty parentheses **`()`**. Rust calls `()` the **unit type**, and its sole value is written `()` as well:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/tuple-and-unit.rs</code> (excerpt)</small>
+<Code code={tuplesAndUnit} lang="rust" anchor="unit_basics" />
+
+<small class="code-source">Program output</small>
+```text
+unit = (), size of () = 0B
+```
+
+`size of () = 0B` shows that `()` is a **zero-sized type (ZST)**. At compile time, `()` is a first-class concrete type (printable with `{:?}`); at runtime, it occupies **0 bytes**, and the CPU emits zero instructions to copy or pass it around.
+
+Where C and Java mark no-result functions with the special keyword `void` ("not a type"), Rust drops `void` altogether and uses the 0-byte concrete type `()` wherever an operation carries no payload.
+
+## Function signatures and return rules
+
+Inspect how functions declare inputs and outputs and hand back computed results:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/fn-and-unit.rs</code></small>
+<Code code={fnAndUnit} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+[init] ready
+sum = 7, ok = true, code = 200, unit = ()
+```
+
+### Explicit parameter and return types
+
+Rust defines functions with `fn`, using `snake_case` for function and parameter names, `name: Type` for parameters, and `-> ReturnType` for the return type. The three functions above cover every return shape:
+
+1. **Single return value**: `add` declares `-> i32`, handing back one integer.
+2. **Multiple return values**: `swap` declares `-> (bool, i32)`, packing multiple results into a tuple.
+3. **No business payload**: `log_ready` omits `-> ...`—**omitting a return type is identical to writing `-> ()`**, which is why `main` can bind `log_ready("init")` directly to `unit_val: ()`.
+
+Inside a function body, local variables rely freely on type inference; on a **function signature**, every parameter and return type **must be written out explicitly**. Signatures form compile-time verification boundaries across functions: callers read one line to check argument types, borrow permissions, and ownership transfers without inspecting the body, while internal edits inside the body never ripple outward so long as the signature holds steady.
+
+### Expressions vs. statements: the trailing semicolon
+
+Look closely at the last line of `add` and `swap`: `a + b` and `(b, a)` carry neither a `return` keyword nor a trailing semicolon `;`. Comment out `a + b` in `fn-and-unit.rs` and uncomment `a + b;`, and compilation fails with `E0308`:
+
+<small class="code-source">Compiler output (after uncommenting a + b; in fn-and-unit.rs)</small>
+```text
+error[E0308]: mismatched types
+ --> types/structs/src/bin/fn-and-unit.rs:2:27
+  |
+2 | fn add(a: i32, b: i32) -> i32 {
+  |    ---                    ^^^ expected `i32`, found `()`
+  |    |
+  |    implicitly returns `()` as its body has no tail or `return` expression
+3 |     // a + b
+4 |     a + b;
+  |          - help: remove this semicolon to return this value
+```
+
+Adding one semicolon flips the body's output from `i32` to `()` because Rust is an **expression-oriented language** that draws a strict line between **expressions** and **statements**:
+
+| Construct | Role | Trailing `;` | Resulting type |
+| --- | --- | --- | --- |
+| **Expression** | Evaluates to a value (`42`, `a`, `a + b`, `add(3, 4)`) | **No semicolon** | Concrete type `T` of the computed value (`i32`) |
+| **Statement** | Performs an action without forwarding a value (`let x = 1;`, or an expression terminated by `;`) | **Ends with `;`** | Discards the inner value and yields **`()`** |
+
+At the end of a function body `{ ... }`, <span class="rr-keypoint">an unterminated tail expression becomes the function's return value directly; appending `;` discards the computed value and yields `()`, colliding with `-> i32` (`E0308`).</span> Reserve `return` for early exits mid-function; normal completion leaves the tail expression bare.
+
+## Blocks and control-flow expressions
+
+Returning via a tail expression is not a special rule wired into `fn`. Whereas C, Java, and Go treat `{ ... }`, `if / else`, and loops as statements that cannot sit on the right-hand side of `=`, **blocks `{ ... }`, `if / else`, and `loop` in Rust are all expressions**—ready to initialize bindings or stand as a function's tail value.
+
+### Block expressions `{ ... }`
+
+A pair of braces `{ ... }` both opens an inner lexical scope (dropping local bindings like `base` at `}`) and evaluates to its tail expression:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/expr-blocks.rs</code> (excerpt)</small>
+<Code code={exprBlocks} lang="rust" anchor="block_expr" />
+
+Inside the braces, semicolon-terminated statements run in sequence; the final `base + 5` without a semicolon becomes the value of the entire block (`15`), while the outer `;` after `}` closes the `let bonus = ...;` declaration statement.
+
+### `if / else` expressions and branch type agreement
+
+Conditional branches evaluate to values the exact same way—standing either as a function body returning a tuple or on the right-hand side of `let` (replacing the ternary `cond ? a : b` operator found in C-family languages):
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/expr-blocks.rs</code> (excerpt)</small>
+<Code code={exprBlocks} lang="rust" anchor="min_max_fn,if_expr" />
+
+Three type rules govern `if / else` expressions:
+
+1. **Conditions must have type `bool`**: no outer parentheses required, and Rust never coerces `0` or empty strings into `false`.
+2. **Each branch yields its tail expression**: adding a stray semicolon inside `{ "A"; }` discards `"A"` and turns that branch's type into `()`.
+3. **Every branch must produce the exact same type**: a binding has one static type at compile time. Uncommenting `let bad` above returns `&str` from `if` and an integer from `else`, triggering `E0308`; by the same logic, an `if` without an `else` yields `()` when its condition is `false`, so an `else`-less `if` must always have type `()`.
+
+<small class="code-source">Compiler output (after uncommenting let bad in expr-blocks.rs)</small>
+```text
+error[E0308]: `if` and `else` have incompatible types
+  --> types/structs/src/bin/expr-blocks.rs:26:48
+   |
+26 |     let bad = if score >= 60 { "pass" } else { 0 };
+   |                                ------          ^ expected `&str`, found integer
+```
+
+### Loop expressions: `loop`, `while`, and `for`
+
+Rust's three loop forms split according to whether the compiler can guarantee a result value:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/expr-blocks.rs</code> (excerpt)</small>
+<Code code={exprBlocks} lang="rust" anchor="loop_expr" />
+
+- **`loop` (unconditional loop) can return a value**: running until `break`, **`break expr;`** (`break count * 100;`) exits the loop while handing `expr` out as the value of the entire `loop { ... }` expression.
+- **`while` (conditional loop) always has type `()`**: if the condition starts out `false`, the body never executes once, so no break value is guaranteed.
+- **`for` loops** over collections likewise always evaluate to `()`; the iterator protocol driving `for` is unpacked in [for loops and iterators](/abstraction/for-and-iterators/).
+
+Expand the complete `expr-blocks.rs` source to verify all three expression forms together:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/expr-blocks.rs</code></small>
+<Code code={exprBlocks} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+bonus = 15, grade = B, range = (2, 9), code = 300
+```
+
+Whenever you inspect a block or branch, check its final item for a semicolon: omit `;` to pass the value and its type outward, or add `;` to discard the value and yield `()`. Next, we move beyond anonymous tuple positions `.0` and `.1` to build named domain types with `struct`.

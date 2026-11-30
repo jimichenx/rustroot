@@ -1,7 +1,7 @@
 ---
 /**
  * 8.4「传统 OOP class 三合一捆绑包 vs Rust 正交拆解」。
- * 左边：传统 OOP 的 class 把「字段与内存布局」「固有方法」「继承与多态契约」三件事焊死在同一个语法盒子里。
+ * 左边：传统 OOP 的 class 把「字段与内存布局」「固有方法」「继承与多态接口」三件事焊死在同一个语法盒子里。
  * 右边：Rust 把这三件事正交拆解为 struct / enum、impl Type、Trait + <T: Trait> / dyn Trait 三个独立机制，按需组合。
  * 样式见 src/styles/diagrams.css。
  */
@@ -38,7 +38,7 @@ const t = en
 			caption:
 				'传统 OOP 的 class 把「内存布局、固有方法、继承与多态」三件事捆死在同一个语法结构里；Rust 把它们正交拆解成 struct / enum、impl Type、Trait 三个独立机制，要哪样拿哪样。',
 			title: '传统 OOP class 三合一捆绑包与 Rust 正交拆解对比',
-			desc: '左侧面板展示传统 OOP class（class Widget extends Base implements Drawable）的三合一捆绑包：在同一个紧耦合对象框里同时塞进 1. 字段与内存布局、2. 固有方法、3. 继承与多态契约（extends / implements），底部标注「拿走一样就得背走整棵继承树」。右侧面板展示 Rust 的正交拆解与按需组合，左侧三项分别通过箭头对应右侧三个独立槽位：1. struct / enum 只管物理内存布局（积类型 / 和类型，栈上内联），2. impl Type 只管固有方法（self / &self / &mut self），3. Trait + <T: Trait> / dyn Trait 只管跨类型契约与多态（静态或动态按需选）。',
+			desc: '左侧面板展示传统 OOP class（class Widget extends Base implements Drawable）的三合一捆绑包：在同一个紧耦合对象框里同时塞进 1. 字段与内存布局、2. 固有方法、3. 继承与多态接口（extends / implements），底部标注「拿走一样就得背走整棵继承树」。右侧面板展示 Rust 的正交拆解与按需组合，左侧三项分别通过箭头对应右侧三个独立槽位：1. struct / enum 只管物理内存布局（积类型 / 和类型，栈上内联），2. impl Type 只管固有方法（self / &self / &mut self），3. Trait + <T: Trait> / dyn Trait 只管跨类型共享行为与多态（静态或动态按需选）。',
 			leftHead: '传统 OOP class · 三合一捆绑包',
 			leftCode1: 'class Widget extends Base',
 			leftCode2: '  implements Drawable { … }',
@@ -46,7 +46,7 @@ const t = en
 			oop1Sub: '隐藏对象头 + 父类字段层层叠加',
 			oop2Title: '2. 固有方法',
 			oop2Sub: '与类定义耦合在同一条继承链上',
-			oop3Title: '3. 继承与多态契约',
+			oop3Title: '3. 继承与多态接口',
 			oop3Sub: 'extends / implements 耦合在一起',
 			leftFoot: '拿走一样就得背走整棵继承树',
 			rightHead: 'Rust · 正交拆解、按需组合',
@@ -56,7 +56,7 @@ const t = en
 			rust2Code: 'impl Type',
 			rust2Desc: '只管固有方法（self / &self / &mut self）',
 			rust3Code: 'Trait + <T: Trait> / dyn Trait',
-			rust3Desc: '只管跨类型契约与多态（静态单态化 / 动态虚表按需选）',
+			rust3Desc: '只管跨类型共享行为与多态（静态单态化 / 动态虚表按需选）',
 			rightFoot: '要哪样拿哪样，不用的机制零负担',
 		};
 ---

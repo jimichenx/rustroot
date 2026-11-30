@@ -1,6 +1,7 @@
 ---
 title: "Dangling references: guaranteeing that referenced data stays valid"
 description: At runtime a reference is an eight-byte address; when the original variable leaves scope first, a dangling reference forms, forcing the compiler to compare valid spans at compile time with zero runtime overhead.
+share: "A reference holds only an address. The compiler proves its target stays alive."
 sidebar:
   label: Dangling references
   order: 5

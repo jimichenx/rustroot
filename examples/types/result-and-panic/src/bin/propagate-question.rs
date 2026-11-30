@@ -1,12 +1,12 @@
 use std::num::ParseIntError;
 
-// ANCHOR: sum_two
-fn sum_two(a: &str, b: &str) -> Result<i32, ParseIntError> {
-    let x = a.parse::<i32>()?;
-    let y = b.parse::<i32>()?;
-    Ok(x + y)
+// ANCHOR: parse_pair
+fn parse_pair(a: &str, b: &str) -> Result<(u16, u16), ParseIntError> {
+    let x = a.parse::<u16>()?;
+    let y = b.parse::<u16>()?;
+    Ok((x, y))
 }
-// ANCHOR_END: sum_two
+// ANCHOR_END: parse_pair
 
 struct Profile {
     city: Option<String>,
@@ -17,15 +17,14 @@ struct User {
 }
 
 // ANCHOR: user_city
-fn user_city(user: &User) -> Option<&str> {
-    let city = user.profile.as_ref()?.city.as_deref()?;
-    Some(city)
+fn user_city(user: &User) -> Option<&String> {
+    user.profile.as_ref()?.city.as_ref()
 }
 // ANCHOR_END: user_city
 
 fn main() {
-    println!("{:?}", sum_two("1", "2"));
-    println!("{:?}", sum_two("1", "two"));
+    println!("{:?}", parse_pair("80", "443"));
+    println!("{:?}", parse_pair("80", "http"));
 
     let u = User {
         profile: Some(Profile {

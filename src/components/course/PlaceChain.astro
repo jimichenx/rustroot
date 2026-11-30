@@ -14,9 +14,9 @@ const en = SITE_LOCALE === 'en';
 const t = en
 	? {
 			caption:
-				'From people, one step of indexing and one step of field access land on people[0].name; switch the index to an out-of-bounds [2] and the chain breaks — the whole expression gets no place.',
+				'From people, one step of indexing and one step of field access land on people[0].name; switch the index to an out-of-bounds [2] and the chain breaks—the whole expression gets no place.',
 			title: 'How people[0].name lands on a place',
-			desc: 'Two tracks: the expression people[0].name in three segments above, the nested structure it navigates below. Each step lights one segment and walks one leg deeper; the third lands on the name field — the place that assignment and &mut act on. A fourth step switches the index to [2]: out of bounds, the chain breaks at that link, and the whole expression gets no place.',
+			desc: 'Two tracks: the expression people[0].name in three segments above, the nested structure it navigates below. Each step lights one segment and walks one leg deeper; the third lands on the name field—the place that assignment and &mut act on. A fourth step switches the index to [2]: out of bounds, the chain breaks at that link, and the whole expression gets no place.',
 			zoneExpr: 'expression · one step per segment',
 			zoneStruct: 'structure',
 			labelArray: 'array · binding',

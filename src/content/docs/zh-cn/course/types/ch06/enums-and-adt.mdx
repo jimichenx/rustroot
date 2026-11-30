@@ -1,7 +1,7 @@
 ---
 title: "从常量枚举到代数数据类型（ADT）"
-description: 从「与关系（积类型）」与「或关系（和类型）」出发，对比结构体拼凑、子类继承与 Rust 枚举，拆解固定长度内存中的「判别式标签 + 共享载荷区」布局。
-share: "枚举是闭合的和类型。固定栈内存由判别式标签，与按最大变体定长的共享载荷区组成。"
+description: 从结构体拼凑与子类继承的局限出发，引入代数数据类型（ADT）中的和类型，拆解 Rust 枚举的变体构造器规则与「判别式标签 + 共享载荷区」布局。
+share: "枚举是闭合的和类型。固定大小的槽位内，判别式与共享载荷区配合工作。"
 sidebar:
   label: 枚举与代数数据类型（ADT）
   order: 1
@@ -9,31 +9,26 @@ sidebar:
 
 import { Aside, Code } from '@astrojs/starlight/components';
 import flagAndField from '../../../../../../../examples/types/enum-option-match/src/bin/flag-and-field.rs?raw';
+import enumBasics from '../../../../../../../examples/types/enum-option-match/src/bin/enum-basics.rs?raw';
 import variantNotType from '../../../../../../../examples/types/enum-option-match/src/bin/variant-not-type.rs?raw';
 import enumAdtLayout from '../../../../../../../examples/types/enum-option-match/src/bin/enum-adt-layout.rs?raw';
 import EnumTagPayload from '../../../../../../components/course/EnumTagPayload.astro';
 
-在 C、C++ 或早期 Java 中，**`enum`（枚举）**通常只是一组具名整数常量（如星期一到星期日）。而在 Rust 中，`enum` 与[结构体（`struct`）](/types/structs/)并列构成**代数数据类型（Algebraic Data Types，简称 ADT）**——日常高频使用的空值表示 `Option<T>` 与错误表示 `Result<T, E>`，均是用普通 `enum` 定义出来的库类型。
+到目前为止，我们能自定义的复合类型只有[结构体（`struct`）](/types/structs/)——它把多个**同时存在**的字段打包成一个整体（例如账号同时拥有用户名与注册时间）。
 
-理解这项设计，先从数据建模如何表达**「或关系」**说起。
-
-## 数据建模的「与」和「或」
-
-结构体把多个**同时存在**的字段打包在一起（如账号同时拥有用户名且拥有注册时间），表达逻辑上的**「与关系（AND）」**。
-
-真实业务中还有另一类相反的数据形态——**「或关系（OR，多选一）」**：一个类型存在几种互斥的合法可能性，同一时刻只能处于其中一种，且**每种可能性携带的数据各不相同**。例如权限系统中的用户角色只有三种合法状态：
+但在真实业务中，还有另一类相反的数据形态：**一个值存在几种互斥的合法可能性，同一时刻只能处于其中一种，且每种可能性携带的数据各不相同。**例如权限系统中的用户角色只有三种合法状态：
 
 1. **未登录访客（`Guest`）**：无附加属性；
 2. **普通会员（`Member`）**：持有会员积分 `vip_points: u64`；
 3. **管理员（`Admin`）**：持有部门编号 `dept_id: u64` 与安全密钥 `security_key: u64`。
 
-类型理论将这种表达「有限可能性多选一」的类型称为**和类型（Sum Type）**。如果不使用原生 `enum`，传统工程通常只有两条替代路线。
+先试着只用已知的结构体，以及常见的面向对象继承来为这个需求建模。
 
 ## 结构体拼凑与子类继承的局限
 
-### 结构体加标志位
+### 结构体加标志字段
 
-只用结构体时，常见做法是加一个 `role_tag: u8` 标志位区分角色，再把所有可能用到的字段塞进同一个 `BadRole`：
+手里只有 `struct` 时，常见做法是增加一个区分角色种类的标志字段 `role_tag: u8`，再把所有角色可能用到的字段并排塞进同一个 `BadRole`：
 
 <small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/flag-and-field.rs</code></small>
 <Code code={flagAndField} lang="rust" />
@@ -43,15 +38,15 @@ import EnumTagPayload from '../../../../../../components/course/EnumTagPayload.a
 member points = 500, leaked security_key = 9999
 ```
 
-用「与关系」拼凑「或关系」直接暴露了三处缺陷：
+强行把互斥状态塞进同一个结构体，直接暴露了三处缺陷：
 
 1. **被迫填入占位假数据**：创建普通会员（`role_tag: 1`）时，仍必须为管理员专属的 `dept_id` 和 `security_key` 填入无意义的初值；
-2. **编译器拦不住跨分支误读**：代码已进入 `user.role_tag == 1` 分支，依然能直接读取管理员的 `user.security_key`；
-3. **内存冗余**：哪怕当前是无附加数据的访客（`role_tag: 0`），每个实例仍要在栈上并排携带全部四个字段。
+2. **编译器拦不住跨分支误读**：代码已进入 `user.role_tag == 1` 分支，依然能直接读取不属于会员的 `user.security_key`；
+3. **内存冗余**：哪怕当前是无附加属性的访客（`role_tag: 0`），每个实例仍要在栈上并排携带全部四个字段。
 
 ### 父类与子类继承
 
-在 Java 或 C++ 等面向对象（OOP）语言中，标准做法是定义抽象基类 `Role`，再派生出 `Guest`、`Member`、`Admin` 三个子类（Subclass），各自持有专属字段：
+换用面向对象的建模思路，常见做法是定义基类 `Role`，再派生出 `Guest`、`Member`、`Admin` 三个子类（Subclass），各自持有专属字段：
 
 ```java
 abstract class Role {}
@@ -60,33 +55,83 @@ class Member extends Role { long vipPoints; }
 class Admin extends Role { long deptId; long securityKey; }
 ```
 
-OOP 的子类继承同样在尝试表达和类型，但在编译期约束与内存布局上留有三处短板：
+子类继承隔离了不同角色的专属字段，但在表达这类「有限几种互斥状态」时仍有两处错位：
 
-1. **可能性集合默认敞开**：继承树默认允许在任意模块继续新增 `class Hacker extends Role`，编译器不知道 `Role` 共有几种子类，用 `instanceof` 分支处理漏掉 `Admin` 时无法报错（直到 Java 17 引入 `sealed class` 密封类才补上闭合限制）；
-2. **拆碎成多个独立类型**：`Member` 和 `Admin` 是不同的类，一旦装入 `List<Role>` 就退化为基类 `Role`，读取字段又得依赖运行时类型检查与向下转型（Downcast）；
-3. **被迫堆分配与间接寻址**：基类无法预知子类体积，栈上只能存引用指针，实例必须分散分配到堆上并各自附带对象头。
+1. **普通继承层次默认开放**：继承的设计初衷是方便外部随时派生新子类（如新增 `class Hacker extends Role`），编译器不知道 `Role` 共有几种子类，用 `instanceof` 分支处理漏掉 `Admin` 时不会报错（Java 17+ 需专门改用 `sealed` 密封继承才能锁死子类名单）；
+2. **拆成多个独立子类型**：`Guest`、`Member`、`Admin` 各自是不同的类，放进同一容器后退化为基类引用 `Role`，读取专属字段需经由运行时类型检查与向下转型（Downcast），难以直接按同一固定大小连续内联存储。
 
 <Aside type="tip" title="跨语言对照">
-从 C 的 `union`、C++ 的 `std::variant` 到 Java 的 `sealed class` 与 TypeScript 联合类型，各语言实现和类型的取舍对比可参阅附录「[不同语言如何实现「和类型」](/appendix/comparisons/sum-types/)」。
+从 C 的 `union`、C++ 的 `std::variant` 到 Java 的 `sealed class` 与 TypeScript 联合类型，各语言实现这类多选一模型的取舍对比可参阅附录「[不同语言如何实现「和类型」](/appendix/comparisons/sum-types/)」。
 </Aside>
+
+## 积类型、和类型与代数数据类型
+
+跳出具体语言的语法细节，上面两类场景其实对应着数据组合最基础的两种逻辑关系：**「与（AND）」**和**「或（OR）」**。借用脱离具体语言语法的形式化记号，可以把两种结构并排写出来：
+
+```text
+Account = Username × CreatedAt
+Role    = Guest | Member(u64) | Admin(u64, u64)
+```
+
+第一行用 `×` 连接同时存在的属性；第二行用 `|` 分隔互斥的合法可能性，等号左侧始终是同一个类型 `Role`。
+
+在类型理论中，这两种结构合称为**代数数据类型（Algebraic Data Types，简称 ADT）**。「代数」二字源于计算合法取值总数时的运算法则——设无载荷类型 `Direction` 有东、南、西、北 `4` 种可能，`bool` 有 `2` 种可能：
+
+- **积类型（Product Type，`×`）**：表达**与关系（AND）**。同时持有 `Direction` 与 `bool` 两个字段时，合法状态总数为各字段可能性**相乘**（`4 × 2 = 8` 种）。`BadRole` 之所以会出现「普通会员却带着管理员密钥」，正是因为用积类型把互斥字段乘在了一起，多乘出来的组合全是非法状态；
+- **和类型（Sum Type，`+` / `|`）**：表达**或关系（OR，多选一）**。在 `Direction`、`bool` 与单一空状态之间三选一时，合法状态总数为各分支可能性**相加**（`4 + 2 + 1 = 7` 种），不同分支的数据从定义上彼此隔离。
+
+| 维度 | 积类型（`struct` / 元组） | 和类型（`enum`） |
+| --- | --- | --- |
+| **逻辑关系** | **与关系（AND）**：同时持有字段 `A` 且持有字段 `B` | **或关系（OR）**：处于分支 `A` 或处于分支 `B` |
+| **合法取值总数** | 各字段可能性**相乘**（`\|A\| × \|B\|`） | 各分支可能性**相加**（`\|A\| + \|B\|`） |
+| **建模职责** | 捆绑共同构成一个实体的多项属性 | 收拢互斥的业务角色、状态阶段或成败结果 |
+
+任何复杂的业务数据模型拆解到底，都不外乎「同时包含哪些属性（AND）」与「分哪几种互斥情况（OR）」。无需借助类继承，仅靠积类型与和类型这两种正交结构层层组合，就能表达绝大多数业务数据模型。
+
+站在这一层回看前面的两种做法：用默认开放的普通继承层次去表达有限几种互斥情况，是拿子类型机制替代和类型，连带失去了编译期的闭合穷尽检查。而在日常结构体设计（及审查 AI 生成的代码）中，更隐蔽的惯性则是先定义一个只表征状态码的枚举（如订单状态），再把它与支付流水号、物流单号、取消原因等阶段专属字段并排塞进同一个 `struct` 里。只要互斥分支的数据仍留在积类型中相乘，「待支付订单却带着物流单号」这类非法组合在类型上依然成立。
+
+因此，Rust 中的 `enum` 并非充当状态码的边缘配角，而是与 `struct` 平起平坐的另一半建模主力。<span class="rr-keypoint">只要结构体里出现了「仅在特定状态或分类下才有效」的字段，就说明这里藏着一个该用 `enum` 收拢的和类型</span>——无论是网络连接的生命周期阶段（连接中、已就绪、断开重试），还是同一通道传递的异构事件（按键、鼠标坐标、窗口缩放），把专属数据收进对应分支，非法组合在编译期便无法构造。
 
 ## 原生和类型 `enum`
 
-Rust 在语言核心直接提供了原生的闭合和类型。我们将 `Role` 的三种合法可能性列在同一个 `enum` 花括号内，每种可能性称为一个**变体（Variant）**，可按需携带专属数据（称为**载荷 Payload**）：
+### 从无载荷枚举到携带数据
 
-```rust
-enum Role {
-    Guest,
-    Member(u64),
-    Admin { dept_id: u64, security_key: u64 },
-}
+在 C、C++ 或早期 Java 中，枚举用于列举一组固定的无附加数据选项（如方向、星期）。Rust 同样支持这种最基础的形态：用 **`enum`（枚举）**声明类型名，在花括号内列出所有合法情况，每一项称为一个**变体（Variant）**；变体收纳在枚举类型的命名空间下，创建实例时用双冒号写 `枚举名::变体名`：
+
+<small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/enum-basics.rs</code>（节选）</small>
+<Code code={enumBasics} lang="rust" anchor="direction,direction_use" />
+
+Rust 的 `enum` 没有停留在常量表层面，而是允许每个变体直接挂载各自专属的数据（称为**载荷 Payload**），原生实现闭合的和类型。
+
+把前面的 `Role = Guest | Member(u64) | Admin(u64, u64)` 写成 Rust 代码，并创建三种角色的实例：
+
+<small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/enum-basics.rs</code>（节选）</small>
+<Code code={enumBasics} lang="rust" anchor="role_def,role_use" />
+
+三种变体的声明与构造写法，与[结构体（`struct`）](/types/structs/)的三种形态一一对应：
+
+1. **类单元变体（`Guest`）**：不携带任何载荷，构造时直接写 `Role::Guest`；
+2. **类元组变体（`Member(u64)`）**：圆括号内按位置声明载荷类型，构造时像调用函数一样传值 `Role::Member(500)`；
+3. **类结构体变体（`Admin { ... }`）**：花括号内声明具名字段，构造时按字段名初始化 `Role::Admin { dept_id: 1, security_key: 9999 }`。
+
+与结构体一样，枚举同样支持 `#[derive(Debug)]` 派生调试打印，也可以通过 `impl Role` 块挂载关联函数与方法（如 `r2.inspect()`）。运行完整程序核对输出：
+
+<small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/enum-basics.rs</code></small>
+<Code code={enumBasics} lang="rust" collapse={12} />
+
+<small class="code-source">运行输出</small>
+```text
+heading: North
+role = Member(500)
+role = Admin { dept_id: 1, security_key: 9999 }
+total roles = 3
 ```
-
-三种变体形态与结构体的三种形态一一对应：无载荷的类单元变体 `Guest`、按位置携带数据的类元组变体 `Member(u64)`，以及带具名字段的类结构体变体 `Admin { ... }`。构造实例时统一写 `枚举名::变体名`（如 `Role::Member(500)`）。
 
 ### 外层是类型，变体是构造器
 
-顺着 OOP 子类的习惯，初学者看到 `Role::Member(500)` 常会以为 `Member` 是一个子类类型，进而写出 `fn check_member(m: Role::Member)`：
+留意上面代码中的 `let roles: [Role; 3] = [r1, r2, r3];`：三个实例由不同变体构造、内部载荷各异，却能直接放进要求元素类型一致的定长数组 `[Role; 3]`。
+
+受 OOP 子类继承习惯的影响，初学者看到 `Role::Member(500)` 常会误以为 `Member` 是一个子类类型，进而写出 `fn check_member(m: Role::Member)`：
 
 <small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/variant-not-type.rs</code></small>
 <Code code={variantNotType} lang="rust" />
@@ -102,43 +147,38 @@ error[E0573]: expected type, found variant `Role::Member`
   |                    ^^^^^^^^^^^^ not a type
 ```
 
-<span class="rr-keypoint">在 `enum Role` 中，只有外层的 `Role` 是类型，内部的 `Guest`、`Member`、`Admin` 只是构造 `Role` 实例的变体构造器，本身不是类型。</span>无论当前处于哪种变体，`r1`、`r2`、`r3` 的具体类型统统是 `Role`（同样可通过 `impl Role` 挂载关联函数与方法）：既能直接内联装进同一个 `Vec<Role>`，又在定义处锁死了全部合法分支——处于 `Role::Member(500)` 时，内存中根本不存在 `security_key` 字段。
-
-## 积类型与和类型
-
-把 `struct` 与 `enum` 合称为**代数数据类型（ADT）**，源于计算合法取值总数时的代数法则。设无载荷枚举 `Direction` 有东、南、西、北 `4` 种可能，`bool` 有 `2` 种可能：
-
-- **`struct` 是积类型（Product Type，`×`）**：`struct MoveCmd { dir: Direction, fast: bool }` 同时持有两个字段，合法状态总数为 **`4 × 2 = 8` 种**。若将原本互斥的字段塞进同一个 `struct`，相乘多出来的组合就是 `BadRole` 那样的非法状态；
-- **`enum` 是和类型（Sum Type，`+`）**：`enum Action { Turn(Direction), Sprint(bool), Idle }` 同一时刻只取其一，合法状态总数为各变体相加：**`4 + 2 + 1 = 7` 种**。
-
-| 维度 | 积类型（`struct` / 元组） | 和类型（`enum`） |
-| --- | --- | --- |
-| **逻辑关系** | **与关系（AND）**：同时持有字段 `A` 且持有字段 `B` | **或关系（OR）**：处于变体 `A` 或处于变体 `B` |
-| **合法取值总数** | 各字段可能性**相乘**（`\|A\| × \|B\|`） | 各变体可能性**相加**（`\|A\| + \|B\|`） |
-| **建模职责** | 捆绑共同构成一个实体的多项属性 | 收拢互斥的业务角色、状态阶段或成败结果 |
+<span class="rr-keypoint">在 `enum Role` 中，只有外层的 `Role` 是类型，内部的 `Guest`、`Member`、`Admin` 只是构造 `Role` 实例的变体构造器，本身不是类型。</span>无论当前处于哪种变体，`r1`、`r2`、`r3` 的具体类型统统是 `Role`（同样可通过 `impl Role` 挂载关联函数与方法）：既能直接内联装进同一个 `Vec<Role>`，又在定义处锁死了全部合法分支——处于 `Role::Member(500)` 时，并不存在 `security_key` 字段。
 
 ## 标签与共享载荷区
 
-`Guest`（0 字节载荷）、`Member(u64)`（8 字节载荷）与 `Admin`（16 字节载荷）长短不一，而且 `let mut r: Role` 在运行期随时可能从 `Guest` 改赋为 `Admin`。要在不借助堆分配的前提下让 `Role` 拥有编译期固定的栈大小，内存只能按**「判别式标签 + 最大变体共享载荷区」**（底层称带标签联合体 Tagged Union）组织：
+上一小节的 `[Role; 3]` 留下了一个物理疑问：在[数组](/types/arrays/)中我们已经看到，`[T; N]` 把元素紧挨着连续平铺在内存中，要求每个元素在编译期拥有**完全相同的固定字节数**。可 `Guest`（0 字节载荷）、`Member(u64)`（8 字节载荷）与 `Admin`（16 字节载荷）长短不一，而且 `let mut r: Role` 在运行期还可能随时从 `Guest` 重新赋值为 `Admin`。不借助额外的堆对象包装，怎么把它们装进同样大小的槽位里（无论该槽位落在栈帧、外层结构体还是 `Vec<Role>` 堆缓冲区中）？
+
+概念模型上，带载荷枚举按**「判别式标签 + 最大变体共享载荷区」**（底层称带标签联合体 Tagged Union）组织内存。先用 `size_of` 与 `size_of_val` 实测它们在 64 位平台上的字节大小：
 
 <small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/enum-adt-layout.rs</code></small>
 <Code code={enumAdtLayout} lang="rust" />
 
-<small class="code-source">运行输出</small>
+<small class="code-source">运行输出（64 位平台）</small>
 ```text
 Direction: 1B, BadRole (struct): 32B, Role (enum): 24B
-r1 = 24B, r2 = 24B, r3 = 24B
+r1 = 24B, r2 = 24B, r3 = 24B, [Role; 3] = 72B
 ```
 
 <EnumTagPayload />
 
-对照输出与内存布局图，`Role` 固定的 **24 字节**栈槽位由两段拼成：
+对照实测输出与上面的逻辑示意图，需要同时看清结构组成与语言保证的边界：
 
-1. **判别式标签（Discriminant / Tag）**：记录当前处于第几种变体（`0`、`1`、`2`）。无载荷的 `Direction` 只需 `1B`；而在 `Role` 中，后方 `u64` 载荷要求按 8 字节边界对齐，1 字节标签加上 7 字节对齐填充（Padding）共占前 **`8B`**；
-2. **共享载荷区（Shared Payload）**：剩余 **`16B`** 按最大变体 `Admin` 的两个 `u64` 留足，由各变体分时复用——`Guest` 闲置全部 16 字节，`Member` 只用前 8 字节，`Admin` 用满 16 字节。三个实例在栈上均固定占 `24B`，既比并排累加的 `BadRole`（`32B`）紧凑，又省去了堆分配与指针跳转。
+1. **`size_of` 证实固定总大小**：无论当前是哪种变体，每个 `Role` 实例在 64 位平台上都固定占 **24 字节**（因此 `[Role; 3]` 连续占 `24 × 3 = 72` 字节），比并排累加全部字段的 `BadRole`（`32B`）更紧凑；
+2. **判别式标签（Discriminant / Tag）与共享载荷区（Shared Payload）**：枚举内部包含区分当前变体（`0`、`1`、`2`）的判别式，以及按最大变体 `Admin`（两个 `u64`，`16B`）定长、由各变体分时复用的共享载荷区——`Guest` 闲置 16 字节，`Member` 只用 8 字节，`Admin` 用满 16 字节（无载荷的 `Direction` 只需 `1B`；`Role` 为满足 `u64` 的 8 字节对齐，由本机当前 `rustc` 布局为 8 字节判别式槽位——即 1 字节标签加 7 字节对齐填充——配合 16 字节载荷区）；
+3. **默认 `repr(Rust)` 不承诺内部布局细节**：`size_of` 只能核对总字节大小，不能反推出字段偏移。在未加 `#[repr(C)]` 或 `#[repr(u8)]` 等显式布局属性时，判别式占几字节、放在开头还是其他位置、各字段偏移如何排列，均由编译器决定而非语言承诺。
+
+把这块固定大小的内存槽位放回[类型的两面](/types/representation-and-constraints/)的信息守恒视角下，就能看清编译期与运行时的分工：
+
+- **运行时只留识别变体所需的判别信息与当前载荷**：一个 `Role` 变量在运行期此刻处于哪个分支无法在编译期预知，因此必须在内存中保留判别信息；除此之外，内存中没有任何对象头或字段描述表；
+- **布局解释与约束全部留在编译期的具体类型 `Role` 上**：「总大小固定为 24 字节」「判别为 `Member` 时按 `u64` 解读载荷，判别为 `Admin` 时按两个 `u64` 解读（乃至含堆数据的变体离开作用域时如何按分支释放）」。这些映射规则全部记录在编译期的具体类型 `Role` 中，生成机器码时由编译器直接译为分支判断与偏移访问指令。
 
 <Aside type="caution" title="警惕巨型变体撑大整个枚举">
-因为共享载荷区必须迁就**最大的变体**，若某枚举有 9 个变体仅占 8 字节，唯独 1 个罕见变体内含 1024 字节大结构体，所有枚举实例在栈上都会膨胀到千字节以上。审查遇到这类头重脚轻的定义时，可将超大变体的载荷用[单一所有权的堆智能指针 `Box<T>`](/pointers/box-smart-pointer/)移到堆上，使该变体缩回 8 字节指针。
+因为共享载荷区必须迁就**最大的变体**，若某枚举有 9 个变体仅占 8 字节，唯独 1 个罕见变体内含 1024 字节大结构体，所有枚举实例都会膨胀到千字节以上。审查遇到这类头重脚轻的定义时，可将超大变体的载荷用[单一所有权的堆智能指针 `Box<T>`](/pointers/box-smart-pointer/)移到堆上，使该变体载荷缩回 8 字节指针。
 </Aside>
 
-正因为后 16 字节共享载荷区在不同标签下存放着截然不同的数据（甚至处于未初始化闲置状态），编译器绝不允许直接写 `r2.0` 或 `r3.security_key` 读取载荷。如何安全地核对标签并取出内部数据，由下一节的模式匹配解决。
+正因为同一块共享载荷区在不同变体下承载着不同布局的数据（甚至处于未初始化的闲置状态），编译器禁止直接写 `r2.0` 或 `r3.security_key` 读取载荷。如何先核对运行时的当前变体、再按具体类型 `Role` 记录的对应布局安全取出数据，由下一节的模式匹配解决。

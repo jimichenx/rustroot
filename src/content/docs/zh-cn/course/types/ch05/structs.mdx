@@ -29,7 +29,7 @@ import StructCopyContractDiagram from '../../../../../../components/diagrams/Str
 
 1. **具名字段结构体（`User`）**：为每个字段命名并标注类型。实例化时写 `User { 字段名: 值, ... }`，字段顺序可调换，但必须初始化**每一个字段**——Rust 不存在未初始化的默认 `null` 字段。
 2. **元组结构体（`Color`）**：只给结构体起类型名，字段不命名，用 `red.0`、`red.1` 取值。即便再定义一个同样装三个 `u8` 的 `struct Point(u8, u8, u8);`，`Color` 与 `Point` 也是两个互不兼容的独立类型，可防止传参时混淆。
-3. **单元结构体（`AlwaysEqual`）**：不带任何字段，与上一节的单元类型 `()` 一样在运行时占 **0 个字节**，常用于在不占内存的前提下单独挂载行为契约。
+3. **单元结构体（`AlwaysEqual`）**：不带任何字段，与上一节的单元类型 `()` 一样在运行时占 **0 个字节**，常用于在不占内存的前提下单独挂载方法或实现 Trait。
 
 构造具名字段结构体时，支持两项常用简写：
 
@@ -76,12 +76,12 @@ Rust 不支持在结构体定义中给单个字段标 `mut`（不能写 `struct 
 
 这是为了守住自定义类型的**演进兼容性**：如果编译器因 `Point` 当前只含整数就隐式替它开启 `Copy`，日后一旦向该结构体新增一个非 `Copy` 字段（如 `label: String`），下游所有依赖 `let b = a;` 按位复制的调用方都会编译断裂。
 
-因此，自定义结构体**默认一律走移动语义**。仅当确认类型体积小、全部字段均满足 `Copy`，且愿意将其作为对外契约承诺时，才通过 `#[derive(...)]` 属性让编译器自动生成复制实现：
+因此，自定义结构体**默认一律走移动语义**。仅当确认类型体积小、全部字段均满足 `Copy`，且愿意将其作为对外接口承诺时，才通过 `#[derive(...)]` 属性让编译器自动生成复制实现：
 
 <small class="code-source">源文件：<code>examples/types/structs/src/bin/point-copy.rs</code></small>
 <Code code={pointCopy} lang="rust" />
 
-`#[derive(Clone, Copy)]` 会让编译器为 `Point` 自动生成 `Clone`（显式 `.clone()` 复制契约）与 `Copy`（赋值时隐式按位复制契约；语言规定实现 `Copy` 必须同时实现前置契约 `Clone`）。若结构体内部含有 `String` 等未实现 `Copy` 的字段，强行标注 `Copy` 会被编译器以 `error[E0204]` 拒绝。
+`#[derive(Clone, Copy)]` 会让编译器为 `Point` 自动生成 `Clone`（显式 `.clone()` 复制 Trait）与 `Copy`（赋值时隐式按位复制 Trait；语言规定实现 `Copy` 必须同时实现前置 Trait `Clone`）。若结构体内部含有 `String` 等未实现 `Copy` 的字段，强行标注 `Copy` 会被编译器以 `error[E0204]` 拒绝。
 
 ## 字段级部分移动
 

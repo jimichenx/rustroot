@@ -1,0 +1,130 @@
+---
+title: "Structs: flat inline layout and partial moves"
+description: Unpack the flat inline memory layout of named-field, tuple, and unit structs, see why custom structs move by default, and trace field-level partial-move rules in the compile-time state table.
+share: "Struct fields sit flat inline with no object header and move by default; moving one field leaves sibling fields usable."
+sidebar:
+  label: Structs and partial moves
+  order: 2
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import structBasics from '../../../../../../../examples/types/structs/src/bin/struct-basics.rs?raw';
+import pointMove from '../../../../../../../examples/types/structs/src/bin/point-move.rs?raw';
+import pointCopy from '../../../../../../../examples/types/structs/src/bin/point-copy.rs?raw';
+import partialMove from '../../../../../../../examples/types/structs/src/bin/partial-move.rs?raw';
+import StructPartialMove from '../../../../../../components/course/StructPartialMove.astro';
+import StructInlineLayoutDiagram from '../../../../../../components/diagrams/StructInlineLayoutDiagram.astro';
+import StructCopyContractDiagram from '../../../../../../components/diagrams/StructCopyContractDiagram.astro';
+
+Tuples like `(i32, i32)` pack values on the fly, yet fall short for domain modeling on two counts: positional indices `.0` and `.1` obscure meaning, and every `(i32, i32)` shares a single structural type—leaving the compiler unable to tell a 2D point apart from a rectangle's width and height.
+
+Defining a self-documenting, distinct domain type uses **`struct`**.
+
+## Three struct forms and initialization shorthands
+
+Every `struct` declaration registers a brand-new **nominal type** in the compile-time type table. Rust supports three declaration forms:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/struct-basics.rs</code> (excerpt)</small>
+<Code code={structBasics} lang="rust" anchor="three_forms" />
+
+1. **Named-field struct (`User`)**: gives each field a name and type. Instantiate with `User { field: value, ... }` in any field order, initializing **every single field**—Rust has no uninitialized or default-`null` fields.
+2. **Tuple struct (`Color`)**: names the struct while keeping fields positional (`red.0`, `red.1`). Even if you declare `struct Point(u8, u8, u8);` alongside `Color(u8, u8, u8)`, `Color` and `Point` are incompatible distinct types, preventing accidental argument swaps.
+3. **Unit-like struct (`AlwaysEqual`)**: carries zero fields and occupies **0 bytes** at runtime, like `()` from the previous section—handy for attaching methods or implementing traits without spending memory.
+
+Named-field construction provides two everyday shorthands:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/struct-basics.rs</code> (excerpt)</small>
+<Code code={structBasics} lang="rust" anchor="shorthand,update_syntax" />
+
+- **Field init shorthand**: when a local variable matches a field name (`name` and `age`), write `User { name, age, active: true }` instead of repeating `name: name`.
+- **Struct update syntax (`..u1`)**: trailing `..u1` fills any remaining fields from `u1` using ordinary `=` semantics. Above, `u1.age` (`u64`) and `u1.active` (`bool`) both implement `Copy`, so `u1` stays fully valid; if `..u1` pulls a non-`Copy` `String` field from `u1`, that field **moves** out of `u1` and invalidates `u1` there.
+
+## Flat inline layout
+
+Measure the stack sizes of all three structs on a 64-bit target:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/struct-basics.rs</code></small>
+<Code code={structBasics} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+u2: Bob (age 28, active true)
+rgb = (255, 0, 0)
+sizes: User = 40B, Color = 3B, AlwaysEqual = 0B
+```
+
+`User` occupies **`40B`** (a 24-byte `String` header + an 8-byte `u64` + a 1-byte `bool` + 7 bytes of alignment padding), `Color` takes **`3B`**, and `AlwaysEqual` takes **`0B`**.
+
+Unlike Java or Python objects (which allocate on the heap behind a 12-to-16-byte object header and chase pointers to nested fields), Rust lays out a `struct` **flat and inline**: fields sit directly inside the enclosing stack frame (or `Vec` buffer) with zero hidden runtime header.
+
+<StructInlineLayoutDiagram />
+
+<Aside type="note" title="Mutability belongs to the binding, never to individual fields">
+Rust does not allow per-field `mut` inside a struct declaration (`struct User { mut age: u64 }` is invalid syntax). Mutability is governed uniformly by the outer variable binding: `let user = User { ... };` makes every field read-only, while `let mut user = User { ... };` opens every field to mutation (`user.age = 29;`).
+</Aside>
+
+## Why custom structs move by default
+
+Define a `Point` holding two `i32` fields—8 bytes total on the stack, zero heap allocations:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/point-move.rs</code></small>
+<Code code={pointMove} lang="rust" />
+
+Uncommenting `// println!("{}", a.x);` triggers `error[E0382]: borrow of moved value: a`. Even though `(i32, i32)` and `[i32; 2]` hold the exact same 8 integer bytes and implement `Copy` automatically, custom `struct Point` **moves by default**.
+
+<StructCopyContractDiagram />
+
+Defaulting to moves protects **API evolution**: if `rustc` silently enabled `Copy` merely because `Point` currently contains only integers, adding a non-`Copy` field like `label: String` in a later release would break every downstream caller relying on `let b = a;` bitwise copies.
+
+Opting into implicit copying is therefore an explicit authorial commitment via `#[derive(...)]`:
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/point-copy.rs</code></small>
+<Code code={pointCopy} lang="rust" />
+
+`#[derive(Clone, Copy)]` generates implementations of both `Clone` (explicit `.clone()`) and `Copy` (implicit bitwise copy on `=`; Rust requires every `Copy` type to implement `Clone` as a supertrait). Only add `Copy` when a type is small, every field implements `Copy`, and bitwise duplication makes domain sense; slapping `#[derive(Copy)]` onto a struct containing a `String` fails at compile time with `error[E0204]`.
+
+## Field-level partial moves
+
+What happens when a struct mixes a non-`Copy` `String` field with a `Copy` `u32` field, and you move only the `String` field into a new variable?
+
+In [Arrays](/types/arrays/) and [Vectors](/types/vectors/), `let s = names[0];` was rejected because an index `i` can be computed at runtime, leaving the compiler unable to track which element slot was vacated. **Struct field names like `user.name`, by contrast, are fixed statically in source code.** Run the experiment below (`#[derive(Debug)]` enables `{:?}` formatting):
+
+<small class="code-source">Source: <code>examples/types/structs/src/bin/partial-move.rs</code></small>
+<Code code={partialMove} lang="rust" />
+
+<small class="code-source">Program output and compiler diagnostics (after uncommenting lines 17 and 18)</small>
+```text
+moved name: Ferris, remaining age: 7
+
+error[E0382]: borrow of moved value: `user.name`
+  --> types/structs/src/bin/partial-move.rs:17:45
+   |
+14 |     let name = user.name;
+   |                --------- value moved here
+...
+17 |     println!("cannot read moved field: {}", user.name);
+   |                                             ^^^^^^^^^ value borrowed here after move
+
+error[E0382]: borrow of partially moved value: `user`
+  --> types/structs/src/bin/partial-move.rs:18:45
+   |
+14 |     let name = user.name;
+   |                --------- value partially moved here
+...
+18 |     println!("cannot use whole struct: {:?}", user);
+   |                                               ^^^^ value borrowed here after partial move
+```
+
+<StructPartialMove />
+
+Rust calls this a **partial move** (tuples obey the exact same rule via `.0`, `.1`). <span class="rr-keypoint">Executing `let name = user.name;` leaves stack slots physically in place while splitting validity tracking in the compile-time state table down to individual fields:</span>
+
+| Access target | Compile-time verdict | State-table and drop rule |
+| --- | --- | --- |
+| **Moved field (`user.name`)** | **Rejected (`E0382`)** | Heap cleanup duty transferred to `name`; field marked moved-out |
+| **Whole struct (`user`)** | **Rejected (`E0382`)** | Missing a field; can no longer be passed or printed as a complete `User` |
+| **Unmoved sibling fields (`user.age`)** | **Permitted** | Still valid for reading, borrowing, or overwriting; when `user` exits scope, `rustc` drops **only** the remaining unmoved fields |
+
+On `struct Request { url: String, timeout_ms: u32 }`, executing `let target = req.url;` invalidates both `req` as a whole and `req.url`, while `req.timeout_ms` remains freely readable.
+
+So far, every `struct` block has declared pure data fields without a single method inside its braces—Rust separates data layout (`struct`) from behavior (`impl`). The next section attaches associated functions and methods, turning the receiver parameter into an explicit permission declaration.

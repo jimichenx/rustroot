@@ -1,48 +1,92 @@
 ---
 title: Rust Root
-description: An open Rust guide for programmers, combining reasoning and code experiments to explain Rust's design.
+description: "An open Rust guide for experienced programmers: build a coherent mental model from stack frames, heap allocations, and compile-time type constraints."
 template: splash
 head:
   - tag: title
-    content: Rust Root · Understand the principles behind Rust's design
+    content: Rust Root · Understand Rust from memory and types up
 hero:
-  title: <span class="rr-home-title">Rust Root</span>
+  title: >-
+    <span class="rr-home-title">
+      <span class="rr-home-kicker">Rust Root · An Open Guide to Rust</span>
+      <span class="rr-home-headline">Move past old language habits and think in Rust</span>
+    </span>
   tagline: >-
-    <p class="rr-home-slogan">Understand the principles behind Rust's design</p>
-    <p>Rust Root is an open guide to Rust. Starting with concrete problems, we combine reasoning and code experiments to understand Rust's rules and their limits.</p>
-    <p class="rr-home-prerequisite">Familiarity with a programming language is recommended. No prior Rust experience is required.</p>
+    <p class="rr-home-lead">The real hurdle in Rust is not syntax—it is unlearning implicit runtime assumptions. Rather than cataloging isolated syntax rules, this guide works upward from stack frames, heap allocations, and type constraints so you can design signatures and review code with confidence.</p>
+    <p class="rr-home-prerequisite">Written for developers already comfortable in a mainstream language (Java, Go, Python, TypeScript, C++, and others). No prior Rust experience required—especially suited if you have bounced off the borrow checker before.</p>
   actions:
-    - text: Start reading
-      link: /memory/hard-triangle/
+    - text: Start reading · Memory and ownership
+      link: /memory/
       icon: right-arrow
+    - text: Browse parts and chapters
+      link: '#course-route'
+      icon: down-arrow
+      variant: secondary
 ---
 
 import HomeCourseRoute from '../../../components/HomeCourseRoute.astro';
 
 <div class="rr-home">
 
-<section class="rr-home-section" aria-labelledby="route-title">
+<section class="rr-home-section" aria-labelledby="shifts-title">
+<p class="rr-home-eyebrow">Why familiar instincts misfire</p>
+<h2 id="shifts-title">What trips you up is rarely syntax—it is hidden assumptions</h2>
+<p>Most experienced programmers do not struggle to memorize ownership rules; they struggle because they organize code around the implicit runtime model of an earlier language. Shift the starting point, and the borrow checker turns from an obstacle into a verifier.</p>
+
+<div class="rr-home-shifts">
+<article class="rr-home-shift">
+<div class="rr-home-shift-dim">Memory &amp; state</div>
+<div class="rr-home-shift-from">
+<span class="rr-home-shift-tag">Prior habit</span>
+<p>Every variable holds a reference, a background runtime reclaims memory, and aliased objects can be mutated from anywhere.</p>
+</div>
+<span class="rr-home-shift-arrow" aria-hidden="true">→</span>
+<div class="rr-home-shift-to">
+<span class="rr-home-shift-tag">In Rust</span>
+<p>Stack frames and heap allocations carry explicit duties: one owner at a time, with shared reads and exclusive writes separated at compile time.</p>
+</div>
+</article>
+
+<article class="rr-home-shift">
+<div class="rr-home-shift-dim">Data &amp; errors</div>
+<div class="rr-home-shift-from">
+<span class="rr-home-shift-tag">Prior habit</span>
+<p>Class hierarchies model variants, while <code>null</code> references and unchecked exceptions can surface anywhere along a call chain.</p>
+</div>
+<span class="rr-home-shift-arrow" aria-hidden="true">→</span>
+<div class="rr-home-shift-to">
+<span class="rr-home-shift-tag">In Rust</span>
+<p>Data shapes compose out of <code>struct</code> and closed <code>enum</code> types, encoding absence (<code>Option</code>) and failure (<code>Result</code>) directly in return signatures.</p>
+</div>
+</article>
+
+<article class="rr-home-shift">
+<div class="rr-home-shift-dim">Abstraction &amp; cost</div>
+<div class="rr-home-shift-from">
+<span class="rr-home-shift-tag">Prior habit</span>
+<p>Interfaces rely on vtables and runtime reflection by default, deferring allocation and synchronization costs to execution time.</p>
+</div>
+<span class="rr-home-shift-arrow" aria-hidden="true">→</span>
+<div class="rr-home-shift-to">
+<span class="rr-home-shift-tag">In Rust</span>
+<p>Generics monomorphize and macros expand at compile time, opting into <code>dyn Trait</code> or reference counting only where runtime boundaries require them.</p>
+</div>
+</article>
+</div>
+</section>
+
+<section id="course-route" class="rr-home-section" aria-labelledby="route-title">
 <p class="rr-home-eyebrow">Reading path</p>
-<h2 id="route-title">From ownership to system boundaries</h2>
-<p>The guide is planned in five parts. Start with the first part, then use its rules to explore types, abstraction, sharing, and system boundaries.</p>
+<h2 id="route-title">From memory and ownership to system boundaries</h2>
+<p>The main track spans six parts and 19 chapters in dependency order, connecting memory mechanics and type-signature design to engineering judgment and code review. Appendix chapters cover syntax quick-reference, language comparisons, and tooling.</p>
 
 <HomeCourseRoute locale="en" />
 </section>
 
-<section class="rr-home-section rr-home-reading" aria-labelledby="reading-title">
-<p class="rr-home-eyebrow">How to read</p>
-<h2 id="reading-title">Reasoning and code, together</h2>
-<p>Start with a concrete problem to understand what a rule addresses, then check your reasoning through code experiments and compiler feedback. Later sections apply these judgments to type design, code organization, and engineering problems.</p>
-<p>The appendix covers basic syntax, mechanisms, and comparisons with other languages. It is currently available in Chinese.</p>
-<div class="rr-home-links">
-<a class="rr-home-text-link" href="/about/preface/">About this guide →</a>
-</div>
-</section>
-
 <section class="rr-home-section rr-home-about" aria-labelledby="about-title">
-<h2 id="about-title">The guide is a work in progress</h2>
-<p><a href="/about/author/">jimichen</a> writes Rust Root, drawing on questions encountered while moving from object-oriented and dynamic languages to Rust.</p>
-<p>Sections are published in Chinese and translated into English as they stabilize. Published content may change; to report an issue, <a href="mailto:hello@rustroot.dev">send an email</a> with the page URL and relevant passage.</p>
+<h2 id="about-title">About this edition</h2>
+<p><a href="/about/author/">jimichen</a> writes Rust Root, distilling the mental shifts required when moving from object-oriented and garbage-collected languages to Rust. Read the <a href="/about/preface/">Preface</a> for how the guide is structured.</p>
+<p>Chapters are authored in Chinese first and rewritten in English as each part stabilizes. To report an issue or suggest an improvement, open a <a href="https://github.com/jimichenx/rustroot/issues">GitHub Issue</a> on the <a href="https://github.com/jimichenx/rustroot">repository</a> or <a href="mailto:hello@rustroot.dev">send an email</a> with the page URL.</p>
 </section>
 
 </div>

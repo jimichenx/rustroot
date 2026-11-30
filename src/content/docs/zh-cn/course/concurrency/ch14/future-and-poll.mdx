@@ -1,5 +1,5 @@
 ---
-title: Future 与 poll：状态机的推进契约
+title: "`Future` Trait 与 `poll`：状态机的推进机制"
 description: 拆解 async fn 返回的惰性 Future 状态机，从盲目轮询导致的 CPU 空转推导出 Poll::Pending 与 Waker 唤醒机制，并手写一个与 async / await 咬合的真实 Future。
 sidebar:
   label: Future 与 poll
@@ -14,7 +14,7 @@ import futureAndPollSource from '../../../../../../../examples/concurrency/async
 
 状态机是 Rust 编译器在编译期生成的，而驱动它的异步运行时（如 `tokio`）是第三方社区库写的。编译器在编译你的 `async fn` 时，并不知道你将来会选用哪家运行时；反过来，`tokio` 的作者在写工作线程池时，也不知道你会写出什么样的业务状态机。
 
-双方素未谋面，却要严丝合缝地配合运转——这就要求 Rust 标准库必须定下一份全国通用的标准接口契约。这份契约就是 **`std::future::Future`**。
+双方素未谋面，却要严丝合缝地配合运转——这就要求 Rust 标准库必须定下一份全国通用的 **`Future` Trait**。它就是 **`std::future::Future`**。
 
 ---
 
@@ -48,7 +48,7 @@ fn main() {
 // 你写下的语法糖：
 async fn fetch_user<'a>(username: &'a str) -> u64 { /* ... */ }
 
-// 编译器展开后的真实签名：返回一个实现了 Future 契约的匿名状态机枚举
+// 编译器展开后的真实签名：返回一个实现了 Future Trait 的匿名状态机枚举
 fn fetch_user<'a>(username: &'a str) -> impl std::future::Future<Output = u64> + 'a {
     // 构造并返回处于初始阶段 0（Start）的状态机实例，不执行任何业务代码
 }
@@ -68,7 +68,7 @@ fn fetch_user<'a>(username: &'a str) -> impl std::future::Future<Output = u64> +
 fn step(&mut self) -> Option<String>
 ```
 
-要把它升级为全生态通用的标准库契约，有两处明显的改进空间：
+要把它升级为全生态通用的标准库 Trait，有两处明显的改进空间：
 
 1. **不同异步任务的最终产出类型不同**：有的任务返回 `u64`，有的返回 `String`，有的什么都不返回 `()`。我们在第 9 章学过，当每个实现者只对应唯一一种产出类型时，应当使用**关联类型（Associated Type）** `type Output;`；
 2. **用专用枚举替代语义模糊的 `Option`**：如果用 `Option<Self::Output>` 表示「做完了 / 还没好」，万一某个异步任务本身的业务返回值就是 `Option<User>`，外层就会套成令人费解的 `Option<Option<User>>`。
@@ -82,7 +82,7 @@ pub enum Poll<T> {
 }
 ```
 
-把关联类型 `Output` 和返回枚举 `Poll` 组合起来，我们就推导出了第一版最简 `Future` 契约：
+把关联类型 `Output` 和返回枚举 `Poll` 组合起来，我们就推导出了第一版最简 `Future` Trait：
 
 ```rust
 // 第一版草稿（理想化的最简模型）：
@@ -148,7 +148,7 @@ pub trait Future {
 
 ## 手写一个真实的 `Future`
 
-为了验证这套契约不是黑盒魔法，我们现在不借助 `tokio`，直接用标准库手写一个实现 `std::future::Future` 的网络查询状态机 `QueryUserFuture`：
+为了验证这套机制不是黑盒魔法，我们现在不借助 `tokio`，直接用标准库手写一个实现 `std::future::Future` 的网络查询状态机 `QueryUserFuture`：
 
 - 第 1 次被调用 `poll` 时，模拟向网卡发起查询，克隆一份 `cx.waker()` 并在数据到达时调用 `waker.wake()`，随后返回 `Poll::Pending` 让出线程；
 - 第 2 次被调用 `poll` 时，网卡数据已经就绪，直接返回 `Poll::Ready(42)`。
@@ -166,7 +166,7 @@ pub trait Future {
 <Code
   code={futureAndPollSource.split('// ANCHOR: async_fn_caller\n')[1].split('\n// ANCHOR_END: async_fn_caller')[0]}
   lang="rust"
-  title="编译器生成的 async fn 与手写的 Future 通过同一套契约无缝咬合"
+  title="编译器生成的 async fn 与手写的 Future 通过同一套机制无缝咬合"
 />
 
 最后，我们用十几行代码写一个带 `Waker` 就绪标记的极简执行器，把 `fetch_user_profile("alice")` 驱动起来：

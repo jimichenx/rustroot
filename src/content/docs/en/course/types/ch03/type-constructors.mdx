@@ -1,0 +1,141 @@
+---
+title: "Type constructors: how new types get generated"
+description: Establish T, &T, and &mut T as three distinct types, then see how type constructors take types, constants, and valid spans to generate concrete types on demand and rewrite outer constraints.
+share: "Nobody writes `&User` by hand. The `&` constructor generates it at compile time."
+sidebar:
+  label: Type constructors
+  order: 2
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import ConcreteRefSpansDiagram from '../../../../../../components/diagrams/ConcreteRefSpansDiagram.astro';
+import TypeConstructorRegistryDiagram from '../../../../../../components/diagrams/TypeConstructorRegistryDiagram.astro';
+import onDemand from '../../../../../../../examples/types/representation-and-rules/src/bin/on-demand-type.rs?raw';
+import missingGenerics from '../../../../../../../examples/types/representation-and-rules/src/bin/missing-generics.rs?raw';
+import arrayConst from '../../../../../../../examples/types/representation-and-rules/src/bin/array-const-param.rs?raw';
+
+Before answering how `&User` enters the compile-time type table, lock down the premise underneath: **in Rust, `T`, `&T`, and `&mut T` are not one type wearing two access modifiers—they are three separate concrete types, each with its own entry in the type table.**
+
+## `User`, `&User`, and `&mut User` are three distinct types
+
+Programmers coming from C or C++ often read `User`, `&User`, and `&mut User` as a single underlying type `User` qualified with borrowing markers, much like `const` in C.
+
+Test that mental model against a minimal struct (`struct User { id: i32 }` defines a struct with one integer field accessed via `.`; full syntax is summarized in [Struct, enum, and match syntax](/appendix/basics/custom-types/)):
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/on-demand-type.rs</code></small>
+<Code code={onDemand} lang="rust" />
+
+Inside the **compile-time type table**, `User`, `&User` (bound to `r`'s span), and `&mut User` (bound to `m`'s span) sit side by side as three distinct concrete types—as separate from one another as `i32` is from `String`:
+
+| Concrete type entry | Stack representation | Implements `Copy`? | Access, valid span, and cleanup duty |
+| --- | --- | --- | --- |
+| **`User`** | 4 bytes (inline `id: i32`) | No (moves by default) | Owns the value, has no borrow span, drops at scope exit |
+| **`&User` (bound to `r`'s span)** | 8 bytes (stack address of `User`) | **Yes** (bitwise copy) | Shared read-only view, bounded by `r`'s span, no cleanup duty |
+| **`&mut User` (bound to `m`'s span)** | 8 bytes (stack address of `User`) | **No** (moves on `=`) | Exclusive mutable view, bounded by `m`'s span, no cleanup duty |
+
+Uncomment `// let r2: &mut User = &u;` to assign `&User` into a `&mut User` variable, and `rustc` reports a straight type mismatch (`error[E0308]: mismatched types`), not a qualifier warning—the two sides resolve to different entries in the type table.
+
+That brings the question from the end of the previous section into sharp focus: the first three lines of `on-demand-type.rs` define only `struct User`, placing a single entry into the type table. Who generates `&User` and `&mut User`, and when?
+
+## On-demand generation: type constructors
+
+Neither the compiler nor the standard library could pre-populate every custom struct (including the `User` you defined) across every possible borrow span. Alongside its type table, the compiler keeps a set of templates that manufacture new concrete types on demand: **type constructors**.
+
+Trace how `&` and `&mut` work as constructors:
+
+- Bare `&` and `&mut` do not sit in the compile-time type table and cannot annotate a variable on their own; they are built-in **type constructors**.
+- If your program uses `User` directly and never writes `&User`, the type table holds only `User`—`&User` is never generated.
+- The first time `rustc` encounters `r: &User` (via `&u`), it invokes the `&` constructor, feeds in `r`'s **valid span** together with the target type **`User`**, rewrites representation and constraints according to `&`'s own rules, and inserts a brand-new concrete type entry into the table. Seeing `m: &mut User` triggers `&mut` the same way to produce a third entry.
+
+<TypeConstructorRegistryDiagram />
+
+## The generation formula and three kinds of compile-time parameters
+
+In standard Rust terminology, a fully parameterized entry in the type table (`User`, `Vec<i32>`, or `&User` bound to a specific span) is a **concrete type**. Every composite type in Rust follows one formula:
+
+**Type constructor + compile-time parameters → Concrete type (standalone entry in the type table)**
+
+An unapplied constructor is still an incomplete template and cannot serve as a variable's type. Verify that with the standard library's growable vector constructor `Vec`:
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/missing-generics.rs</code></small>
+<Code code={missingGenerics} lang="rust" />
+
+`Vec<i32>` and `Vec<String>` feed concrete types `i32` and `String` into `Vec`, generating two distinct concrete types (`Vec::new()` creates an empty vector and `.len()` returns its element count). Uncommenting `// let v3: Vec = Vec::new();` tries to use bare `Vec` without its type argument, which `rustc` rejects immediately:
+
+<small class="code-source">Compiler output (after uncommenting the line in missing-generics.rs)</small>
+```text
+error[E0107]: missing generics for struct `Vec`
+```
+
+Across Rust, type constructors accept three kinds of compile-time parameters:
+
+### 1. Type parameters (`T`)
+
+The most familiar parameter is another concrete type: feeding `i32` or `String` into `Vec<T>` produces `Vec<i32>` or `Vec<String>`; feeding `User` into `&T` produces `&User`.
+
+### 2. Compile-time constant parameters (`N`)
+
+A constructor slot can also take a constant value known at compile time, as in the fixed-size array constructor `[T; N]` (`[1, 2, 3]` builds an array and `a[0]` reads its first element):
+
+<small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/array-const-param.rs</code></small>
+<Code code={arrayConst} lang="rust" />
+
+Because `[i32; 3]` and `[i32; 4]` supply different length constants, they generate **two distinct concrete types** (12 bytes versus 16 bytes on the stack). Uncommenting `// let c: [i32; 3] = b;` fails with `error[E0308]: expected an array with a size of 3, found one with a size of 4`.
+
+### 3. Lifetime parameters (unnamed valid spans vs. parameter names `'a`)
+
+Recall the scope trap from [Dangling references](/memory/lifetimes/): outer `r_outer` and inner-block `r_inner` are both annotated `: &String`, yet assigning the inner borrow to the outer variable fails to compile.
+
+Comparing `&` against `Vec<T>` and `[T; N]` reveals what fills `&`'s span slot: while `T` takes a type like `String` and `N` takes a number like `3`, **the span slot of `&` takes an unnamed valid-span value computed by the compiler—and a tick-prefixed identifier like `'a` in `&'a String` is merely a parameter name used when multiple positions need to refer to that same span.**
+
+Unlike `String` or `3`, source code has no literal syntax for "lines 4 through 9." When you write `r_outer: &String` and `r_inner: &String`, `rustc` computes two unnamed spans of different lengths and feeds each into `&`, generating **two separate concrete types** in the type table:
+
+<ConcreteRefSpansDiagram />
+
+Beginners often assume omitting `'a` hides a secret default name, and try writing `let r: &'a String = &s;` on a local variable. Treating `'a` as a parameter name clarifies when it belongs in code and when it does not: **you name a span only when two or more places in a signature must refer to the exact same span**.
+
+- **No cross-referencing means no name to declare**: a local variable's valid span applies to that single binding alone, so `rustc` holds the unnamed span directly. Writing `let r: &'a String = &s;` without an enclosing declaration fails with `error[E0261]: use of undeclared lifetime name 'a`.
+- **Declaring an unused lifetime name is an error or warning**: `<'a>` is declared on a function or struct header to tie multiple reference positions together. Leaving a declared `<'a>` unused triggers a compiler error (`E0392` on structs) or lint warning. Exactly when function and struct headers require `<'a>` is derived in [Where lifetimes come from](/pointers/lifetime-origin/).
+
+## A map of Rust's core type constructors
+
+Every composite type you will meet in later chapters belongs to one of four constructor families, all governed by the same parameter-filling formula:
+
+| Constructor family | Common syntax | Compile-time parameters | Concrete type examples | Primary role |
+| --- | --- | --- | --- | --- |
+| **1. Reference constructors** | `&T`, `&mut T` | Valid span (unnamed or `'a`) + type `T` | `&i32`, `&mut String` | Shared read-only or exclusive mutable views without cleanup duty |
+| **2. Array and slice constructors** | `[T; N]`, `[T]` | Type `T` + constant length `N` (or erased length) | `[i32; 4]`, `[u8]` | Contiguous homogeneous sequences |
+| **3. Tuple constructors** | `(T1, T2, ...)` | Zero or more types | `(i32, bool)`, `()` | Fixed-order heterogeneous bundles (zero elements gives unit `()`) |
+| **4. Generic `struct` and `enum` constructors** | `Vec<T>`, `Option<T>`, `Result<T, E>`, `Box<T>` | Types, constants, or lifetimes inside `<...>` | `Vec<u8>`, `Option<User>`, `Box<i32>` | Growable containers, branching sum types, smart pointers, custom types |
+
+The first three families use dedicated punctuation (`&`, `[;]`, `()`), while the fourth passes compile-time parameters inside angle brackets `<...>`. Whether `Vec<T>`, `Option<T>`, or `Box<T>`, all angle-bracket types are generic `struct` or `enum` constructors—the boundary between language built-ins and library definitions comes next.
+
+## Which layer sets the constraints on a generated type?
+
+One rule governs every concrete type produced by a constructor:
+
+**Physical representation and safety constraints (byte width, `Copy` vs. move, mutability, and drop duty) are written fresh by the outermost type constructor, never inherited blindly from the inner parameter `T`.**
+
+Check both contrasts seen earlier against that rule:
+
+1. **A non-`Copy` inner type wrapped in `&` becomes `Copy`**: `String` and `User` move on assignment; feed either into `&`, and the resulting `&String` or `&User` carries no cleanup duty, so `&` sets its outer constraint to `Copy` (duplicating an 8-byte address while keeping both bindings valid).
+2. **A `Copy` inner type wrapped in `&mut` stops being `Copy`**: `i32` implements `Copy`; feed it into `&mut`, and `&mut` sets `&mut i32` to non-`Copy` so assignment moves the exclusive reference (`E0382` on reuse).
+
+To judge how many stack bytes a variable occupies, whether `=` copies or moves it, and whether scope exit frees heap memory, always inspect the **outermost constructor** first rather than jumping straight to the innermost `T`.
+
+<Aside type="tip" title="Reading std docs: looking up primitive reference">
+If you think of `&` as a modifier, you would never expect it to have its own page in the standard library docs. Open the [`reference` primitive documentation](https://doc.rust-lang.org/std/primitive.reference.html) and scroll to `Trait Implementations`—both rules from this section sit right in the signatures:
+
+- **Outer `Copy` override**: the standard library defines `impl<T: ?Sized> Copy for &T` (`?Sized` extends the rule to unsized targets as well) without requiring `T: Copy`, whereas `&mut T` implements neither `Copy` nor `Clone`.
+- **Separate trait implementations**: traits such as `PartialEq` and `Debug` are implemented independently `for &T` and `for &mut T` because the compiler treats them as two distinct types.
+</Aside>
+
+## Summary and what comes next
+
+Three rules govern how composite types enter the type system:
+
+1. **Three distinct types**: `T`, `&T`, and `&mut T` occupy three separate entries in the compile-time type table rather than modifying a single type.
+2. **On-demand generation**: `type constructor + compile-time parameters (type / constant / valid span) → concrete type`; unapplied constructors like bare `Vec` are rejected with `E0107`.
+3. **Outermost constructor wins**: the outermost constructor sets stack representation, `Copy` behavior, and cleanup duty.
+
+That raises one remaining question: why does Rust make you assemble multi-layered signatures like `Option<&[i32]>` and `&mut Vec<String>` out of separate constructors instead of handing you a few all-purpose types—and how do you read nested layers cleanly? The next section closes the chapter by answering both.

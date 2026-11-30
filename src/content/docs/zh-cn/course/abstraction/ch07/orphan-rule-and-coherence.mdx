@@ -1,7 +1,7 @@
 ---
 title: "孤儿规则与全局一致性：泛型边界、实现冲突与扩展模式"
-description: 从单态化唯一性与容器逻辑不变量出发推导全局一致性，说明为什么边界画在 crate 上，拆解泛型包裹限制（E0117）与一揽子重叠（E0119），掌握 Newtype 与扩展契约模式。
-share: "孤儿规则要求 `Trait` 或目标类型至少一方归属当前 `crate`，保障全生态实现唯一。"
+description: 从单态化唯一性与容器逻辑不变量出发推导全局一致性，说明为什么边界画在 crate 上，拆解泛型包裹限制（E0117）与一揽子重叠（E0119），掌握 Newtype 与扩展 Trait 模式。
+share: "孤儿规则要求 Trait 或目标类型至少一方归属当前 `crate`，保障全生态实现唯一。"
 sidebar:
   label: 孤儿规则与全局一致性
   order: 7
@@ -10,7 +10,7 @@ sidebar:
 import { Aside, Code } from '@astrojs/starlight/components';
 import orphanRule from '../../../../../../../examples/types/traits/src/bin/orphan-rule.rs?raw';
 
-前几节展示了 `Trait` 体系的高自由度：既能事后为标准库的 `String` 挂载本地契约 `Shout`，又能编写对泛型 `T` 批量生效的一揽子实现。当众多第三方包被组装进同一个程序时，如果尝试给标准库的 `Vec<i32>` 实现标准库的 `std::fmt::Display`，编译器会立即报出 **`error[E0117]`**：
+日常写代码时很容易遇到一个需求：想用 `println!("{v}")` 直接打印整数列表 `Vec<i32>`，但标准库并没有为 `Vec<T>` 实现格式化输出 `Display` Trait。既然前面学过 Trait 支持事后扩展，最直觉的做法是在自己的项目里补写一段实现，但编译器会当场报出 **`error[E0117]`**：
 
 ```text
 error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
@@ -23,20 +23,20 @@ error[E0117]: only traits defined in the current crate can be implemented for ty
   = note: define and implement a trait or new type instead
 ```
 
-这条限制及其在泛型下的变体，均由底层的**全局一致性（Coherence）**直接推出。
+报错指出：`Display` 与 `Vec` 都不定义在当前包（`crate`）内。为什么编译器允许为外部类型实现本地 Trait，也允许为本地类型实现外部 Trait，偏偏禁止把外部 Trait 挂到外部类型上？这条限制及其在泛型下的变体，都由底层的**全局一致性（Coherence）**逼出来。
 
 ## 全局一致性与 `crate` 边界
 
-全局一致性要求：**在整个编译后的程序里，任意一个具体类型对于同一个具体 `Trait`，最多只能存在唯一一份实现。** 若放任不同模块对同一组（`Trait`, `Type`）各写一份实现，会引发两类事故：
+全局一致性要求：**在整个编译后的程序里，任意一个具体类型对于同一个具体 Trait，最多只能存在唯一一份实现。** 若放任不同模块对同一组（Trait, Type）各写一份实现，会引发两类事故：
 
 1. **单态化符号歧义**：若依赖包 `crate_a` 与 `crate_b` 各自实现了 `Display for Vec<i32>`，主程序调用 `println!("{v}")` 时编译器无法抉择跳转到哪一份机器码；
 2. **破坏容器逻辑不变量**：若 `crate_a` 按忽略大小写为 `UserKey` 实现了 `Hash` 与 `Eq`，构造出 `HashMap<UserKey, Account>` 传给 `crate_b`，而 `crate_b` 内生效着区分大小写的另一份 `Hash` 实现，`map.get(&key)` 就会算出错误的桶槽位而查不到已有数据。
 
-由于 `rustc` 的最小独立编译单元是 **`crate`**（完整编译模型见[编译单元 `crate` 与模块封装边界](/architecture/crates-and-modules/)），编译上游包时无法预知未来有哪些下游包会同时引入它。要在不做全网扫描的前提下仅凭局部检查保证全局唯一，就必须执行**孤儿规则（Orphan Rule）**：<span class="rr-keypoint">编写 `impl Trait for Type` 时，`Trait` 或关联的类型中至少有一方必须定义在当前 `crate` 内。</span>
+由于 `rustc` 的最小独立编译单元是 **`crate`**（完整编译模型见[编译单元 `crate` 与模块封装边界](/architecture/crates-and-modules/)），编译上游包时无法预知未来有哪些下游包会同时引入它。要在不做全网扫描的前提下仅凭局部检查保证全局唯一，就必须执行**孤儿规则（Orphan Rule）**：<span class="rr-keypoint">编写 `impl Trait for Type` 时，Trait 或关联的类型中至少有一方必须定义在当前 `crate` 内。</span>
 
 ## 泛型下的裸露参数规则
 
-本地契约配外部类型（`impl Shout for String`）与外部契约配本地类型（`impl Display for Article`）均合法。常被混淆的是带有泛型参数的情形——为当前包定义的 `struct LocalId(u8)` 编写以下两份实现时，结果截然相反：
+本地 Trait 配外部类型、外部 Trait 配本地类型这两类基础组合均合法。容易混淆的是带有泛型参数的情形——为当前包定义的 `struct LocalId(u8)` 编写以下两份实现时，结果截然相反：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/orphan-rule.rs</code>（节选）</small>
 <Code code={orphanRule} lang="rust" anchor="generic_coverage" />
@@ -46,14 +46,14 @@ error[E0117]: only traits defined in the current crate can be implemented for ty
 - **`Vec<LocalId>` 中本地类型被外部容器包裹**：如果未来标准库为自己的 `Vec<T>` 新增合理的一揽子实现 `impl<T: Display> Display for Vec<T>`，一旦当前包也定义了 `Display for Vec<LocalId>`（且 `LocalId: Display`），两份实现就会冲突，导致标准库常规升级破坏下游编译；
 - **`From<LocalId>` 中本地类型裸露在参数顶层**：`LocalId` 未被任何外部类型构造器包裹，外部标准库不认识私有包里的 `LocalId`，不可能写出与之重叠的特定实现。
 
-因此，泛型下的孤儿规则要求 **`impl` 涉及的契约参数与目标类型序列中，必须至少有一个未被外部构造器包裹的本地类型**（标准库的 `&T` 与 `Box<T>` 带有编译器 `#[fundamental]` 标记，属允许直接穿透的特例）。
+因此，泛型下的孤儿规则要求 **`impl` 涉及的 Trait 参数与目标类型序列中，必须至少有一个未被外部容器包裹的本地类型**（`Vec<T>`、`Option<T>` 等外部容器均受此限制；引用 `&LocalId` 等极少数语言基础包装除外）。
 
 ## 一揽子实现的内部冲突（`E0119`）
 
 即便在当前 `crate` 内部编写一揽子实现，也常遇到两类 **`error[E0119]: conflicting implementations`**：
 
 1. **与标准库自反实现重叠**：若业务错误 `MyError` 自身实现了 `fmt::Display`，再写 `impl<T: fmt::Display> From<T> for MyError`，当 `T = MyError` 时便会与标准库内置的 `impl<T> From<T> for T` 重叠；
-2. **保留上游演进空间**：若先写了 `impl<T: fmt::Display> Summary for T`，又想给尚未实现 `Display` 的 `Vec<i32>` 单独写 `impl Summary for Vec<i32>`，编译器仍会报 `E0119`（`upstream crates may add a new impl of trait Display for type Vec<i32> in future versions`），防止上游日后补充实现时击穿下游代码。
+2. **保留上游演进空间**：若先写了 `impl<T: fmt::Display> Summary for T`，又想给尚未实现 `Display` 的 `Vec<i32>` 单独写 `impl Summary for Vec<i32>`，编译器仍会报 `E0119`（`upstream crates may add a new impl of trait Display for type Vec<i32> in future versions`），防止上游日后补充实现时破坏下游编译。
 
 ## 工程扩展模式：Newtype 与 Extension Trait
 
@@ -64,9 +64,9 @@ error[E0117]: only traits defined in the current crate can be implemented for ty
 
 | 工程诉求 | 标准解法 | 原理与成本 |
 | --- | --- | --- |
-| **让外部容器接入外部契约**（如为 `Vec<LocalId>` 实现 `Display`） | **本地元组结构体包装（Newtype）**：`struct IdList(Vec<LocalId>);` | `IdList` 归属当前 `crate`，栈大小与原 `Vec` 相同、零额外堆分配（详查[`Newtype` 模式](/architecture/newtype-and-parse/)） |
-| **为外部类型补充点号方法**（如为 `&[i32]` 增加 `.join_arrow()`） | **扩展契约模式（Extension Trait）**：定义本地 `trait JoinArrowExt` 并对 `[i32]` 实现 | 契约归属当前 `crate`；调用方引入该 `Trait` 即可直接点出方法 |
-| **归并多种底层错误**（避免 `impl<T: Error> From<T>` 报 `E0119`） | **按具体源错误变体逐一实现 `From`** | 明确列出已知底层错误分支，不与自反实现重叠 |
+| **让外部容器实现外部 Trait**（如为 `Vec<LocalId>` 实现 `Display`） | **本地元组结构体包装（Newtype）**：`struct IdList(Vec<LocalId>);` | `IdList` 归属当前 `crate`，栈大小与原 `Vec` 相同、零额外堆分配（详查[`Newtype` 模式](/architecture/newtype-and-parse/)） |
+| **为外部类型补充点号方法**（如为 `&[i32]` 增加 `.join_arrow()`） | **扩展 Trait 模式（Extension Trait）**：定义本地 `trait JoinArrowExt` 并对 `[i32]` 实现 | Trait 归属当前 `crate`；调用方引入该 Trait 即可直接点出方法 |
+| **归并多种底层错误**（避免 `impl<T: Display> From<T>` 报 `E0119`） | **按具体源错误变体逐一实现 `From`** | 明确列出已知底层错误分支，不与自反实现重叠 |
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/orphan-rule.rs</code></small>
 <Code code={orphanRule} lang="rust" collapse={10} />
@@ -79,7 +79,7 @@ extension trait: 10 -> 20 -> 30
 ```
 
 <Aside type="note" title="多包工作空间中的兄弟包也是外部 crate">
-当项目拆分为多个子包（如 `core-domain` 定义领域类型，`http-api` 引入外部 Web 框架）时，即便同处一个仓库，它们仍是独立的 `crate`——在 `http-api` 中为 `core-domain` 类型实现外部框架 `Trait` 同样会报 `E0117`（跨包特性开关方案将在[多包工作空间与 `Features` 条件编译](/architecture/cargo-and-features/)中展开）。
+当项目拆分为多个子包（如 `core-domain` 定义领域类型，`http-api` 引入外部 Web 框架）时，即便同处一个仓库，它们仍是独立的 `crate`——在 `http-api` 中为 `core-domain` 类型实现外部框架 Trait 同样会报 `E0117`（跨包特性开关方案将在[多包工作空间与 `Features` 条件编译](/architecture/cargo-and-features/)中展开）。
 </Aside>
 
-走完泛型单态化、`Trait` 约束、转换协议与孤儿规则后，下一节退后一步审视整门语言的顶层架构：为什么其他语言做成编译器内置语法的能力，在 Rust 里大多只是普通的库级 `Trait`？
+走完泛型单态化、Trait 约束、转换约定与孤儿规则后，下一节退后一步审视整门语言的顶层架构：为什么其他语言做成编译器内置语法的能力，在 Rust 里大多只是普通的库级 Trait？

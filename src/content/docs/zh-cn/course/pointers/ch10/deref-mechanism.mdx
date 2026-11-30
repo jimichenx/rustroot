@@ -50,7 +50,7 @@ import derefMechanism from '../../../../../../../examples/types/box-deref-drop/s
 
 答案非常干脆：**让智能指针结构体提供一个标准方法，先把里面的数据「借出一个原生引用 `&T`」交给编译器；编译器拿到原生引用 `&T` 后，再用内建的 `*` 操作符去定位内存位置。**
 
-现在，请你用这个视角重新审视标准库里 `Deref` Trait 的真实源码定义（我们已在[第 7 章 7.3 节](/abstraction/associated-types/)学过其中的关联类型 `type Target`）：
+现在，请你用这个视角重新审视标准库里 `Deref` Trait 的真实源码定义（我们已在[泛型 Trait 与关联类型](/abstraction/associated-types/)学过其中的关联类型 `type Target`）：
 
 ```rust
 pub trait Deref {
@@ -97,7 +97,7 @@ let val = *(std::ops::Deref::deref(&custom));
 
 ---
 
-## 第三步：读写分离契约——为什么修改 `*custom = 99` 必须实现 `DerefMut`？
+## 第三步：读写分离的 `DerefMut` Trait——为什么修改 `*custom = 99` 必须实现它？
 
 既然只读的 `*custom` 展开后第 1 步调用的是 `Deref::deref(&custom)`，拿到的只是一个**只读引用 `&T`**，那么当你想通过智能指针修改里面的数据（把 `*custom` 放在赋值号左边写 `*custom = 99;`）时，只读引用 `&T` 显然不够用了。
 
@@ -105,13 +105,13 @@ let val = *(std::ops::Deref::deref(&custom));
 
 ```rust
 pub trait DerefMut: Deref {
-    /// 复用父契约 Deref 的 type Target，返回原生可变引用 &mut Self::Target
+    /// 复用父 Trait Deref 的 type Target，返回原生可变引用 &mut Self::Target
     fn deref_mut(&mut self) -> &mut Self::Target;
 }
 ```
 
 观察这个定义里的两处精巧约束：
-1. **有序父子契约（`trait DerefMut: Deref`）**：要实现可变脱壳 `DerefMut`，必须先实现只读脱壳 `Deref`；并且 `DerefMut` 没有再定义第二个 `type Target`，而是直接复用 `Deref::Target`——从类型系统上杜绝了「只读解引用指向类型 A，可变解引用却指向类型 B」的荒谬情况。
+1. **父 Trait（`trait DerefMut: Deref`）**：要实现可变脱壳 `DerefMut`，必须先实现只读脱壳 `Deref`；并且 `DerefMut` 没有再定义第二个 `type Target`，而是直接复用 `Deref::Target`——从类型系统上杜绝了「只读解引用指向类型 A，可变解引用却指向类型 B」的荒谬情况。
 2. **上下文按需路由**：
    - 当 `*custom` 出现在**只读上下文**（如 `let v = *custom;`）时，编译器展开为 **`*(Deref::deref(&custom))`**；
    - 当 `*custom` 出现在**可变位置上下文**（如 `*custom = 99;` 或 `&mut *custom`）时，编译器要求 `custom` 自身必须声明为 `let mut custom`，并将其展开为 **`*(DerefMut::deref_mut(&mut custom)) = 99;`**。
@@ -149,7 +149,7 @@ fn read_via_deref<P: Deref<Target = i32>>(ptr: P) -> i32 {
 }
 ```
 
-如果标准库只给 `Box<T>`、`Rc<T>` 等结构体实现 `Deref`，唯独把原生引用 `&T` 排除在 `Deref` 契约之外，那么你的泛型约束 `P: Deref<Target = i32>` 就偏偏传不进最基础的 `&i32`。
+如果标准库只给 `Box<T>`、`Rc<T>` 等结构体实现 `Deref`，唯独把原生引用 `&T` 排除在 `Deref` Trait 之外，那么你的泛型约束 `P: Deref<Target = i32>` 就偏偏传不进最基础的 `&i32`。
 为了整个指针家族在类型系统里的**统一与协调**，标准库为 `&T` 和 `&mut T` 也补上了 `Deref<Target = T>` 实现——它的含义非常纯粹：**普通引用 `&T` 自己就是原生引用，所以对它调用 `deref` 脱壳取引用，返回的就是它自己（`&T`）。**
 
 ### 2. 为什么 `*self` 和平时的 `*r` 不会陷入死循环？

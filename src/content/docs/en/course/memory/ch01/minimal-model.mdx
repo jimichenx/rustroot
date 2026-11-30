@@ -1,6 +1,7 @@
 ---
 title: "Copy and move: from invalidating variables to move semantics"
 description: Starting from automatic heap cleanup at scope exit, a single assignment exposes a double-free conflict—forcing us to invalidate the source variable, reshape that rule into intuitive move semantics, and uncover what hardware actually does underneath.
+share: "`t = s` copies stack bytes. To prevent a double free, `s` becomes invalid."
 sidebar:
   label: Copy and move
   order: 3

@@ -16,7 +16,7 @@ import staticBoundaries from '../../../../../../../examples/types/traits/src/bin
 
 ## `impl Trait` 与两道静态边界
 
-沿用已实现 `Summary` 契约的两个不同结构体 `Article` 与 `Metric`。日常编写单次使用的泛型参数或对外隐藏返回具体类型名时，Rust 支持用 **`impl Trait`** 省略 `<T>` 声明：
+沿用已实现 `Summary` Trait 的两个不同结构体 `Article` 与 `Metric`。日常编写单次使用的泛型参数或对外隐藏返回具体类型名时，Rust 支持用 **`impl Trait`** 省略 `<T>` 声明：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
 <Code code={staticBoundaries} lang="rust" anchor="impl_trait_and_branch" />

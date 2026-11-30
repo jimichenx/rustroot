@@ -148,13 +148,13 @@ extension = Some("rs")
 
 ### 为什么绝对不要给业务结构体滥用 `Deref`？
 
-请谨记 `Deref` 的唯一合法契约：**只有当你的类型在语义上真的是一枚「智能指针 / 透明包装器」（外壳本身几乎没有独立业务含义，纯粹是为了管理内部数据的内存位置、所有权或守卫状态）时，才应该实现 `Deref`。**
+请谨记 `Deref` 的唯一合法用途：**只有当你的类型在语义上真的是一枚「智能指针 / 透明包装器」（外壳本身几乎没有独立业务含义，纯粹是为了管理内部数据的内存位置、所有权或守卫状态）时，才应该实现 `Deref`。**
 
 如果你为了省几行转发代码，在两个具有不同业务含义的实体（如 `AdminUser` 与 `User`、`Car` 与 `Engine`）之间强行实现 `Deref`，会立刻埋下三颗工程地雷：
 
 1. **同名方法静默劫持与破坏性升级**：
    点号调用 `admin.id()` 时，编译器优先找外层 `AdminUser` 的方法，找不到就静默掉进内层 `User` 的方法。这会导致外层与内层的方法命名空间混在一起；一旦未来有人给外层或内层新增了一个同名方法，或者兩者都实现了 `Clone`、`PartialEq`、`Serialize` 等通用 Trait，代码的调用目标就会发生难以察觉的偏移。
-2. **Trait 契约根本不会跟着「继承」**：
+2. **Trait 根本不会跟着「继承」**：
    `Deref Coercion` 只对**具体类型的引用 `&AdminUser -> &User`** 生效，**绝对不会让 `AdminUser` 自动获得 `User` 实现过的其他 Trait**。如果一个泛型函数要求 `fn register<T: Authenticatable>(u: &T)`，哪怕 `User` 实现了 `Authenticatable`，你把 `&AdminUser` 传进去依然会直接编译失败——因为泛型推导属于我们在上面讲过的「禁区三」。
 3. **误导代码阅读者的心智模型**：
    当其他工程师看到你对一个变量写 `*x` 时，他的第一反应是「这是一个指针或守卫」；如果解引用一个业务实体却蹦出另一个业务实体，代码的可维护性会急剧下降。
@@ -166,7 +166,7 @@ extension = Some("rs")
 | 业务场景与类型关系 | 推荐的函数参数签名写法 | 为什么这样选？ |
 | --- | --- | --- |
 | **场景 1：只读接收字符串或连续序列**<br/>（外层容器 `String` / `Vec<T>` / `Box<T>` / `Rc<T>` 与内层视图 `str` / `[T]` 之间**本来就有 `Deref` 智能指针关系**） | 直接写切片引用：<br/>**`fn parse(s: &str)`**<br/>**`fn calc(data: &[u8])`** | 无需引入泛型。直接利用编译器内建的 **`Deref Coercion`**，调用方传 `"lit"`、`&String`、`&Box<String>`、`&Rc<String>` 全都能零成本自动脱壳，且不会引发泛型单态化代码膨胀。 |
-| **场景 2：两个对等业务类型之间的轻量借用视图转换**<br/>（如文件系统路径 `Path` 与字符串 `String` / `&str` / `OsStr` 之间**不是指针包含关系，因此没有 `Deref` 关系**） | 使用 **`AsRef<Target>`** 泛型约束：<br/>**`fn open<P: AsRef<Path>>(p: P)`** | `String` 不是指向 `Path` 的智能指针，所以标准库没有为 `String` 实现 `Deref<Target = Path>`，而是为 `str`、`String`、`PathBuf` 统一实现了轻量转换契约 **`AsRef<Path>`**。函数内部调一次 `p.as_ref()` 即可拿到 `&Path`，调用方传 `"a.txt"` 或 `PathBuf` 同样丝滑。 |
+| **场景 2：两个对等业务类型之间的轻量借用视图转换**<br/>（如文件系统路径 `Path` 与字符串 `String` / `&str` / `OsStr` 之间**不是指针包含关系，因此没有 `Deref` 关系**） | 使用 **`AsRef<Target>`** 泛型约束：<br/>**`fn open<P: AsRef<Path>>(p: P)`** | `String` 不是指向 `Path` 的智能指针，所以标准库没有为 `String` 实现 `Deref<Target = Path>`，而是为 `str`、`String`、`PathBuf` 统一实现了轻量转换 Trait **`AsRef<Path>`**。函数内部调一次 `p.as_ref()` 即可拿到 `&Path`，调用方传 `"a.txt"` 或 `PathBuf` 同样丝滑。 |
 
 ---
 

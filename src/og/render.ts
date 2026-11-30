@@ -82,12 +82,17 @@ function emOf(text: string): number {
 	return em;
 }
 
-/** 反引号是代码标记。中文与标识符之间补空格，并优先在标点后断行。 */
+/** 反引号是代码标记。中文按全角标点断子句并补中西文间距；英文按词与破折号断行，保留反引号片段整体不拆。 */
 function atoms(text: string): Atom[] {
+	const hasCjk = cjk.test(text);
 	const parts = text.split('`');
 	const out: Atom[] = [];
 	const push = (value: string) => {
 		if (!value) return;
+		if (!hasCjk) {
+			out.push({ text: value, em: emOf(value) });
+			return;
+		}
 		const prev = out[out.length - 1]?.text ?? '';
 		const lead = value[0] ?? '';
 		let piece = value;
@@ -108,8 +113,14 @@ function atoms(text: string): Atom[] {
 		}
 		let buf = '';
 		for (const ch of piece) {
+			if (!hasCjk && ch === ' ') {
+				push(buf);
+				buf = '';
+				push(' ');
+				continue;
+			}
 			buf += ch;
-			if (/[，。、；：]/.test(ch)) {
+			if (hasCjk ? /[，。、；：]/.test(ch) : ch === '—') {
 				push(buf);
 				buf = '';
 			}
@@ -119,9 +130,29 @@ function atoms(text: string): Atom[] {
 	return out;
 }
 
-/** 一条子句比行宽还长时，按字切开，标点留在上一行末尾。 */
+/** 一条子句比行宽还长时：英文优先按空格切开，中文按字切开且标点留在上一行末尾。 */
 function piecesOf(text: string, em: number, maxEm: number): string[] {
 	if (em <= maxEm) return [text];
+	if (!cjk.test(text) && text.includes(' ')) {
+		const rows: string[] = [];
+		let row = '';
+		let width = 0;
+		for (const token of text.split(/(\s+)/)) {
+			if (!token) continue;
+			if (!row && /^\s+$/.test(token)) continue;
+			const w = emOf(token);
+			if (row && width + w > maxEm) {
+				rows.push(row.trimEnd());
+				row = /^\s+$/.test(token) ? '' : token;
+				width = row ? w : 0;
+				continue;
+			}
+			row += token;
+			width += w;
+		}
+		if (row.trimEnd()) rows.push(row.trimEnd());
+		return rows;
+	}
 	const rows: string[] = [];
 	let row = '';
 	let width = 0;
@@ -141,22 +172,27 @@ function piecesOf(text: string, em: number, maxEm: number): string[] {
 }
 
 function linesOf(text: string, maxEm: number): string[] {
+	const hasCjk = cjk.test(text);
 	const rows: string[] = [];
 	let row = '';
 	let em = 0;
 	const flush = () => {
-		if (!row) return;
-		rows.push(row);
+		const clean = hasCjk ? row : row.trimEnd();
+		if (clean) rows.push(clean);
 		row = '';
 		em = 0;
 	};
 	for (const atom of atoms(text)) {
+		if (!hasCjk && !row && atom.text === ' ') continue;
 		if (atom.em > maxEm) {
 			flush();
 			rows.push(...piecesOf(atom.text, atom.em, maxEm));
 			continue;
 		}
-		if (row && em + atom.em > maxEm) flush();
+		if (row && em + atom.em > maxEm) {
+			flush();
+			if (!hasCjk && atom.text === ' ') continue;
+		}
 		row += atom.text;
 		em += atom.em;
 	}

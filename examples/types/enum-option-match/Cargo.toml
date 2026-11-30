@@ -4,4 +4,4 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Lesson 2.6 · Enums, Option, and match"
+description = "Enums, sum-type layout, exhaustive matching, and Option niche optimization"

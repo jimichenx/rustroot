@@ -1,6 +1,6 @@
 ---
 title: "for 循环与迭代器：IntoIterator 与遍历三件套"
-description: 从 for 循环的三处现象出发，认识标准库 IntoIterator 与 Iterator 契约，看清极小内核如何仅靠 4 行机械展开与三个独立类型打通遍历三件套并阻止循环内扩容修改。
+description: 从 for 循环的三处现象出发，认识标准库 IntoIterator 与 Iterator Trait，看清极小内核如何仅靠 4 行机械展开与三个独立类型打通遍历三件套并阻止循环内扩容修改。
 share: "`for` 只做四行机械展开。`Vec<T>`、`&Vec<T>`、`&mut Vec<T>` 各用 `type Item` 锁死遍历模式。"
 sidebar:
   label: for 循环与迭代器
@@ -16,9 +16,9 @@ Rust 取消了易因边界计算失误导致越界的 `for (int i = 0; i < n; i+
 
 但围绕 `let names = vec![String::from("Rust"), String::from("Root")];` 写几行遍历代码，很快会遇到三处疑问：① 写完 `for s in names` 后再读 `names` 会直接报 `E0382` 移动失效；② 改成 `for s in &names` 后，右边加了 `&`，左边的 `s` 为何也自动变成了 `&String`？③ `s` 前面并未声明 `mut`，为何每轮循环能绑定不同的元素？
 
-解开这三处疑问，先看核心库 `core::iter` 中的两份基础契约。
+解开这三处疑问，先看核心库 `core::iter` 中的两份基础 Trait。
 
-## `Iterator` 与 `IntoIterator` 契约
+## `Iterator` 与 `IntoIterator` Trait
 
 语言内核并未内置遍历 `Vec` 或 `HashMap` 的逻辑，所有遍历规则均建立在两个标准库 `Trait` 之上：
 
@@ -37,7 +37,7 @@ pub trait IntoIterator {
 
 逐项对照前序章节建立的规则：
 
-- **`Iterator`（推进游标的状态机）**：关联类型 `type Item`（见[关联类型 vs 泛型 Trait](/abstraction/associated-types/)）唯一锁定每次产出的元素类型；`next(&mut self)` 要求独占可变借用，因为每取走一个元素都要向前推进内部游标；返回值 `Option<Self::Item>` 将 Java 的 `hasNext()` 与 `next()` 合二为一——有元素返回 `Some(v)`，到末尾返回 `None`；
+- **`Iterator`（推进游标的状态机）**：关联类型 `type Item`（见[泛型 Trait 与关联类型](/abstraction/associated-types/)）唯一锁定每次产出的元素类型；`next(&mut self)` 要求独占可变借用，因为每取走一个元素都要向前推进内部游标；返回值 `Option<Self::Item>` 将 Java 的 `hasNext()` 与 `next()` 合二为一——有元素返回 `Some(v)`，到末尾返回 `None`；
 - **`IntoIterator`（把容器转为游标的入口）**：`into_iter(self)` 按值接手当前目标，产出一个实现了 `Iterator` 的游标实例 `Self::IntoIter`。
 
 <Aside type="note" title="为什么不直接让 Vec<T> 实现 Iterator？">

@@ -1,0 +1,156 @@
+---
+title: "Key-value maps: HashMap<K, V>, ownership handoff, and the Entry API"
+description: Start from creating, inserting, and querying a HashMap<K, V>, trace why keys move in and why active lookups block insertion, and replace double lookups with in-place updates via the Entry API.
+share: "`insert` moves keys and values into the map. `entry` hands back a slot handle for in-place updates."
+sidebar:
+  label: Key-value maps (HashMap<K, V>)
+  order: 6
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import hashmapOwnership from '../../../../../../../examples/types/slices/src/bin/hashmap-ownership.rs?raw';
+import hashmapLookup from '../../../../../../../examples/types/slices/src/bin/hashmap-lookup.rs?raw';
+import hashmapEntry from '../../../../../../../examples/types/slices/src/bin/hashmap-entry.rs?raw';
+
+`Vec<T>` and `String` store elements by positional index. Looking up a **value** directly by **key** (a team name, configuration key, or user ID) uses the standard library's two-parameter constructor **`HashMap<K, V>`** (analogous to Java's `HashMap<K, V>`, Python's `dict`, and Go's `map[K]V`).
+
+## `HashMap` basics
+
+Unlike `Vec<T>` and `String`, `HashMap` is not in `std::prelude`, so bring it into scope with `use std::collections::HashMap;`:
+
+```rust
+use std::collections::HashMap;
+
+let mut scores = HashMap::new();
+scores.insert(String::from("Blue"), 10);
+scores.insert(String::from("Blue"), 25);
+println!("Blue: {:?}, Green: {:?}", scores.get("Blue"), scores.get("Green"));
+```
+
+Three operations cover everyday setup:
+
+- **Creating a map**: `HashMap::new()` creates an empty map whose concrete type `HashMap<String, i32>` is inferred from subsequent `insert` calls (or build from an array of pairs via `HashMap::from([(String::from("Blue"), 10), (String::from("Yellow"), 50)])`).
+- **Inserting and overwriting**: `scores.insert(k, v)` stores a pair; inserting `"Blue"` a second time overwrites `10` with `25`.
+- **Querying by key**: `scores.get("Blue")` returns `Option<&i32>`—`Some(&25)` when present, or `None` when absent (`"Green"`).
+
+On the surface, those lines read like Java or Python. In a garbage-collected runtime, keys remain usable after `put`, and holding a lookup result never blocks subsequent insertions. In Rust, with no GC and keys plus values stored inline inside hash buckets, carrying those habits forward hits three sharp boundaries.
+
+## Why `insert` moves the key
+
+In Java, calling `scores.put(team, 10)` and printing `team` on the next line is routine. Write the equivalent in Rust, and reading `team` after `scores.insert(team, initial_score)` fails with `error[E0382]`:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/hashmap-ownership.rs</code></small>
+<Code code={hashmapOwnership} lang="rust" />
+
+<small class="code-source">Program output and compiler diagnostic (after uncommenting line 11 in hashmap-ownership.rs)</small>
+```text
+initial_score is still valid: 10
+replaced old value: Some(10), current map: {"Blue": 25}
+
+error[E0382]: borrow of moved value: `team`
+  --> types/slices/src/bin/hashmap-ownership.rs:11:22
+   |
+ 7 |     let team = String::from("Blue");
+   |         ---- move occurs because `team` has type `String`, which does not implement the `Copy` trait
+...
+10 |     scores.insert(team, initial_score);
+   |                   ---- value moved here
+11 |     println!("team: {team}");
+   |                      ^^^^ value borrowed here after move
+```
+
+Why `i32` copies while `String` moves follows from [Declarations and bindings](/memory/bindings/); the architectural point here is **why `insert(k, v)` takes `K` and `V` by value rather than storing references by default**.
+
+It comes down to lifetime alignment: a hash map typically outlives the loop iteration or helper call that constructed a lookup key. If a map stored borrowed key addresses `&str` by default, the moment a short-lived local `String` exited scope, the key inside the map would dangle. Domain maps therefore default to `HashMap<String, V>`, transferring cleanup duty for both key and value into the map on `insert` (and when a duplicate key overwrites an existing entry, `insert` hands the displaced value back as `Some(10)` via `Option<V>`).
+
+## Why holding a lookup result blocks `insert`
+
+Notice a convenient detail in `scores.get("Blue")`: even though `K` is `String`, `.get("Blue")` accepts a `&str` literal directly without allocating a temporary `String` (powered by the `Borrow` trait, unpacked in [AsRef, AsMut, and Borrow: view traits and read-only APIs](/abstraction/asref-and-borrow/)).
+
+Now try a familiar Java pattern: look up `"Blue"`'s score, insert an unrelated `"Red"` entry, and then print `"Blue"`'s score:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/hashmap-lookup.rs</code></small>
+<Code code={hashmapLookup} lang="rust" />
+
+Uncommenting line 12 (`// scores.insert(String::from("Red"), 30);`) fails with `error[E0502]`:
+
+<small class="code-source">Compiler output (after uncommenting line 12 in hashmap-lookup.rs)</small>
+```text
+error[E0502]: cannot borrow `scores` as mutable because it is also borrowed as immutable
+  --> types/slices/src/bin/hashmap-lookup.rs:12:5
+   |
+11 |     let blue_score = scores.get("Blue");
+   |                      ------ immutable borrow occurs here
+12 |     scores.insert(String::from("Red"), 30);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+13 |     println!("Blue: {:?}, Green: {:?}", blue_score, scores.get("Green"));
+   |                                         ---------- immutable borrow later used here
+```
+
+Separate the immediate compile-time check from the memory layout that requires it:
+
+1. **Compile-time span overlap (independent of whether `insert` resizes)**: `scores.get("Blue")` borrows `&scores`, tying the returned `Option<&i32>` to that shared span, while `scores.insert(...)` requires `&mut scores`. Keeping `blue_score` live across line 12 overlaps a shared borrow with an exclusive mutable borrow—rejected with `E0502` regardless of spare capacity.
+2. **Why `insert` requires `&mut self` (inline bucket layout)**: Java's `HashMap<String, Integer>` stores references to independent heap objects, so rehashing into a larger bucket array leaves existing `Integer` objects at their original addresses. Rust's `HashMap<String, i32>` stores `K` and `V` **inline inside its heap bucket allocation**. `blue_score` points directly into a bucket slot—if `insert` crosses the load factor, **rehashes** into a new allocation, and frees the old bucket buffer, `blue_score` would dangle.
+
+Finish reading `blue_score` before calling `insert`, and the shared span ends cleanly.
+
+## In-place updates with the `Entry` API
+
+Real workloads rarely stop at isolated `insert` or `get` calls; the everyday pattern is **"insert a default if missing, then update the value in place"**—counting word frequencies, incrementing per-user counters, or appending to a `Vec` inside `HashMap<String, Vec<String>>`.
+
+Writing word counting step by step out of `contains_key`, `get`, and `insert` produces awkward boilerplate:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/hashmap-entry.rs</code> (excerpt)</small>
+<Code code={hashmapEntry} lang="rust" anchor="naive_count" />
+
+Even when keys are `Copy` slices `&str`, that naive loop has two engineering flaws:
+
+1. **Repeated caller-side lookups**: for a new word, `contains_key` hashes and probes once, `insert(word, 0)` probes a second time, `naive_counts[word]` probes a third time, and `insert(word, next)` probes a fourth time.
+2. **Ownership collisions on owned `String` keys**: if `word` is an owned `String`, `insert(word, 0)` moves `word` into the map on step one, making subsequent lookups fail with `E0382`—pushing careless code (and many AI completions) into defensive `word.clone()` allocations even when the key already exists.
+
+The standard library's **`Entry` API** fuses lookup and conditional insertion into a single slot handle:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/hashmap-entry.rs</code> (excerpt)</small>
+<Code code={hashmapEntry} lang="rust" anchor="entry_count" />
+
+Two lines inside the loop execute three clean steps:
+
+1. **`counts.entry(word)`**: locates `word`'s bucket slot and returns an `Entry` enum representing either an occupied or vacant slot (eliminating redundant caller-side lookups, though a vacant insertion that triggers rehashing may still recompute bucket placement internally).
+2. **`.or_insert(0)`**: writes `0` if the slot is vacant (resizing if needed) or leaves an existing value untouched; <span class="rr-keypoint">whether the slot started vacant or occupied, `.or_insert` returns a mutable reference `&mut usize` pointing straight at the value inside the bucket.</span>
+3. **`*count += 1;`**: dereferences `&mut usize` to increment the value in place with no second lookup.
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/hashmap-entry.rs</code></small>
+<Code code={hashmapEntry} lang="rust" collapse={8} />
+
+<small class="code-source">Program output</small>
+```text
+rust: Some(3), types: Some(1) (same as naive: true)
+```
+
+<Aside type="tip" title="Replacing check-then-insert during code review">
+Whenever you spot `if !map.contains_key(&key) { map.insert(key.clone(), Vec::new()); }` followed by `map.get_mut(&key)` to push an item, collapse the whole block into **`map.entry(key).or_insert(Vec::new()).push(item);`**—eliminating both duplicate lookups and the defensive `.clone()`.
+</Aside>
+
+Verify your grasp of `Entry` ownership and return types on a login counter:
+
+```rust
+use std::collections::HashMap;
+
+fn record_login(logins: &mut HashMap<String, u32>, user: String) {
+    let count = logins.entry(user).or_insert(0);
+    *count += 1;
+    // println!("recorded user: {user}");
+}
+```
+
+`count` has type **`&mut u32`**, so incrementing requires `*count += 1`. Meanwhile, `logins.entry(user)` takes `user: String` by value so a vacant slot can move the key straight into the bucket without cloning—moving `user` on that line and rejecting the commented `println!` with `E0382`.
+
+<Aside type="note" title="Other standard-library collections built on the same rules">
+Three companion collections in `std::collections` follow the exact same ownership and inline-storage model:
+
+- **`HashSet<T>`**: uniqueness set implemented as a thin wrapper over `HashMap<T, ()>` (using the 0-byte unit type `()`, covered in [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/)).
+- **`BTreeMap<K, V>` and `BTreeSet<T>`**: sorted map and set backed by B-trees when ordered iteration or key-range queries are needed.
+- **`VecDeque<T>`**: ring-buffer double-ended queue providing `O(1)` push and pop at both front and back (where `Vec<T>` front removal costs `O(N)` shifts).
+</Aside>
+
+Across `&T` and `&mut T`, `[T; N]`, `&[T]`, `Vec<T>`, UTF-8 strings, and `HashMap<K, V>`, a single thread runs through every container: inline memory layout paired with compile-time span and ownership checks. The next chapter enters [Functions and structs](/types/custom-types/) to set function signature boundaries and assemble custom types of your own.

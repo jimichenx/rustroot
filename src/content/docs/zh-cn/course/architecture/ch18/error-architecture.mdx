@@ -1,6 +1,6 @@
 ---
-title: 工业级错误处理架构：Error 契约、thiserror 与 anyhow
-description: 理清标准库 std::error::Error 错误链契约与 Box<dyn Error> 动态擦除模型，从闭合枚举与开放分发的视角掌握领域层 thiserror 与应用层 anyhow 的协同准则。
+title: "工业级错误处理架构：Error Trait、thiserror 与 anyhow"
+description: 理清标准库 std::error::Error Trait 与 Box<dyn Error> 动态擦除模型，从闭合枚举与开放分发的视角掌握领域层 thiserror 与应用层 anyhow 的协同准则。
 sidebar:
   label: 错误架构：thiserror 与 anyhow
   order: 2
@@ -9,7 +9,7 @@ sidebar:
 import { Aside, Code } from '@astrojs/starlight/components';
 import errorArchSource from '../../../../../../../examples/architecture/observability/src/bin/error-architecture.rs?raw';
 
-在[错误即数据：`Result<T, E>` 与 `?` 短路传播](/types/result-and-try/)与[转换契约与一揽子实现](/abstraction/conversions-and-from/)中，我们已经打通了 Rust 错误处理的语言机制：用和类型 `Result<T, E>` 把失败写进签名，用 `impl From<SubError> for TopError` 配合 `?` 运算符向上归并错误。
+在[错误即数据：`Result<T, E>` 与 `?` 短路传播](/types/result-and-try/)与[`From` / `Into` Trait 与一揽子实现](/abstraction/conversions-and-from/)中，我们已经打通了 Rust 错误处理的语言机制：用和类型 `Result<T, E>` 把失败写进签名，用 `impl From<SubError> for TopError` 配合 `?` 运算符向上归并错误。
 
 但当你真正编写一个包含上一节的 `serde_json::Error`、数据库驱动错误、外部网关超时与业务参数校验的中大型服务时，如果全靠纯手写标准库代码，很快会遇到两处工程摩擦：
 
@@ -20,7 +20,7 @@ import errorArchSource from '../../../../../../../examples/architecture/observab
 
 ## 一、 先看清基础协议：标准库的 `std::error::Error` 与 `Box<dyn Error>`
 
-在引入第三方库之前，先看标准库（位于 `core::error::Error`）为全生态所有错误类型定下的公共契约：
+在引入第三方库之前，先看标准库（位于 `core::error::Error`）为全生态所有错误类型定下的 `Error` Trait：
 
 <small class="code-source">标准库源码结构示意（<code>core::error::Error</code>）</small>
 ```rust
@@ -31,7 +31,7 @@ pub trait Error: Debug + Display {
 }
 ```
 
-这份契约只规定了两件事：
+这个 Trait 只规定了两件事：
 1. **双视角可读（`: Debug + Display`）**：任何合规的错误类型，必须同时支持面向开发者的调试输出 `{:?}`（`Debug`）和面向终端或日志摘要的自然语言描述 `{}`（`Display`）；
 2. **保留底层起因链（`fn source`）**：当高层错误包裹了一个底层错误（比如「订单扣款失败」是由底层的「TCP 连接超时」引起的）时，通过覆写 `.source()` 返回内层错误的动态引用 `&dyn Error`，顶层排障工具就能顺着链表把整串起因逐层打印出来。
 
@@ -65,10 +65,10 @@ fn run_script() -> Result<(), Box<dyn std::error::Error>> {
 
 假设我们正在编写核心计费模块 `billing`。对于上游调用方而言，「可用余额不足」属于正常的业务规则拦截（可降级为待支付草稿单），而「支付网关 I/O 超时」则属于底层基础设施故障。由于上游必须区分这两种情况，我们用 `thiserror` 定义强类型枚举 `BillingError`：
 
-<small class="code-source">源文件：<code>examples/architecture/observability/src/bin/error-architecture.rs</code>（节选：领域模块用 thiserror 定义错误契约）</small>
+<small class="code-source">源文件：<code>examples/architecture/observability/src/bin/error-architecture.rs</code>（节选：领域模块用 thiserror 定义错误枚举）</small>
 <Code code={errorArchSource} lang="rust" anchor="domain_thiserror" />
 
-结合我们在[过程宏祛魅](/architecture/procedural-macros/)中学过的派生宏规则，`#[derive(Debug, Error)]` 不会改动 `BillingError` 枚举自身的内存布局，只会在下方自动追加标准库契约实现：
+结合我们在[过程宏祛魅](/architecture/procedural-macros/)中学过的派生宏规则，`#[derive(Debug, Error)]` 不会改动 `BillingError` 枚举自身的内存布局，只会在下方自动追加标准库 Trait 实现：
 
 1. **`#[error("...")]` 自动生成 `fmt::Display`**：支持直接引用结构体变体字段（如 `{balance}`）或元组变体下标（如 `{0}`），省去手写格式化分支；
 2. **`#[from]` 同时生成 `From` 与 `Error::source`**：在 `GatewayIo(#[from] io::Error)` 上标 `#[from]`，宏不仅生成 `impl From<io::Error> for BillingError` 打通 `?` 转换，还会将该字段注册为 `Error::source(&self)` 的底层起因。（若有两个变体包装同一种 `io::Error`，不能同时标 `#[from]`，此时改标 **`#[source]`** 保留起因链并手写构造即可。）
@@ -104,12 +104,12 @@ top error: checkout failed for user #42, order #1002
 从最外层的业务动作（用户 #42 的订单 #1002 下单失败），到中间层的模块归属（支付网关 I/O 故障），再到最底层的系统报错（TCP 连接超时），整条故障证据链逐层保留。（若线上需要查看底层错误发生点的函数调用栈帧，启动服务时设置环境变量 `RUST_BACKTRACE=1` 即可自动捕获。）
 
 <Aside type="caution" title="Code Review 红线：不要在公共库的公开签名里暴露 anyhow::Error">
-如果在底层通用库或核心领域模块的公开函数上全写 `-> anyhow::Result<T>`，一旦上游调用方需要针对「唯一键冲突」或「余额不足」做分支恢复，就会因为具体枚举类型已被擦除而难以处理（只能退回脆弱的运行时向下转型 `.downcast_ref::<BillingError>()`）。保持「内层模块对外用 `thiserror` 立契约，顶层应用入口用 `anyhow` 收口并补上下文」，模块职责才会清晰。
+如果在底层通用库或核心领域模块的公开函数上全写 `-> anyhow::Result<T>`，一旦上游调用方需要针对「唯一键冲突」或「余额不足」做分支恢复，就会因为具体枚举类型已被擦除而难以处理（只能退回脆弱的运行时向下转型 `.downcast_ref::<BillingError>()`）。保持「内层模块对外用 `thiserror` 定义错误枚举，顶层应用入口用 `anyhow` 收口并补上下文」，模块职责才会清晰。
 </Aside>
 
 ## 小结
 
-1. **统一基础协议**：标准库 `std::error::Error` 用 `Display + Debug + source()` 定下了跨库互通的错误链契约；
+1. **统一基础协议**：标准库 `std::error::Error` Trait 用 `Display + Debug + source()` 定下了跨库互通的错误链；
 2. **领域与库层用 `thiserror`**：通过派生宏生成强类型错误 `enum`，把可恢复的失败分支写进编译期签名供上游 `match`；
 3. **应用组装层用 `anyhow`**：通过 `anyhow::Result<T>` 接纳异构错误，在 `?` 传播沿途用惰性的 `.with_context(|| ...)` 挂载业务参数，保留完整因果链。
 

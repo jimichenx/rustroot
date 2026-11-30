@@ -108,7 +108,7 @@ pub type DbConn = PgConnection; // 一旦两个特性同时开启，当场报重
 假设在刚才的工作空间里，子包 `order-service` 开启了 `db-core` 的 `postgres` 特性，而另一个子包 `legacy-sync` 开启了同一个 `db-core` 的 `mysql` 特性。当你执行 `cargo build --workspace` 时，Cargo 为了保证同一个版本的 `db-core` 在同一次构建目标下只编译一遍，会对整个依赖树请求的所有特性取**并集（Union）**——即同时传入 `--cfg feature="postgres"` 与 `--cfg feature="mysql"` 来编译 `db-core`。一旦库内部存在互斥定义，编译当场中断。
 
 <Aside type="caution" title="Feature 设计的加法铁律（Additive Rule）">
-Cargo 官方规范要求：**所有 `feature` 都必须是纯增量的（Additive）**——开启任意一个特性，只能新增模块、新增公开类型或新增 Trait 实现，不能删除已有项，也不能改变已有公开签名的类型。因此，库作者在 CI 中必须固定运行一条 **`cargo check --all-features`**，专门检验所有特性同时开启时能否正常编译。（这也正是解决[孤儿规则与全局一致性](/abstraction/orphan-rule-and-coherence/)中「Workspace 兄弟包互卡 `E0117`」的标准工程手法：无需在 `http-api` 子包里套包装类型，直接在 `core-domain` 中增加一个可选特性 `serde` 或 `http`，按需为领域类型开启外部契约实现。）如果业务上确实需要互斥的底层后端，应当拆分为两个独立的驱动包（如 `db-mysql` 与 `db-postgres`），或者把后端差异收敛为运行期的枚举配置。
+Cargo 官方规范要求：**所有 `feature` 都必须是纯增量的（Additive）**——开启任意一个特性，只能新增模块、新增公开类型或新增 Trait 实现，不能删除已有项，也不能改变已有公开签名的类型。因此，库作者在 CI 中必须固定运行一条 **`cargo check --all-features`**，专门检验所有特性同时开启时能否正常编译。（这也正是解决[孤儿规则与全局一致性](/abstraction/orphan-rule-and-coherence/)中「Workspace 兄弟包互卡 `E0117`」的标准工程手法：无需在 `http-api` 子包里套包装类型，直接在 `core-domain` 中增加一个可选特性 `serde` 或 `http`，按需为领域类型开启外部 Trait 实现。）如果业务上确实需要互斥的底层后端，应当拆分为两个独立的驱动包（如 `db-mysql` 与 `db-postgres`），或者把后端差异收敛为运行期的枚举配置。
 </Aside>
 
 ### 代码实验：核对增量特性开关

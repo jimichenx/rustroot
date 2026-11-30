@@ -12,6 +12,7 @@ import methodReceivers from '../../../../../../../examples/types/methods/src/bin
 import autoRef from '../../../../../../../examples/types/methods/src/bin/auto-ref.rs?raw';
 import missingMut from '../../../../../../../examples/types/methods/src/bin/missing-mut.rs?raw';
 import consumeThroughRef from '../../../../../../../examples/types/methods/src/bin/consume-through-ref.rs?raw';
+import MethodCallRewriteDiagram from '../../../../../../components/diagrams/MethodCallRewriteDiagram.astro';
 
 上一节用 `struct` 将多个字段组合成了自定义类型，但 `struct` 花括号内只声明数据布局，不写任何方法。
 
@@ -25,7 +26,7 @@ import consumeThroughRef from '../../../../../../../examples/types/methods/src/b
 
 在 Java 中，`class` 把字段和全部方法锁死在同一个花括号与同一个文件里，业务一多就会长成数千行的巨型类。Rust 将数据与行为拆开后，类型与 `impl` 块变成了 **`1:N`（含 `0`）**关系：纯数据结构体可以不写 `impl`；复杂类型则可以按职责拆成多个独立的 `impl TextBuffer` 块，甚至分散在当前包的不同模块文件中，编译时统一合并到同一类型名下。
 
-这种多块组织不仅避免了单文件膨胀，也为后续按不同泛型条件或契约分块挂载行为留出了空间。传统 `class` 的职责捆绑与 Rust 的拆分细节，见附录「[没有 `class` 的对象感](/appendix/comparisons/oop/)」。
+这种多块组织不仅避免了单文件膨胀，也为后续按不同泛型条件或 Trait 分块挂载行为留出了空间。传统 `class` 的职责捆绑与 Rust 的拆分细节，见附录「[没有 `class` 的对象感](/appendix/comparisons/oop/)」。
 
 在 `impl` 块内部，定义的所有函数统称**关联函数（Associated Functions）**——字面意思就是「与当前类型关联的函数」。按首个参数是否为 `self`，它们在日常称呼与调用方式上分为两类：
 
@@ -99,10 +100,9 @@ method via &&Counter: 7 == 7 == 7
 vec: [1, 2, 3, 4, 5, 6]
 ```
 
-拆开两个方向即可看清编译器生成的等价代码：
+<MethodCallRewriteDiagram />
 
-1. **自动借用（手里是值 `T`，方法要求 `&T` 或 `&mut T`）**：写下 `v.push(4)` 时，编译器查到 `Vec::push` 的接收者是 `&mut self`，自动补上 `&mut`，展开为等价的 `(&mut v).push(4)`，最终对应函数调用 **`Vec::push(&mut v, 4)`**。
-2. **自动解引用（手里是单层或多层引用，需剥壳匹配）**：用引用访问字段 `r.count` 自动展开为 `(*r).count`；对双层引用调用 `rr.get()` 自动补一层 `*` 得到 `&Counter`，最终对应 **`Counter::get(*rr)`**。
+自动借用：值 `v` 对照 `&mut self`，点号补 `&mut`。自动解引用：`rr: &&Counter` 对照 `&self`，点号补一层 `*`。字段访问走同一条补 `*` 的路，`r.count` 等价于 `(*r).count`。
 
 正因为点号 `.` 同时具备双向适配能力，Rust 取消了 C / C++ 区分值访问（`.`）与指针访问（`->`）的两套运算符，无论手里持有值还是引用，统一使用 `.` 访问。
 

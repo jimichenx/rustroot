@@ -1,0 +1,163 @@
+---
+title: Method receivers and autoderef
+description: Separate data layout from behavior with impl blocks, see methods as ordinary namespaced functions, map &self, &mut self, and self onto borrow and move rules, and trace the safety boundaries of autoref and autoderef.
+share: "Methods state permissions with `&self`, `&mut self`, and `self`; the dot inserts `&`, `&mut`, or `*` under borrow checks."
+sidebar:
+  label: Methods and receivers
+  order: 3
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import methodReceivers from '../../../../../../../examples/types/methods/src/bin/method-receivers.rs?raw';
+import autoRef from '../../../../../../../examples/types/methods/src/bin/auto-ref.rs?raw';
+import missingMut from '../../../../../../../examples/types/methods/src/bin/missing-mut.rs?raw';
+import consumeThroughRef from '../../../../../../../examples/types/methods/src/bin/consume-through-ref.rs?raw';
+import MethodCallRewriteDiagram from '../../../../../../components/diagrams/MethodCallRewriteDiagram.astro';
+
+In Java or Python, instance methods attach to heap objects carrying hidden headers and vtables, receiving an implicit `this` or `self` pointer on every call. The previous section showed that Rust structs sit flat inline with zero object header—with nothing in memory beyond raw fields, where do methods live, and how does the compiler know whether a method reads fields, mutates them, or consumes internal resources?
+
+Rust **separates data declarations (`struct`) from behavior blocks (`impl`)**, reducing methods to ordinary functions namespaced under the type whose first parameter states access permissions explicitly.
+
+## `impl` blocks and associated functions
+
+Attaching functions to `TextBuffer` opens an **`impl` (implementation)** block.
+
+Where a Java `class` locks fields and every method inside one pair of braces in a single file, decoupling `struct` from `impl` creates a **`1:N` (including `0`)** relationship: plain data carriers need no `impl` at all, while rich domain types can split behavior across multiple `impl TextBuffer` blocks (even across submodules inside the same crate), which the compiler merges under `TextBuffer` (see [Object-oriented ergonomics without class](/appendix/comparisons/oop/)).
+
+Every function declared inside an `impl` block is an **associated function**. Depending on whether its first parameter is `self`, associated functions split into two everyday categories:
+
+### Associated functions without `self` (`::`)
+
+Functions that do not take `self` (often shortened to "associated functions" in everyday conversation) play the role of **`static` methods** in Java or C++:
+
+<small class="code-source">Source: <code>examples/types/methods/src/bin/method-receivers.rs</code> (excerpt)</small>
+<Code code={methodReceivers} lang="rust" anchor="assoc_fn" />
+
+Namespaced under the type rather than an instance, they are called with **double colons `::`**—`TextBuffer::new("[INFO] ")`, matching `String::from("hi")` and `Vec::new()`. Rust has no `new` keyword; by convention, constructors are associated functions named `new`, `with_capacity`, or `from_...`, and unlike Java, Rust never allows calling `::` functions through an instance dot `.`.
+
+<Aside type="note" title="Capital Self vs. lowercase self, plus ownership naming prefixes">
+Inside `impl TextBuffer`, capitalized **`Self`** aliases the target type `TextBuffer` (`-> Self` and `Self { ... }` mean `TextBuffer`), while lowercase **`self`** names the first parameter representing the receiver instance. Rust APIs also encode ownership cost in method prefixes: **`as_`** for cheap borrowed views, **`to_`** for allocating/copying conversions, **`into_`** for ownership-consuming conversions, and bare field names without `get_` for readers (see [Naming conventions and idioms](/appendix/basics/conventions/)).
+</Aside>
+
+### Methods: the three receivers (`&self`, `&mut self`, `self`)
+
+Associated functions whose first parameter is `self`, `&self`, or `&mut self` are **methods**, invoked on an instance with the dot operator `.` (`buf.len()`).
+
+At the machine level, <span class="rr-keypoint">an inherent method is not a special runtime attachment inside an object—it is an ordinary function taking the target type as parameter zero.</span> At compile time, `rustc` resolves `buf.append("ok")` statically to `TextBuffer::append(&mut buf, "ok")`, jumping straight to a fixed code address with no object header and no vtable lookup.
+
+Whereas an implicit `this` in Java always grants read-write access without advertising mutation in the signature, Rust's **receiver** shorthand maps directly onto the three distinct types established in [Type constructors](/types/type-constructors/) and [References and mutable references](/types/reference-constructors/):
+
+<small class="code-source">Source: <code>examples/types/methods/src/bin/method-receivers.rs</code> (excerpt)</small>
+<Code code={methodReceivers} lang="rust" anchor="three_receivers" />
+
+| Receiver shorthand | Desugared parameter | Ownership and borrow rule | Instance after call | Typical use cases |
+| --- | --- | --- | --- | --- |
+| **`&self`** | `self: &Self` | Shared read-only borrow | Remains valid | Reading fields or computing views (`len()`, `is_empty()`) |
+| **`&mut self`** | `self: &mut Self` | Exclusive mutable borrow | Remains valid (requires `let mut`) | In-place mutation (`append()`, `push()`) |
+| **`self`** | `self: Self` | Takes ownership by value (moves if non-`Copy`) | **Consumed (invalidated)** | Zero-copy resource extraction (`into_string()`) or terminal close |
+
+### Two engineering capabilities unlocked by consuming `self`
+
+While `&self` and `&mut self` cover everyday reads and updates, taking **`self` by value** expresses a guarantee impossible with an implicit `this`—a Java method signature cannot declare "calling me invalidates the caller's variable immediately."
+
+Moving ownership into the receiver unlocks two compile-time guarantees:
+
+1. **Zero-copy handoff of owned resources**: inspect `into_string(self) -> String` above. If it took `&self`, it could not move `self.content` out behind a borrow and would have to allocate a fresh heap copy via `self.content.clone()`. Taking **`self`** moves `buf` into the method so `self.content` transfers straight out—copying 24 stack header bytes while touching zero heap bytes, the exact mechanism behind `String::into_bytes(self) -> Vec<u8>`.
+2. **Compile-time prevention of use-after-close**: when a socket, file writer, or database transaction finishes via `close(self)` or `commit(self)`, consuming `self` invalidates the caller's binding on that exact line. Any accidental post-close call fails at compile time without sprinkling runtime `if (this.isClosed)` guards across every method (extended into full compile-time state machines in [The typestate pattern](/architecture/typestate-pattern/)).
+
+Run the complete `method-receivers.rs` program to trace all three receivers in sequence:
+
+<small class="code-source">Source: <code>examples/types/methods/src/bin/method-receivers.rs</code></small>
+<Code code={methodReceivers} lang="rust" collapse={14} />
+
+<small class="code-source">Program output</small>
+```text
+len: 20
+output: [INFO] service ready
+```
+
+Once `buf.into_string()` consumes `buf` and hands out its inner `String`, uncommenting `// println!("after into_string: {}", buf.len());` fails immediately with `error[E0382]: borrow of moved value: buf`.
+
+## Autoref and autoderef at the dot operator
+
+If methods are ordinary functions expecting `Self`, `&Self`, or `&mut Self` (three incompatible types), why can you call `v.push(4)` directly on a value `v` and `rr.get()` directly on a double reference `rr: &&Counter` without writing `(&mut v).push(4)` or `(**rr).get()` by hand?
+
+The dot operator `.` performs bidirectional syntactic adaptation: comparing the receiver expression's type against the method signature, `rustc` inserts whatever **`&` / `&mut` (autoref)** or **`*` (autoderef)** steps are needed before lowering to the underlying function call:
+
+<small class="code-source">Source: <code>examples/types/methods/src/bin/auto-ref.rs</code> (excerpt)</small>
+<Code code={autoRef} lang="rust" anchor="autoref,autoderef" />
+
+<small class="code-source">Program output</small>
+```text
+field via ref: 7 == 7
+method via &&Counter: 7 == 7 == 7
+vec: [1, 2, 3, 4, 5, 6]
+```
+
+<MethodCallRewriteDiagram />
+
+On `v.push(4)`, `v` matches `&mut self` via autoref (`&mut v`); on `rr.get()`, `rr: &&Counter` matches `&self` via one autoderef step (`*rr`). Field access follows the same autoderef path (`r.count` lowers to `(*r).count`), eliminating C and C++'s split between `.` on values and `->` on pointers.
+
+## The safety boundary of dot resolution
+
+<span class="rr-keypoint">The dot operator only writes `&`, `&mut`, and `*` on your behalf—the desugared call still passes through every ownership and borrow-checker rule without exception.</span> To tell whether `x.method()` compiles, desugar it mentally to `Type::method(...)`:
+
+### An immutable binding cannot supply `&mut self`
+
+This answers the question deferred from [Mutability and reassignment](/memory/reassignment/): why can `let v: Vec<i32> = Vec::new();` without `mut` not call `v.push(1)`?
+
+<small class="code-source">Source: <code>examples/types/methods/src/bin/missing-mut.rs</code></small>
+<Code code={missingMut} lang="rust" />
+
+<small class="code-source">Compiler output (after uncommenting line 4 in missing-mut.rs)</small>
+```text
+error[E0596]: cannot borrow `v` as mutable, as it is not declared as mutable
+ --> types/methods/src/bin/missing-mut.rs:4:5
+  |
+3 |     let v: Vec<i32> = Vec::new();
+  |         - help: consider changing this to be mutable: `mut v`
+4 |     v.push(1);
+  |     ^ cannot borrow as mutable
+```
+
+Desugaring makes the error immediate: `v.len()` becomes `Vec::len(&v)` (shared borrow allowed on `let v`), whereas `v.push(1)` becomes **`Vec::push(&mut v, 1)`**—rejected because `v` was never declared `let mut`. Likewise, calling `v.push(4)` while holding `let first = &v[0];` in [Vectors](/types/vectors/) fails because `Vec::push(&mut v, 4)` overlaps `first`'s active shared borrow (`E0502`).
+
+### A reference cannot supply consuming `self`
+
+Now suppose a method takes **`self` by value** (such as `String::into_bytes(self)`), while the caller holds only a shared reference `r: &String`:
+
+<small class="code-source">Source: <code>examples/types/methods/src/bin/consume-through-ref.rs</code></small>
+<Code code={consumeThroughRef} lang="rust" />
+
+<small class="code-source">Compiler output (after uncommenting line 6 in consume-through-ref.rs)</small>
+```text
+error[E0507]: cannot move out of `*r` which is behind a shared reference
+ --> types/methods/src/bin/consume-through-ref.rs:6:17
+  |
+6 |     let bytes = r.into_bytes();
+  |                 ^ ------------ `r.into_bytes()` takes ownership of the receiver `self`, which moves `*r`
+  |                 |
+  |                 move occurs because `*r` has type `String`, which does not implement the `Copy` trait
+```
+
+Autoderef lowers `r.into_bytes()` to **`String::into_bytes(*r)`**, attempting to move a non-`Copy` `String` out from behind `&String`—blocked because references own nothing; only the owner `s` can call `s.into_bytes()`.
+
+Verify the desugaring rule on a one-shot ticket:
+
+```rust
+struct Ticket { id: u32 }
+
+impl Ticket {
+    fn inspect(&self) -> u32 { self.id }
+    fn redeem(self) -> u32 { self.id }
+}
+
+fn check(t: &Ticket) {
+    println!("{}", t.inspect());
+    // let id = t.redeem();
+}
+```
+
+`t.inspect()` lowers to `Ticket::inspect(t)` and compiles; uncommenting `let id = t.redeem();` lowers to `Ticket::redeem(*t)` and fails with `E0507` because `Ticket` is not `Copy`.
+
+Compare `*t` here against `user.name` from the previous section and `names[0]` from the previous chapter: all three designate an existing slot in memory—why can `user.name` move a value out while `names[0]` and `*t` cannot? The next section unifies assignment, borrowing, and move rules under place expressions and value expressions.

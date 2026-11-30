@@ -1,6 +1,7 @@
 ---
 title: "Mutability and reassignment: where the old value goes"
 description: Unpack the two permissions of let mut from compiler diagnostics on immutable bindings, then trace the compile-time state table across replacing an active value, refilling a moved-from slot, and deferred initialization.
+share: "Reassigning a live variable drops its old value right on the `=` line."
 sidebar:
   label: Mutability and reassignment
   order: 2
