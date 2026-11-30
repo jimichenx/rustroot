@@ -1,6 +1,6 @@
 ---
 title: "Slices and fat pointers: [T] and &[T]"
-description: Start from borrowing arbitrary-length sequences and subranges, derive the 16-byte slice fat pointer &[T] from dynamically sized types (DSTs), and connect [T] as the universal view over contiguous memory.
+description: "Starting from the parameter bottleneck of fixed-length arrays, erase ; N to derive the dynamically sized slice type [T] and the 16-byte fat pointer &[T], unlocking range slicing and universal contiguous views."
 share: "`[T]` cannot sit directly on the stack. A slice reference `&[T]` pairs a starting address with an element count."
 sidebar:
   label: Slices and fat pointers
@@ -14,11 +14,76 @@ import fatPointerSize from '../../../../../../../examples/types/slices/src/bin/f
 import sliceUniversal from '../../../../../../../examples/types/slices/src/bin/slice-universal.rs?raw';
 import sliceMethods from '../../../../../../../examples/types/slices/src/bin/slice-methods.rs?raw';
 
-In the previous section, `sum4(arr: &[i32; 4])` was locked to `; 4`, rejecting both three-element arrays and subranges. Borrowing an entire sequence of any length, or slicing a contiguous window out of the middle without copying bytes (much like `a[1:3]` in Python), uses a **slice reference (`&[T]`)**—often called a **slice** in everyday shorthand.
+In the previous section, `sum4(arr: &[i32; 4])` was locked to `; 4`, rejecting both `[i32; 3]` and subranges inside `a4`. Step back to the language-design table, and the culprit is unmistakable: as long as length `N` stays inside the type, sequences of different lengths remain distinct, incompatible types.
 
-## Slice basics and range syntax
+To describe a contiguous sequence of any length under one type, the direct move is to **erase `; N` from the array constructor `[T; N]`, keeping element type `T` alone: `[i32]`**. Follow that single decision through the compiler, and both slice types and fat pointers fall straight out of the physical constraints.
 
-Replace `&[i32; 4]` with length-erased **`&[i32]`**, and a single `sum` function accepts arrays of any length as well as subranges (`for r in arr` borrows each element as `r: &i32`, adding `*r`):
+## Erasing `; N`: the slice type `[T]` and dynamically sized types
+
+Try placing length-erased `[i32]` directly into a function parameter:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/dst-sum.rs</code> (excerpt)</small>
+<Code code={dstSum} lang="rust" anchor="bad_sum" />
+
+Uncommenting `bad_sum` produces `error[E0277]`—not a syntax error, proving `[i32]` is a real type in Rust:
+
+<small class="code-source">Compiler output (after uncommenting bad_sum in dst-sum.rs)</small>
+```text
+error[E0277]: the size for values of type `[i32]` cannot be known at compilation time
+ --> types/slices/src/bin/dst-sum.rs:3:17
+  |
+3 | fn bad_sum(arr: [i32]) -> i32 {
+  |                 ^^^^^ doesn't have a size known at compile-time
+  |
+  = help: the trait `Sized` is not implemented for `[i32]`
+```
+
+That diagnostic exposes the conflict between `[i32]` and stack-frame layout:
+
+1. **The slice type `[T]`**: in Rust's type system, the **slice type** proper is bare **`[T]`** without `&` (`[-]` applied to `i32` yields `[i32]`). It represents any contiguous sequence of `T` elements in memory, recording element layout and alignment while leaving the element count open.
+2. **Dynamically sized types (DSTs)**: as established in [The stack and the heap](/memory/stack-and-heap/), every local variable and parameter slot in a stack frame requires a byte size known at compile time. With `; N` erased, `[i32]` could span 12 bytes or 4,000 bytes, so `rustc` cannot size `arr`'s stack slot. Types whose byte width is unknown at compile time are **dynamically sized types (DSTs)** (reported in diagnostics as not implementing `Sized`) and cannot sit directly on the stack by value.
+
+Because bare `[i32]` has no fixed byte width—and summing elements never required copying the whole array anyway—we wrap it in an outer reference constructor `&` (or `&mut`), forming a **slice reference `&[i32]`** (or `&mut [i32]`, often called a **slice** in everyday shorthand). No matter how long the target sequence is, the reference variable itself occupies a fixed width on the stack.
+
+## Where the erased length goes: 16-byte fat pointers
+
+Wrapping `[i32]` in `&` gives the stack slot a fixed width, only to expose the next question: **at runtime, how does `sum` know how many elements to read before stopping?**
+
+In the previous section, `&[i32; 4]` stored a single eight-byte starting address `ptr` on the stack because length `4` lived in the compile-time type. Now `&[i32]` has erased that compile-time length, while stack arrays `a4` and `a3` lay out raw elements inline with no runtime length header. If `&[i32]` stored only a bare starting address, `sum` would know where to start reading and have no idea where the sequence ends.
+
+By conservation of information ([The two sides of a type](/types/representation-and-constraints/)), the element count erased at compile time must live somewhere at runtime. Only three candidates exist:
+
+1. **Pass a separate `len: usize` argument alongside the address** (the C approach): splitting address and length into independent variables lets a caller pass `len = 4` for an `[i32; 3]`, silently reading out-of-bounds memory.
+2. **Put a runtime length header back onto the underlying array** (the Java approach): beyond taxing every fixed-size array with header bytes, a header on `a4` can record only the whole array's length (`4`)—it still cannot represent a two-element subrange borrowed out of the middle.
+3. **Store the length inside the slice reference on the stack**: because the same contiguous block can be observed through multiple borrows of different spans at the same time, length belongs to each borrowed view rather than the underlying storage. Applied to unsized `[T]`, the `&` constructor packs the missing element count straight into the reference variable itself.
+
+Measure `&[i32; 4]` alongside `&[i32]` on a 64-bit target to verify that choice:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/fat-pointer-size.rs</code></small>
+<Code code={fatPointerSize} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+r1 (&[i32; 4]): 8 bytes, first = 10
+r2 (&[i32]):    16 bytes, len   = 2
+```
+
+Those two byte counts contrast Rust's two pointer widths (on 64-bit platforms, at 8 bytes per machine word):
+
+- **Reference to a sized type (`&[i32; 4]`, 8-byte thin pointer)**: length `4` stays in the compile-time type, so `r1` stores **one machine word** on the stack—the starting address `ptr`.
+- **Reference to a slice (`&[i32]`, 16-byte fat pointer, also called a wide pointer)**: because `[i32]` erased compile-time length, `r2` widens to **two machine words (16 bytes)** storing both the **starting address `ptr`** (pointing at `a[1]`) and the **element count `len`** (`2`).
+
+<FatPointerCompare />
+
+Keep model vs. ABI guarantees clear: `(ptr, len)` illustrates the two words carried by a slice fat pointer (4 and 8 bytes on 32-bit targets), while Rust does not guarantee internal field order as a stable ABI; moreover, fat pointers to other DSTs carry different second words—a reference to `dyn Trait` stores a vtable pointer rather than an element length (unpacked in [dyn Trait and vtables](/abstraction/dyn-trait-and-vtable/)).
+
+<span class="rr-keypoint">Applied to `[T]`, the `&` constructor restores the length erased at compile time inside a 16-byte fat pointer at runtime.</span> Pairing address and length inside a single value eliminates C-style length mismatches while keeping the underlying elements free of header overhead.
+
+## General sequence parameters and range slicing
+
+Once you see `&[i32]` as a `(ptr, len)` pair on the stack, both limitations from the previous section vanish at once: borrowing a whole array points `ptr` at element `0` and sets `len` to the array's count; borrowing a contiguous window out of the middle (much like `a[1:3]` in Python) offsets `ptr` to the starting element and sets `len` to the window's count.
+
+Write `sum` with parameter `arr: &[i32]` (`for r in arr` borrows each element as a shared reference `r: &i32`, adding `*r`):
 
 <small class="code-source">Source: <code>examples/types/slices/src/bin/dst-sum.rs</code> (excerpt)</small>
 <Code code={dstSum} lang="rust" anchor="slice_sum" />
@@ -40,60 +105,7 @@ Subrange indexing uses **range expressions** inside brackets, defaulting to half
 | **`&a[..]`** | Full range: borrows every element (`&a[0..4]`) | `a[0]..a[3]` | `[10, 20, 30, 40]` (len `4`) |
 | **`&a[1..=3]`** | **Inclusive**: includes end index `3` | `a[1]..a[3]` | `[20, 30, 40]` (len `3`) |
 
-Half-open `start..end` ranges carry two practical advantages: element count equals `end - start` directly, and adjacent windows (`&a[0..2]` and `&a[2..4]`) meet cleanly at `2` without off-by-one `+ 1` or `- 1` arithmetic.
-
-Now push the constructor model one step deeper, and two questions surface immediately: **why must the parameter carry `&` as `&[i32]` rather than bare `arr: [i32]`, and once `; N` is erased from the type, how does `sum` know at runtime where to stop reading?**
-
-## Why `&` is mandatory: `[T]` and dynamically sized types
-
-Strip the outer `&` from `&[i32]` and try passing bare `[i32]` directly as a parameter:
-
-<small class="code-source">Source: <code>examples/types/slices/src/bin/dst-sum.rs</code> (excerpt)</small>
-<Code code={dstSum} lang="rust" anchor="bad_sum" />
-
-Uncommenting `bad_sum` produces `error[E0277]`—not a syntax error, proving `[i32]` is a real type in Rust:
-
-<small class="code-source">Compiler output (after uncommenting bad_sum in dst-sum.rs)</small>
-```text
-error[E0277]: the size for values of type `[i32]` cannot be known at compilation time
- --> types/slices/src/bin/dst-sum.rs:3:17
-  |
-3 | fn bad_sum(arr: [i32]) -> i32 {
-  |                 ^^^^^ doesn't have a size known at compile-time
-  |
-  = help: the trait `Sized` is not implemented for `[i32]`
-```
-
-That diagnostic separates two closely related concepts:
-
-1. **The slice type `[T]`**: in Rust's type system, the **slice type** proper is bare **`[T]`** without `&` (`[-]` applied to `i32` yields `[i32]`). It represents a contiguous block of `T` elements of unspecified count, recording element layout and alignment while leaving length open.
-2. **Dynamically sized types (DSTs)**: as established in [The stack and the heap](/memory/stack-and-heap/), every local variable and parameter slot in a stack frame requires a byte size known at compile time. With `; N` erased, `[i32]` could span 12 bytes or 4,000 bytes, so `rustc` cannot size `arr`'s stack slot. Types whose byte width is unknown at compile time are **dynamically sized types (DSTs)** (reported in diagnostics as not implementing `Sized`) and can never sit directly on the stack by value; they must always sit behind a pointer constructor such as `&[i32]` or `&mut [i32]`.
-
-## Slice fat pointers: where address and length live
-
-Now answer the second question: `&[i32]` erases `; N` from the compile-time type, and stack arrays `a4` and `a3` carry no runtime length header in memory. By conservation of information ([The two sides of a type](/types/representation-and-constraints/)), **the element count erased from the compile-time type must move into the runtime slice reference itself.**
-
-Measure `&[i32; 4]` alongside `&[i32]` on a 64-bit target:
-
-<small class="code-source">Source: <code>examples/types/slices/src/bin/fat-pointer-size.rs</code></small>
-<Code code={fatPointerSize} lang="rust" />
-
-<small class="code-source">Program output (64-bit target)</small>
-```text
-r1 (&[i32; 4]): 8 bytes, first = 10
-r2 (&[i32]):    16 bytes, len   = 2
-```
-
-Those two byte counts contrast Rust's two pointer widths (on 64-bit platforms, at 8 bytes per machine word):
-
-- **Reference to a sized type (`&[i32; 4]`, 8-byte thin pointer)**: length `4` stays in the compile-time type, so `r1` stores **one machine word** on the stack—the starting address `ptr`.
-- **Reference to a slice (`&[i32]`, 16-byte fat pointer, also called a wide pointer)**: because `[i32]` erased compile-time length, `r2` widens to **two machine words (16 bytes)** storing both the **starting address `ptr`** (pointing at `a[1]`) and the **element count `len`** (`2`).
-
-<FatPointerCompare />
-
-Keep model vs. ABI guarantees clear: `(ptr, len)` illustrates the two words carried by a slice fat pointer (4 and 8 bytes on 32-bit targets), while Rust does not guarantee internal field order as a stable ABI; moreover, fat pointers to other DSTs carry different second words—a reference to `dyn Trait` stores a vtable pointer rather than an element length (unpacked in [dyn Trait and vtables](/abstraction/dyn-trait-and-vtable/)).
-
-<span class="rr-keypoint">Applied to `[T]`, the `&` constructor restores the length erased at compile time inside a 16-byte fat pointer at runtime.</span> Calling `sum(&a4[1..3])` offsets `ptr` to `a[1]` and sets `len` to `2`, slicing out a window in constant time with zero element copying.
+Half-open `start..end` ranges carry two practical advantages: subslice length `len` equals `end - start` directly, and adjacent windows (`&a[0..2]` and `&a[2..4]`) meet cleanly at `2` without off-by-one `+ 1` or `- 1` arithmetic. Evaluating `&a4[1..3]` copies zero array elements—it checks bounds once at runtime (panicking if `start > end` or `end > len`) and constructs a fat pointer with `ptr` at `a4[1]` and `len` set to `2`.
 
 ## Universal view over contiguous memory and reading `[T]` docs
 
@@ -138,9 +150,9 @@ Object-oriented standard libraries typically share collection methods through cl
 
 ## Summary and quick check
 
-1. **Cross-length and subrange borrowing**: `&[T]` slices contiguous sequences using half-open `start..end` ranges by default.
-2. **`[T]` is a DST**: unknown byte size prevents placing `[T]` on the stack by value (`E0277`); `&[T]` forms a **16-byte fat pointer** (`ptr` and `len`) on 64-bit targets.
-3. **One view for all contiguous storage**: both `[T; N]` and `Vec<T>` borrow into `&[T]` and share `[T]`'s method suite.
+1. **`[T]` is a DST**: erasing `; N` leaves byte size unknown at compile time, preventing `[T]` from sitting on the stack by value (`E0277`) and requiring an outer pointer constructor.
+2. **`&[T]` is a 16-byte fat pointer**: on 64-bit targets it pairs `ptr` and `len`, supporting cross-length borrowing and zero-copy half-open `start..end` range slicing.
+3. **One view for all contiguous storage**: both `[T; N]` and `Vec<T>` borrow into `&[T]` and share the methods under `impl<T> [T]`.
 
 ### Quick check
 
