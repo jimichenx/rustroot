@@ -15,8 +15,8 @@ import serdeConfigSource from '../../../../../../../examples/architecture/observ
 站在跨语言工程视角，这里会立刻浮现三个实际问题：
 
 1. 在没有对象头、也没有运行时反射的前提下，难道每增加一种外部格式（JSON、TOML、YAML、MsgPack），我们都要为项目里的几百个业务结构体重写一遍解析代码吗？
-2. 我们在[从常量枚举到代数数据类型](/types/enums-and-adt/)中频繁使用的带载荷 `enum`，外部前端或其他语言根本没有对应语法，传过来的多态 JSON 往往长成 `{"type": "order_paid", "order_id": 1001}`，两边怎么对齐？
-3. 更隐蔽的一处安全隐患：我们在[Newtype 模式与「解析而非校验」](/architecture/newtype-and-parse/)中特意把结构体字段设为模块私有、强制外部走受检构造函数，一旦贴上反序列化派生宏，这道防线还守得住吗？
+2. 我们在[从常量枚举到代数数据类型](/guide/types/enums-and-adt/)中频繁使用的带载荷 `enum`，外部前端或其他语言根本没有对应语法，传过来的多态 JSON 往往长成 `{"type": "order_paid", "order_id": 1001}`，两边怎么对齐？
+3. 更隐蔽的一处安全隐患：我们在[Newtype 模式与「解析而非校验」](/guide/architecture/newtype-and-parse/)中特意把结构体字段设为模块私有、强制外部走受检构造函数，一旦贴上反序列化派生宏，这道防线还守得住吗？
 
 ## 一、 没有反射，如何避免 $M \times N$ 适配爆炸？
 
@@ -26,14 +26,14 @@ import serdeConfigSource from '../../../../../../../examples/architecture/observ
 
 <SerdeDataModelDiagram />
 
-- **数据结构侧（只依赖 `Serializer` / `Deserializer` Trait）**：你在业务结构体头顶写下 `#[derive(Serialize, Deserialize)]`，[过程宏](/architecture/procedural-macros/)在编译期遍历字段，生成针对泛型参数 `S: Serializer` 或 `D: Deserializer` 的静态读写代码。你的业务模块甚至不需要知道最终输出的是 JSON 还是二进制流。
+- **数据结构侧（只依赖 `Serializer` / `Deserializer` Trait）**：你在业务结构体头顶写下 `#[derive(Serialize, Deserialize)]`，[过程宏](/guide/architecture/procedural-macros/)在编译期遍历字段，生成针对泛型参数 `S: Serializer` 或 `D: Deserializer` 的静态读写代码。你的业务模块甚至不需要知道最终输出的是 JSON 还是二进制流。
 - **数据格式侧（只认基础原语）**：`serde_json`、`toml` 等格式库只负责把字节流解析成字符串、整数、映射表、枚举变体等 29 种抽象数据事件。当两边在调用点（如 `serde_json::from_str::<AppConfig>(raw)`）汇合时，编译器通过泛型单态化与内联优化，将中间层消解为直接扫描字节并填充栈结构体的机器码。
 
 ## 二、 守住「解析而非校验」边界：警惕裸 `Deserialize` 绕过私有字段
 
 先看一个在 Code Review 中极易漏掉的真实工程漏洞。
 
-为了防止监听端口出现非法的 `0` 号端口，我们按模块封装规则把 `ListenPort(u16)` 放进独立的 `config` 模块，保持内部 `u16` 字段私有，并为它实现了[`TryFrom`、`ToOwned` 与 `Default` Trait](/abstraction/ecosystem-traits/)中的 `TryFrom<u16>`。如果此时为了支持读取配置文件，直接在它头顶贴一个裸 `#[derive(Deserialize)]`：
+为了防止监听端口出现非法的 `0` 号端口，我们按模块封装规则把 `ListenPort(u16)` 放进独立的 `config` 模块，保持内部 `u16` 字段私有，并为它实现了[`TryFrom`、`ToOwned` 与 `Default` Trait](/guide/abstraction/ecosystem-traits/)中的 `TryFrom<u16>`。如果此时为了支持读取配置文件，直接在它头顶贴一个裸 `#[derive(Deserialize)]`：
 
 ```rust
 pub mod config {
@@ -44,7 +44,7 @@ pub mod config {
 }
 ```
 
-回想[编译单元 crate 与模块封装边界](/architecture/crates-and-modules/)的可见性规则：**同一个模块内部的代码，有权直接读写结构体的私有字段**。`#[derive(Deserialize)]` 展开出的 `impl Deserialize for ListenPort` 恰恰位于 `config` 模块内部，它会直接执行 `ListenPort(raw_u16)` 字面量构造，完全绕过你写的 `TryFrom` 校验。只要外部配置文件里写了 `"listen_port": 0`，非法的 `ListenPort(0)` 就会畅通无阻地混进核心业务。
+回想[编译单元 crate 与模块封装边界](/guide/architecture/crates-and-modules/)的可见性规则：**同一个模块内部的代码，有权直接读写结构体的私有字段**。`#[derive(Deserialize)]` 展开出的 `impl Deserialize for ListenPort` 恰恰位于 `config` 模块内部，它会直接执行 `ListenPort(raw_u16)` 字面量构造，完全绕过你写的 `TryFrom` 校验。只要外部配置文件里写了 `"listen_port": 0`，非法的 `ListenPort(0)` 就会畅通无阻地混进核心业务。
 
 要守住这道类型防线，标准做法是配合 **`#[serde(try_from = "u16")]`** 属性——指示宏先按原始 `u16` 反序列化，再强制调用 `TryFrom<u16>` 完成受检转换：
 
@@ -63,7 +63,7 @@ pub mod config {
 <Code code={serdeConfigSource} lang="rust" anchor="tagged_enum_and_zero_copy" />
 
 观察 `OrderPaid` 变体里的 `note: Cow<'a, str>` 与 `#[serde(borrow)]`：
-如果你翻看 `serde` 文档，会发现 `Deserialize` Trait 的完整签名带着一个生命周期参数 `Deserialize<'de>`（`'de` 代表原始输入字节缓冲区的有效区间）。当高频网关解析吞吐量巨大的 JSON 报文时，如果每个字符串字段都声明成 `String`，每次解析都要频繁向堆分配器申请内存；而声明为借用源缓冲区的 `&'a str` 或[写时复制智能指针 `Cow<'a, B>`](/architecture/cow-clone-on-write/) 并标注 `#[serde(borrow)]` 后：
+如果你翻看 `serde` 文档，会发现 `Deserialize` Trait 的完整签名带着一个生命周期参数 `Deserialize<'de>`（`'de` 代表原始输入字节缓冲区的有效区间）。当高频网关解析吞吐量巨大的 JSON 报文时，如果每个字符串字段都声明成 `String`，每次解析都要频繁向堆分配器申请内存；而声明为借用源缓冲区的 `&'a str` 或[写时复制智能指针 `Cow<'a, B>`](/guide/architecture/cow-clone-on-write/) 并标注 `#[serde(borrow)]` 后：
 - 若原始 JSON 字符串不含 `\"` 或 `\n` 等转义字符，`serde_json` 无需分配任何堆内存，直接切出指向输入缓冲区的 `Cow::Borrowed(&str)` 胖指针；
 - 只有遇到含转义字符、必须在内存里重组的个别报文时，才自动退化为分配新堆内存的 `Cow::Owned(String)`。
 
@@ -91,7 +91,7 @@ event refund #1002: reason=duplicate
 
 现在，当外部配置或请求在 `serde` 入口校验失败，或是请求进入内部业务后遇到数据库超时、余额不足等几十种异构错误时，我们该如何把这些错误分层组织并向上传递？下一节，我们拆解工业级错误处理架构 **`thiserror` 与 `anyhow`**。
 
-[继续：工业级错误处理架构 · `thiserror` 与 `anyhow` →](/architecture/error-architecture/)
+[继续：工业级错误处理架构 · `thiserror` 与 `anyhow` →](/guide/architecture/error-architecture/)
 
 ### 附：本节完整可运行实验源码
 

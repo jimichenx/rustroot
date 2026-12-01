@@ -127,7 +127,7 @@ Keeping both layers distinct lets you switch perspectives cleanly: **when reason
 
 ## What the minimal model solves—and where it stalls
 
-Together, the two rules derived in this section answer the goal posed in [The hard triangle](/memory/hard-triangle/):
+Together, the two rules derived in this section answer the goal posed in [The hard triangle](/guide/memory/hard-triangle/):
 
 1. **Stack variables automatically free their heap allocations at scope exit**—requiring neither manual `free` calls nor runtime scanning or reference counting.
 2. **Values carrying cleanup responsibility follow move semantics on assignment (marking the source variable invalid and transferring duty at compile time)**—guaranteeing a single variable per heap block and ruling out double frees.

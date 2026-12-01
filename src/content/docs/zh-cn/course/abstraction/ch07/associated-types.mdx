@@ -15,7 +15,7 @@ import associatedVsGeneric from '../../../../../../../examples/types/traits/src/
 - **从不同来源构造自身**：网络数据包 `Packet` 既希望能从数字长度 `usize` 构造，也希望能从字符串切片 `&str` 构造；
 - **按步产出元素或计算结果**：递增计数器 `Counter` 每次调用推进方法产出一个 `u32`，而日志读取器每次产出一个 `String`。
 
-在[泛型与单态化](/abstraction/generics-and-monomorphization/)中，遇到结构体或函数里的待定类型时，我们都是把 `<T>` 加在名字后面。顺着这一已知做法，先把 `<T>` 加到 `trait` 名后面，逐一检验上面两类需求。
+在[泛型与单态化](/guide/abstraction/generics-and-monomorphization/)中，遇到结构体或函数里的待定类型时，我们都是把 `<T>` 加在名字后面。顺着这一已知做法，先把 `<T>` 加到 `trait` 名后面，逐一检验上面两类需求。
 
 ## 用泛型 `Trait<T>` 处理一对多输入
 
@@ -24,7 +24,7 @@ import associatedVsGeneric from '../../../../../../../examples/types/traits/src/
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/associated-vs-generic.rs</code>（节选）</small>
 <Code code={associatedVsGeneric} lang="rust" anchor="generic_trait" />
 
-回看[类型构造器](/types/type-constructors/)的生成规则：`MyFrom<T>` 相当于一个带参数的构造器，分别填入 `usize` 与 `&str` 后，得到的是 **`MyFrom<usize>` 与 `MyFrom<&str>` 两个互不冲突的独立 Trait**。因此，同一个 `Packet` 可以合法地分别实现这两个 Trait；并且由于 `T` 处在输入参数位置，调用 `Packet::my_from(64usize)` 与 `Packet::my_from("hello")` 时，编译器直接根据传入实参的类型就能锁定对应的实现。
+回看[类型构造器](/guide/types/type-constructors/)的生成规则：`MyFrom<T>` 相当于一个带参数的构造器，分别填入 `usize` 与 `&str` 后，得到的是 **`MyFrom<usize>` 与 `MyFrom<&str>` 两个互不冲突的独立 Trait**。因此，同一个 `Packet` 可以合法地分别实现这两个 Trait；并且由于 `T` 处在输入参数位置，调用 `Packet::my_from(64usize)` 与 `Packet::my_from("hello")` 时，编译器直接根据传入实参的类型就能锁定对应的实现。
 
 当同一个目标类型需要针对多种不同的类型分别实现该 Trait（**一对多关系**）时，泛型 `Trait<T>` 恰好契合需求。
 

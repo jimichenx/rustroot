@@ -107,7 +107,7 @@ macro_rules! my_vec {
 
 除了可变参数之外，我们在团队业务代码里自己动手写 `macro_rules!` 最常见的场景，其实是**消除跨类型的重复样板代码**。
 
-回想我们在上一章[Newtype 模式与「解析而非校验」](/architecture/newtype-and-parse/)中遇到的真实处境：为了防止把用户 ID、订单 ID 和商品 SKU ID 传混，我们需要定义 `UserId(u64)`、`OrderId(u64)`、`SkuId(u64)` 三个互相隔离的类型，并且每个类型都要配套实现 `From<u64>` 转换与 `fmt::Display` 格式化打印。
+回想我们在上一章[Newtype 模式与「解析而非校验」](/guide/architecture/newtype-and-parse/)中遇到的真实处境：为了防止把用户 ID、订单 ID 和商品 SKU ID 传混，我们需要定义 `UserId(u64)`、`OrderId(u64)`、`SkuId(u64)` 三个互相隔离的类型，并且每个类型都要配套实现 `From<u64>` 转换与 `fmt::Display` 格式化打印。
 
 如果老老实实手写，每加一种 ID 就要复制粘贴二十行一模一样的 `impl` 代码。
 现在有了声明宏，我们只需把变化的类型名字捕获为 **`$name:ident`**，写一个十几行的生成模板：
@@ -164,7 +164,7 @@ struct Order {
 
 要想在编译期像操作普通数据结构一样自由读取、分析并改写任意 Rust 语法树，我们就必须进入下一节——揭开**过程宏**的真面目。
 
-[继续：过程宏祛魅 →](/architecture/procedural-macros/)
+[继续：过程宏祛魅 →](/guide/architecture/procedural-macros/)
 
 ---
 

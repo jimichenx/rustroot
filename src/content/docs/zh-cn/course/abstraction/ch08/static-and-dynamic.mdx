@@ -58,7 +58,7 @@ error[E0308]: mismatched types
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
 ```
 
-回顾[动态数组：`Vec<T>` 与堆上连续内存](/types/vectors/)的布局：`Vec<T>` 在堆上按固定步长 `size_of::<T>()` 紧挨排列元素。首元素为 `Article` 时，整个容器即单态化为 `Vec<Article>`，第二个槽位无法装入另一个结构体 `Metric`。
+回顾[动态数组：`Vec<T>` 与堆上连续内存](/guide/types/vectors/)的布局：`Vec<T>` 在堆上按固定步长 `size_of::<T>()` 紧挨排列元素。首元素为 `Article` 时，整个容器即单态化为 `Vec<Article>`，第二个槽位无法装入另一个结构体 `Metric`。
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code></small>
 <Code code={staticBoundaries} lang="rust" collapse={12} />
@@ -71,9 +71,9 @@ error[E0308]: mismatched types
 
 | 决策维度 | 编译期静态版（默认起点，零额外运行时元数据） | 运行时动态版（按需开启，缺失信息补入运行时） | 机制落点 |
 | --- | --- | --- | --- |
-| **连续序列长度** | **定长数组引用 `&[T; N]`**：长度 `N` 留在编译期类型中，栈上占 **8 字节瘦指针** | **切片引用 `&[T]` / `&str`**：擦除长度 `N`，补入第 2 个机器字，占 **16 字节胖指针 `(ptr, len)`** | [切片与胖指针](/types/slices/) |
+| **连续序列长度** | **定长数组引用 `&[T; N]`**：长度 `N` 留在编译期类型中，栈上占 **8 字节瘦指针** | **切片引用 `&[T]` / `&str`**：擦除长度 `N`，补入第 2 个机器字，占 **16 字节胖指针 `(ptr, len)`** | [切片与胖指针](/guide/types/slices/) |
 | **跨类型多态分发** | **泛型 `<T: Trait>` / `impl Trait`**：具体类型在编译期单态化定死，`&T` 占 **8 字节瘦指针** | **动态 `&dyn Trait`**：擦除具体类型，补入虚表指针，占 **16 字节胖指针 `(ptr, vtable)`** | 下一节展开 |
-| **值大小与存放位置** | **栈内联值 `T`**：编译期定长（`Sized`），随栈帧自动收回 | **堆指针 `Box<T>` / `Vec<T>`**：栈存固定指针，堆承载动态或递归数据 | [单一所有权的堆智能指针：`Box<T>`](/pointers/box-smart-pointer/) |
-| **所有者与借用检查** | **唯一所有者 `T` 与静态借用 `&T` / `&mut T`**：编译期追踪移动与读写排他 | **引用计数 `Rc` / `Arc` 与内部可变 `RefCell` / `Mutex`**：计数或锁移入运行时内存维护 | [`Rc<T>` 与 `Weak<T>`](/concurrency/rc-and-weak/) |
+| **值大小与存放位置** | **栈内联值 `T`**：编译期定长（`Sized`），随栈帧自动收回 | **堆指针 `Box<T>` / `Vec<T>`**：栈存固定指针，堆承载动态或递归数据 | [单一所有权的堆智能指针：`Box<T>`](/guide/pointers/box-smart-pointer/) |
+| **所有者与借用检查** | **唯一所有者 `T` 与静态借用 `&T` / `&mut T`**：编译期追踪移动与读写排他 | **引用计数 `Rc` / `Arc` 与内部可变 `RefCell` / `Mutex`**：计数或锁移入运行时内存维护 | [`Rc<T>` 与 `Weak<T>`](/guide/concurrency/rc-and-weak/) |
 
 对比表中前两行：擦除数组长度 `; N` 把 `&[i32; 4]` 变成了 16 字节的 `&[i32]`；同理，擦除具体类型 `Article` 也会把 8 字节的 `&Article` 变成 16 字节的 **`&dyn Summary`**。下一节拆解这多出来的 8 字节虚表指针如何化解上述两道边界。

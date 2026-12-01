@@ -9,8 +9,8 @@ description: 从编译期单态化与 Trait 出发，理解 Rust 如何为不同
 
 本篇从「类型元信息存放在哪里」出发，分三章推进：
 
-- **[泛型与 Trait](/abstraction/generics-and-traits/)**：将泛型参数 `<T>` 还原为编译期按需生成机器码的单态化机制，用 Trait 挂载跨类型行为、转换视图与孤儿规则，看清极小内核如何与标准库分工；
-- **[静态分发、动态分发与多态选型](/abstraction/dispatch-and-architecture/)**：定位静态单态化的运行时边界，拆解 16 字节虚表胖指针 `dyn Trait` 与 `dyn` 兼容性，确立闭合 `enum` 与开放 `Trait` 的架构选型判据；
-- **[迭代器与闭包](/abstraction/iterators-and-closures/)**：剥开 `for` 循环与 `|x| ...` 闭包的语法糖外壳，看所有权接收者三件套、关联类型与单态化如何合流为零成本的函数式流水线。
+- **[泛型与 Trait](/guide/abstraction/generics-and-traits/)**：将泛型参数 `<T>` 还原为编译期按需生成机器码的单态化机制，用 Trait 挂载跨类型行为、转换视图与孤儿规则，看清极小内核如何与标准库分工；
+- **[静态分发、动态分发与多态选型](/guide/abstraction/dispatch-and-architecture/)**：定位静态单态化的运行时边界，拆解 16 字节虚表胖指针 `dyn Trait` 与 `dyn` 兼容性，确立闭合 `enum` 与开放 `Trait` 的架构选型判据；
+- **[迭代器与闭包](/guide/abstraction/iterators-and-closures/)**：剥开 `for` 循环与 `|x| ...` 闭包的语法糖外壳，看所有权接收者三件套、关联类型与单态化如何合流为零成本的函数式流水线。
 
 智能指针的内部清理机制与跨函数生命周期参数留待下一篇展开；本篇专注把跨类型 Trait 与多态成本算清。

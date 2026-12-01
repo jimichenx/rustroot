@@ -22,9 +22,9 @@ Every step pairs reasoning with runnable code experiments and compiler diagnosti
 
 ## How to read this guide
 
-This guide is written for developers comfortable with at least one mainstream language—such as Java, Go, Python, TypeScript, C, or C++—with no prior Rust experience required. It is organized into a **main track** and an **[Appendix](/appendix/)**: the main track progresses step by step so later chapters build on earlier judgments, while the appendix provides on-demand references for basic syntax, deeper mechanisms, cross-language comparisons, and troubleshooting.
+This guide is written for developers comfortable with at least one mainstream language—such as Java, Go, Python, TypeScript, C, or C++—with no prior Rust experience required. It is organized into a **main track** and an **[Appendix](/guide/appendix/)**: the main track progresses step by step so later chapters build on earlier judgments, while the appendix provides on-demand references for basic syntax, deeper mechanisms, cross-language comparisons, and troubleshooting.
 
-- **New to Rust**: If `rustup`, `rustc`, `cargo`, and editions feel unfamiliar, skim [The Rust toolchain map](/appendix/engineering/toolchain-overview/) first, then read sequentially from [Memory and ownership](/memory/).
-- **Already writing Rust**: Skim [Memory and ownership](/memory/) and [Types](/types/) to align on the core model before jumping to specific topics, and keep [Common compiler errors reference](/appendix/engineering/compiler-errors/) handy when unfamiliar diagnostics come up.
+- **New to Rust**: If `rustup`, `rustc`, `cargo`, and editions feel unfamiliar, skim [The Rust toolchain map](/guide/appendix/engineering/toolchain-overview/) first, then read sequentially from [Memory and ownership](/guide/memory/).
+- **Already writing Rust**: Skim [Memory and ownership](/guide/memory/) and [Types](/guide/types/) to align on the core model before jumping to specific topics, and keep [Common compiler errors reference](/guide/appendix/engineering/compiler-errors/) handy when unfamiliar diagnostics come up.
 
 Verification programs live under `examples/` in the public repository, and Rust code blocks on each page open directly in the Rust Playground so you can modify the code and test your predictions against the compiler.

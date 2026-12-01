@@ -22,9 +22,9 @@ Rust Root 是一份独立的开源 Rust 指南。我们不按语法条目平铺 
 
 ## 怎样阅读本指南
 
-本指南面向已掌握至少一门主流编程语言（如 Java、Go、Python、TypeScript、C 或 C++）的开发者，不要求任何 Rust 基础。全站分为**主线**与**[附录](/appendix/)**两部分：主线按认知依赖层层推进，后续内容会持续复用前文建立的判断；附录收录基础语法、机制详解、跨语言对照与排障速查，按需查阅即可。
+本指南面向已掌握至少一门主流编程语言（如 Java、Go、Python、TypeScript、C 或 C++）的开发者，不要求任何 Rust 基础。全站分为**主线**与**[附录](/guide/appendix/)**两部分：主线按认知依赖层层推进，后续内容会持续复用前文建立的判断；附录收录基础语法、机制详解、跨语言对照与排障速查，按需查阅即可。
 
-- **初次接触 Rust**：如果对 `rustup`、`rustc`、`cargo` 和 `edition` 感到陌生，可先浏览 [Rust 工具链全景地图](/appendix/engineering/toolchain-overview/)，再从[内存与所有权](/memory/)按顺序往下读。
-- **已有 Rust 经验**：建议先快速读一遍[内存与所有权](/memory/)与[类型](/types/)对齐底层模型，再跳到关心的篇章；遇到陌生报错时可随时对照[高频编译错误码诊断速查](/appendix/engineering/compiler-errors/)。
+- **初次接触 Rust**：如果对 `rustup`、`rustc`、`cargo` 和 `edition` 感到陌生，可先浏览 [Rust 工具链全景地图](/guide/appendix/engineering/toolchain-overview/)，再从[内存与所有权](/guide/memory/)按顺序往下读。
+- **已有 Rust 经验**：建议先快速读一遍[内存与所有权](/guide/memory/)与[类型](/guide/types/)对齐底层模型，再跳到关心的篇章；遇到陌生报错时可随时对照[高频编译错误码诊断速查](/guide/appendix/engineering/compiler-errors/)。
 
 验证核心结论的示例都放在公开仓库的 `examples/` 目录下，页面代码块右上角也可直接跳转 Rust Playground 运行，方便你随时改写代码、用编译器反馈验证自己的判断。

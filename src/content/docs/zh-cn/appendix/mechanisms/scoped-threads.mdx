@@ -14,7 +14,7 @@ import { Code } from '@astrojs/starlight/components';
 import LeakGuardCycleDiagram from '../../../../../components/diagrams/LeakGuardCycleDiagram.astro';
 import scopedThreadsMechanism from '../../../../../../examples/concurrency/threads-and-concurrency/src/bin/scoped-threads-mechanism.rs?raw';
 
-在[第 13 章 13.1 节](/concurrency/threads-and-scope/)中，我们看到：普通的 `std::thread::spawn` 严禁子线程直接借用父线程栈上的局部变量（报错要求 `'static`）；而一旦改用 `std::thread::scope(|s| { s.spawn(|| ...); })`，编译器就立刻放行，允许多个子线程直接零成本借用父线程的局部 `&shared_logs`。
+在[第 13 章 13.1 节](/guide/concurrency/threads-and-scope/)中，我们看到：普通的 `std::thread::spawn` 严禁子线程直接借用父线程栈上的局部变量（报错要求 `'static`）；而一旦改用 `std::thread::scope(|s| { s.spawn(|| ...); })`，编译器就立刻放行，允许多个子线程直接零成本借用父线程的局部 `&shared_logs`。
 
 很多读者第一次见到这个特性时，都会产生两个疑问：
 1. **为什么不用第 10 章 `10.5` 节学过的 RAII `Drop` 守卫来实现自动 `join`，而非要套一层 `thread::scope(|s| { ... })` 闭包回调？**
@@ -28,7 +28,7 @@ import scopedThreadsMechanism from '../../../../../../examples/concurrency/threa
 
 时间倒回 2015 年初，距离 Rust 1.0 正式版发布只剩最后几周。
 
-当时的标准库里其实已经有一个允许子线程借用局部变量的函数，名叫 **`thread::scoped`**。它的设计与今天的闭包回调不同，采用的是我们在[第 10 章 10.5 节](/pointers/drop-and-raii/)学过的 **RAII 资源守卫模式**：
+当时的标准库里其实已经有一个允许子线程借用局部变量的函数，名叫 **`thread::scoped`**。它的设计与今天的闭包回调不同，采用的是我们在[第 10 章 10.5 节](/guide/pointers/drop-and-raii/)学过的 **RAII 资源守卫模式**：
 
 ```rust
 // 2015 年初（Rust 1.0 alpha）的初代设计示意
@@ -50,7 +50,7 @@ import scopedThreadsMechanism from '../../../../../../examples/concurrency/threa
 ### 致命一击：当第 12 章的 `Rc` 循环引用遇上 `JoinGuard`
 
 就在所有人都以为这个设计万无一失时，社区开发者发现了一个致命漏洞（后来被称为 **Leakpocalypse**）：
-**如果程序员在 100% 安全的 Rust 代码里（不写一行 `unsafe`），利用我们在[第 12 章 12.1 节](/concurrency/rc-and-weak/)学过的 `Rc` + `RefCell` 故意构造一个循环引用，把两个 `JoinGuard` 装进这个循环引用环里，会发生什么？**
+**如果程序员在 100% 安全的 Rust 代码里（不写一行 `unsafe`），利用我们在[第 12 章 12.1 节](/guide/concurrency/rc-and-weak/)学过的 `Rc` + `RefCell` 故意构造一个循环引用，把两个 `JoinGuard` 装进这个循环引用环里，会发生什么？**
 
 顺着物理内存一步步推演这场灾难：
 1. 我们在函数里创建了局部变量 `local_data`；
@@ -110,7 +110,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 }
 ```
 
-你看，编译器核对这行签名时，完全走的是我们在[第 11 章](/pointers/lifetimes-and-borrowing/)学过的标准生命周期规则：
+你看，编译器核对这行签名时，完全走的是我们在[第 11 章](/guide/pointers/lifetimes-and-borrowing/)学过的标准生命周期规则：
 - 当子线程借用外面的 `&local_nums` 时，其借用范围是 `'env`，满足 `F: 'env`，**放行**；
 - 如果你在 `|s| { ... }` 闭包**内部**临时创建了一个变量 `let temp = vec![1];`（它的范围比 `'scope` 还短，活不过子线程汇合点），并试图让子线程借用 `&temp`，编译器会立刻发现 `&temp` 的范围达不到 `'env`，当场报 `E0597` **拦截**。
 

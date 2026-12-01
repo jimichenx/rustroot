@@ -39,7 +39,7 @@ Trace this block step by step under our current rules:
 
 When a reference variable remains in scope after the data it points to has been freed, the result is a **dangling reference**.
 
-Contrast this bug with reading a variable after a move in [Copy and move](/memory/minimal-model/): after a move, the source variable itself is marked invalid; in a dangling reference, the reference variable `r` is still live—**what has already exited and been freed is the target variable `x` it points to.**
+Contrast this bug with reading a variable after a move in [Copy and move](/guide/memory/minimal-model/): after a move, the source variable itself is marked invalid; in a dangling reference, the reference variable `r` is still live—**what has already exited and been freed is the target variable `x` it points to.**
 
 ## Why the runtime cannot step in
 
@@ -49,7 +49,7 @@ Look back at `r`'s physical representation: **at runtime, `r` is nothing more th
 
 Forcing the **runtime** to prevent that illegal read leaves only two familiar retreats:
 
-1. **Delay freeing `x` because `r` still points to it**: postpone reclamation until every reference stops using the data—handing cleanup timing back to a runtime collector (tracing GC or reference counting) and overturning the "no GC" premise established in [The hard triangle](/memory/hard-triangle/).
+1. **Delay freeing `x` because `r` still points to it**: postpone reclamation until every reference stops using the data—handing cleanup timing back to a runtime collector (tracing GC or reference counting) and overturning the "no GC" premise established in [The hard triangle](/guide/memory/hard-triangle/).
 2. **Maintain a runtime validity table alongside memory**: consult a metadata table before every dereference to verify that the target address is still live—attaching extra instructions and storage overhead to every ordinary memory read and breaking our zero-overhead goal.
 
 We can neither delay cleanup nor tax every read at runtime. Every runtime escape hatch is closed.
@@ -87,7 +87,7 @@ Give that span a name: the region of code over which a reference remains valid i
 
 ## Three lines of defense, locked together
 
-With compile-time span comparison in place, the automatic memory reclamation model we started building in [The hard triangle](/memory/hard-triangle/) closes all three lines of defense:
+With compile-time span comparison in place, the automatic memory reclamation model we started building in [The hard triangle](/guide/memory/hard-triangle/) closes all three lines of defense:
 
 1. **Stack variables automatically free their heap allocations on leaving scope (`}`)**—eliminating manual `free` calls, runtime GC, and forgotten cleanup on normal control paths.
 2. **Values carrying cleanup responsibility follow move semantics on assignment**—transferring both value and duty while invalidating the source variable, so every heap block has a single variable responsible for freeing it at any moment.

@@ -18,7 +18,7 @@ import moveOutBox from '../../../../../../examples/appendix/place-value-expressi
 import TemporaryPlace from '../../../../../components/course/TemporaryPlace.astro';
 import MoveOutTriple from '../../../../../components/course/MoveOutTriple.astro';
 
-> **关联主线**：本页是[位置表达式与值表达式](/types/places-and-values/)与[内建 `*` 与 `Deref` Trait](/pointers/deref-mechanism/)的底层机制配套附录。主线已经厘清了四种日常位置表达式（`x`、`*r`、`v[i]`、`p.f`）及其读写与移动裁决；本页进一步拆解容器下标背后的 Trait 展开、临时位置的生命周期延长边界（`E0716`），以及全局静态项与 `Box<T>` 的移出规则。
+> **关联主线**：本页是[位置表达式与值表达式](/guide/types/places-and-values/)与[内建 `*` 与 `Deref` Trait](/guide/pointers/deref-mechanism/)的底层机制配套附录。主线已经厘清了四种日常位置表达式（`x`、`*r`、`v[i]`、`p.f`）及其读写与移动裁决；本页进一步拆解容器下标背后的 Trait 展开、临时位置的生命周期延长边界（`E0716`），以及全局静态项与 `Box<T>` 的移出规则。
 
 ## 一、容器下标如何变成位置：`Index` 与 `IndexMut` 展开
 

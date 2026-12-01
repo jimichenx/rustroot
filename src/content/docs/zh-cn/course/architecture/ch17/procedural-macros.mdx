@@ -43,7 +43,7 @@ pub fn my_proc_macro(input: TokenStream) -> TokenStream {
 
 ### 为什么过程宏必须单独建一个 `proc-macro` crate？
 
-回想我们在第 15 章[编译单元 crate 与模块封装边界](/architecture/crates-and-modules/)与[多包工作空间](/architecture/cargo-and-features/)建立的规则：`crate` 是 `rustc` 一次编译的最小原子单元。
+回想我们在第 15 章[编译单元 crate 与模块封装边界](/guide/architecture/crates-and-modules/)与[多包工作空间](/guide/architecture/cargo-and-features/)建立的规则：`crate` 是 `rustc` 一次编译的最小原子单元。
 
 假设你正在编写业务包 `my_app`，如果允许你在 `my_app/src/main.rs` 里当场定义一个过程宏函数，并在下一行直接调用它，就会发生死循环悖论：
 - 要想完成 `my_app` 的语法解析和编译，编译器必须**先在当前开发机上运行**那个过程宏函数拿到展开代码；
@@ -110,7 +110,7 @@ fn main() {
 
 #### 2. 拆开第 15 章的 `#[test]`
 
-同样，你在第 15 章[测试体系](/architecture/testing-system/)里写的 `#[test] fn parses_valid_email() { ... }`，也是编译器内置的属性机制：在常规 `cargo build` 时直接剔除，而在 `cargo test` 模式下，将其包装并自动生成一段测试描述符（记录测试函数名、路径、是否预期 `should_panic` 以及函数指针），统一注册进测试运行器的全局列表里。
+同样，你在第 15 章[测试体系](/guide/architecture/testing-system/)里写的 `#[test] fn parses_valid_email() { ... }`，也是编译器内置的属性机制：在常规 `cargo build` 时直接剔除，而在 `cargo test` 模式下，将其包装并自动生成一段测试描述符（记录测试函数名、路径、是否预期 `should_panic` 以及函数指针），统一注册进测试运行器的全局列表里。
 
 我们在实验源码的后半部分用最小化的 `mini_block_on` 还原了属性宏将异步函数体包裹进同步入口的完整过程：
 
@@ -152,7 +152,7 @@ fn main() {
 
 现在，我们已经摸清了声明宏与过程宏的工作原理。在本章最后一节中，我们将走进真实的开源工业现场——做一次 **Rust 社区宏应用场景全景巡礼**，并站在架构师与 Code Review 的立场上回答一个关键问题：**既然宏这么能干，为什么资深 Rust 工程师却总是告诫团队「克制写宏」？**
 
-[继续：生态全景与工程边界 →](/architecture/macros-in-ecosystem/)
+[继续：生态全景与工程边界 →](/guide/architecture/macros-in-ecosystem/)
 
 ---
 

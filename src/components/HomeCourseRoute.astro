@@ -84,7 +84,7 @@ const showDrafts = draftsVisible();
 
 // 英文版保留原有章节卡片计算逻辑
 const enParts = englishParts.map((part, index) => {
-	const published = part.slug && course.parts.find((item) => item.slug === part.slug && (showDrafts || !item.draft));
+	const published = part.slug && course.parts.find((item) => item.folder === part.slug && (showDrafts || !item.draft));
 	const chapters = published
 		? published.chapters
 				.filter((chapter) => (showDrafts || !chapter.draft) && chapter.slug && chapter.label)
@@ -101,7 +101,7 @@ const enParts = englishParts.map((part, index) => {
 
 // 中文版按真实非草稿状态拆分「当前已开放（展开至章）」与「后续连载蓝图（仅展示规模，不暴露细目录）」
 const zhParts = chineseParts.map((part, index) => {
-	const partNode = course.parts.find((item) => item.slug === part.slug);
+	const partNode = course.parts.find((item) => item.folder === part.slug);
 	const totalChapterCount = partNode?.chapters.length ?? 0;
 	const liveChapters =
 		partNode && !partNode.draft
@@ -120,7 +120,7 @@ const zhParts = chineseParts.map((part, index) => {
 			: [];
 	const liveLessonCount = liveChapters.reduce((sum, ch) => sum + ch.lessonCount, 0);
 	const isLive = Boolean(partNode?.hasIndex && !partNode.draft && liveChapters.length > 0);
-	const previewHref = !isLive && showDrafts && partNode?.hasIndex ? `/${part.slug}/` : undefined;
+	const previewHref = !isLive && showDrafts && partNode?.hasIndex ? `/${partNode.slug}/` : undefined;
 
 	return {
 		...part,
@@ -129,7 +129,7 @@ const zhParts = chineseParts.map((part, index) => {
 		liveChapters,
 		liveLessonCount,
 		isLive,
-		href: isLive ? `/${part.slug}/` : previewHref,
+		href: isLive && partNode ? `/${partNode.slug}/` : previewHref,
 	};
 });
 
@@ -204,7 +204,7 @@ const spanAppendixFull = hasZhAppendix && zhLiveParts.length % 2 === 0;
 									附录
 								</span>
 								<h3>
-									<a class="rr-route-title-link" href="/appendix/">
+									<a class="rr-route-title-link" href="/guide/appendix/">
 										语法、跨语言对照与排障速查
 									</a>
 								</h3>

@@ -23,7 +23,7 @@ import boxRecursive from '../../../../../../../examples/types/box-deref-drop/src
 
 ## 第一步：从类型构造器看 `Box<T>`——把 `T` 搬上堆的所有权句柄
 
-回到我们在[类型构造器](/types/type-constructors/)建立的生成公式：**类型构造器 + 编译期参数 `T` → 具体类型**。
+回到我们在[类型构造器](/guide/types/type-constructors/)建立的生成公式：**类型构造器 + 编译期参数 `T` → 具体类型**。
 
 当你手里有一个普通结构体 `struct Point { x: i32, y: i32 }`（占 8 字节），将它填入 `Box<...>` 构造器并调用关联函数 **`Box::new(...)`** 时，就生成了一个全新的具体类型 **`Box<Point>`**：
 
@@ -52,7 +52,7 @@ let boxed_pt: Box<Point> = Box::new(Point { x: 30, y: 40 }); // 3. 数据搬到�
 
 - **它和 Java 的对象句柄（Reference）有多像？**
   在 Java 中，除基本类型外，所有自定义类实例都必须通过 `new Point(30, 40)` 创建在堆上，栈上的变量 `Point pt` 存的只是一个指向堆内存的句柄（指针），访问字段时直接写 `pt.x`。
-  从内存布局和使用手感上看，Rust 的 **`Box<Point>` 几乎就相当于你在 Java 里用 `new` 出来的那个对象句柄**——在 Rust 里拿着 `boxed_pt`，你同样可以直接用点号写 `boxed_pt.x` 访问字段，或者写 `*boxed_pt` 解引用拿到里面的值（[方法接收者三件套](/types/methods/)的点号自动解引用与下一节的 `Deref` Trait 在此生效）。
+  从内存布局和使用手感上看，Rust 的 **`Box<Point>` 几乎就相当于你在 Java 里用 `new` 出来的那个对象句柄**——在 Rust 里拿着 `boxed_pt`，你同样可以直接用点号写 `boxed_pt.x` 访问字段，或者写 `*boxed_pt` 解引用拿到里面的值（[方法接收者三件套](/guide/types/methods/)的点号自动解引用与下一节的 `Deref` Trait 在此生效）。
 - **它的本质区别在哪里？**
   1. **对比 Java（按需上堆 + 零 GC 确定性释放）**：在 Java 中，上堆是强制默认的，且栈上的句柄可以随便复制给十几个变量共享，最后靠后台垃圾回收器（GC）扫描回收；而在 Rust 中，栈内联才是默认选项，只有当你显式写下 `Box::new` 时数据才会上堆，并且 **`Box<T>` 严格遵守单一所有权**——不带 12～16 字节的 JVM 对象头，也不需要 GC，变量一离开作用域当场释放。
   2. **对比 C++（编译器静态兜底的 `std::unique_ptr<T>`）**：如果你写过现代 C++，`Box<T>` 在物理语义上对标的就是 C++11 的独占智能指针 `std::unique_ptr<T>`（或安全托管版的裸 `new` / `delete`）。区别在于 C++ 的 `std::unique_ptr` 在被 `std::move` 掏空后如果继续解引用，编译器默认不报错，会在运行时触发空指针崩溃；而 Rust 的 `Box<T>` 一旦移走，编译期状态表立刻封死原变量（报 `E0382`），且保证非空（同样享受第 6 章 6.3 节讲过的空位优化，`size_of::<Option<Box<T>>>() == 8`）。
@@ -85,7 +85,7 @@ moved_box: (30, 40)
 
 这是 `Box<T>` 在真实项目里出镜率最高的使命——而且你在前面的章节里其实已经见过它的两位主角了。
 
-回想我们在[第 4 章 4.3 节](/types/slices/)和[第 8 章 8.2 节](/abstraction/dyn-trait-and-vtable/)学过的**动态大小类型（DST）**：
+回想我们在[第 4 章 4.3 节](/guide/types/slices/)和[第 8 章 8.2 节](/guide/abstraction/dyn-trait-and-vtable/)学过的**动态大小类型（DST）**：
 - 裸切片类型 **`[i32]`** 因为擦除了编译期长度 `; N`，编译期不知道它占多少字节；
 - 裸动态类型 **`dyn Summary`** 因为擦除了底层具体类型，编译期也不知道它占多少字节。
 
@@ -111,7 +111,7 @@ moved_box: (30, 40)
    - 如果直接作为栈变量 `let buf = [0u8; 1_048_576];`，一方面操作系统的线程默认栈空间通常只有几兆字节（2 MB～8 MB），直接在栈上开辟大数组极易引发**栈溢出（Stack Overflow）**；另一方面，当你把 `buf` 按值传给另一个函数或返回时，移动（Move）在底层需要把这 1 MB 栈字节按位复制到新位置；
    - 如果用 **`Box<T>`** 把它放到堆上，数据稳稳住在宽敞的堆内存里，而每次按值移动 `Box<[u8; 1_048_576]>` 时，**栈上永远只需要复制 8 个字节的地址**。
 2. **给头重脚轻的 `enum` 瘦身（兑现第 6 章 6.1 节的伏笔）**：
-   回想[第 6 章 6.1 节](/types/enums-and-adt/)讲过的枚举内存布局：`enum` 的总大小必须迁就**最大的那个变体**。如果一个高频使用的枚举 `Packet` 有 5 个变体都只占 8～16 字节，唯独第 6 个罕见的错误诊断变体 `CrashDump( FullContext )` 里塞了一个 2048 字节的大结构体：
+   回想[第 6 章 6.1 节](/guide/types/enums-and-adt/)讲过的枚举内存布局：`enum` 的总大小必须迁就**最大的那个变体**。如果一个高频使用的枚举 `Packet` 有 5 个变体都只占 8～16 字节，唯独第 6 个罕见的错误诊断变体 `CrashDump( FullContext )` 里塞了一个 2048 字节的大结构体：
    ```rust
    enum Packet {
        Heartbeat,                   // 0B 载荷
@@ -234,7 +234,7 @@ sum of list = 6
 
 下一节，我们就掀开支撑这一切的底层 Trait——**解引用的两层机制：内建 `*` 位置定位与 `Deref` / `DerefMut` Trait**。
 
-[继续：内建 * 与 Deref Trait →](/pointers/deref-mechanism/)
+[继续：内建 * 与 Deref Trait →](/guide/pointers/deref-mechanism/)
 
 ### 动手核对与小练习
 

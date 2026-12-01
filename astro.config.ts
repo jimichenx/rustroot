@@ -2,8 +2,10 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
 import { CURRENT, REPOSITORY, SITE_LOCALE } from './src/config/site';
+import { exactLegacyRedirects } from './src/config/legacy-redirects';
 import { isPublished } from './src/config/release';
 import { sidebar } from './src/config/sidebar';
+import { legacyRedirects } from './src/integrations/legacy-redirects';
 import { chapterLessonsPlugin } from './src/plugins/chapter-lessons';
 import { exampleSourcePlugin } from './src/plugins/example-source';
 import { cjkEmphasisPlugin } from './src/plugins/cjk-emphasis';
@@ -20,25 +22,10 @@ function releasedRedirects(map: Record<string, string>): Record<string, string> 
 export default defineConfig({
 	// 每次构建只面向一个域名；canonical、sitemap、og:url 均基于此。
 	site: CURRENT.site,
-        // Keep published URLs working after the first part's rename.
-        redirects: releasedRedirects({
-                '/ownership/hard-triangle/': '/memory/hard-triangle/',
-                ...(SITE_LOCALE === 'zh'
-                        ? {
-                                '/ownership/': '/memory/',
-                                '/ownership/rules/': '/memory/ownership/',
-                                '/ownership/stack-and-heap/': '/memory/stack-and-heap/',
-                                '/ownership/minimal-model/': '/memory/minimal-model/',
-                                '/ownership/references/': '/memory/references/',
-                                '/ownership/lifetimes/': '/memory/lifetimes/',
-                                '/ownership/summary/': '/memory/summary/',
-                                '/appendix/mechanisms/convention-traits/': '/abstraction/ecosystem-traits/',
-                                '/appendix/comparisons/function-overloading/': '/architecture/api-design-and-builder/',
-                                '/appendix/engineering/cargo-and-features/': '/architecture/cargo-and-features/',
-                                '/architecture/builder-and-typestate/': '/architecture/typestate-pattern/',
-                        }
-                        : {}),
-        }),
+	// 只给「改过名」的历史地址生成 HTML 跳转页（/ownership/ 等）。
+	// 加 /guide/ 前缀这一批不写进静态 HTML，避免 Pagefind 把旧页编进搜索。
+	// 国内站用 nginx 301；英文站用 dist/en/_redirects。
+	redirects: releasedRedirects(exactLegacyRedirects(SITE_LOCALE)),
 	markdown: {
 		processor: satteri({
 			mdastPlugins: [cjkEmphasisPlugin, unpublishedLinkPlugin],
@@ -77,6 +64,7 @@ export default defineConfig({
 			editLink: { baseUrl: `${REPOSITORY}/edit/main/` },
 		}),
 		ogImages(),
+		legacyRedirects(),
 	],
 	// 两台 dev server 不能共用 Vite 预构建缓存，否则后启动的语言会盖掉先启动的模块。
 	cacheDir: `./node_modules/.astro-cache-${SITE_LOCALE}`,

@@ -11,7 +11,7 @@ import { Aside, Code } from '@astrojs/starlight/components';
 import PlaceChain from '../../../../../../components/course/PlaceChain.astro';
 import placeAndValue from '../../../../../../../examples/types/structs/src/bin/place-and-value.rs?raw';
 
-[Tuples, functions, and expressions](/types/functions-and-expressions/) introduced expressions like `a + b` and `Counter::new()` that compute a fresh result. Across the last two chapters, however, another group of expressions has also appeared on the left-hand side of `=` or right after `&mut`:
+[Tuples, functions, and expressions](/guide/types/functions-and-expressions/) introduced expressions like `a + b` and `Counter::new()` that compute a fresh result. Across the last two chapters, however, another group of expressions has also appeared on the left-hand side of `=` or right after `&mut`:
 
 ```rust
 count = 20;
@@ -64,14 +64,14 @@ error[E0070]: invalid left-hand side of assignment
 `people.len()` computes the `usize` result `2` without naming any variable or field slot waiting to receive a write.
 
 <Aside type="note" title="What happens when & borrows a value expression directly?">
-If value expressions name no existing slot, why does `let r = &String::from("temp");` compile? When `&` applies directly to a value expression, `rustc` materializes an anonymous **temporary** slot in the current stack frame to hold the fresh value and extends its lifetime across `r`—the exact lifetime boundaries and `E0716` pitfalls of temporaries are covered in [Temporaries and place expressions in depth](/appendix/mechanisms/place-and-value/).
+If value expressions name no existing slot, why does `let r = &String::from("temp");` compile? When `&` applies directly to a value expression, `rustc` materializes an anonymous **temporary** slot in the current stack frame to hold the fresh value and extends its lifetime across `r`—the exact lifetime boundaries and `E0716` pitfalls of temporaries are covered in [Temporaries and place expressions in depth](/guide/appendix/mechanisms/place-and-value/).
 </Aside>
 
 ## Three evaluation contexts: write, borrow, and value
 
 Depending on where a place expression (`people[0].name` or `*name_slot`) sits syntactically, the compiler performs one of three actions:
 
-- **Mutating context (left of `=` or `+=`)**: overwrites the slot (dropping any live previous value in place per [Mutability and reassignment](/memory/reassignment/)). Requires mutable access via `let mut` or `*m` (`E0384` otherwise).
+- **Mutating context (left of `=` or `+=`)**: overwrites the slot (dropping any live previous value in place per [Mutability and reassignment](/guide/memory/reassignment/)). Requires mutable access via `let mut` or `*m` (`E0384` otherwise).
 - **Borrowing context (after `&` or `&mut`)**: leaves the value inside the slot and creates a reference to its address (`&mut` additionally requires mutability and exclusive span access, rejecting violations with `E0596` or `E0502`).
 - **Value context (right of `=`, function arguments, return tails)**: extracts a value from the slot. What happens next depends on the slot's **type**: `Copy` types (`people[0].age: u32`) duplicate bytes bitwise and leave the slot intact; non-`Copy` types (`String`) attempt to **move** the value out of the slot.
 
@@ -106,7 +106,7 @@ error[E0507]: cannot move out of `*r` which is behind a shared reference
 | **1. Variable binding** | `let s = title;` | **Yes (whole move)** | Binding owns the slot outright; state table marks `title` moved-out (`E0382` on reuse) |
 | **2. Struct / tuple field** | `let s = single.name;` | **Yes (partial move)** | Field names are fixed statically; state table marks `single.name` moved-out while sibling fields stay valid and drop cleanly |
 | **3. Array / `Vec` index** | `let s = names[0];`<br/>`let s = people[1].name;` | **No (`E0508` / `E0507`)** | Runtime indices prevent static per-slot tracking, and contiguous buffers cannot hold uninitialized holes (borrow `&names[0]`, call `.get(0)`, or extract via `pop`) |
-| **4. Reference dereference** | `let s = *r;`<br/>`r.into_bytes()` | **No (`E0507`)** | Neither `&T` nor `&mut T` owns its target, so neither may vacate the borrowed slot (heap-owning `Box<T>` is a special case covered in [Built-in \* and the Deref trait](/pointers/deref-mechanism/)) |
+| **4. Reference dereference** | `let s = *r;`<br/>`r.into_bytes()` | **No (`E0507`)** | Neither `&T` nor `&mut T` owns its target, so neither may vacate the borrowed slot (heap-owning `Box<T>` is a special case covered in [Built-in \* and the Deref trait](/guide/pointers/deref-mechanism/)) |
 
 Expand the full experiment source and output below:
 
@@ -130,4 +130,4 @@ let d = logs.pop();
 
 `logs.get(0)` and `logs.pop()` are method calls (**value expressions**) returning freshly constructed `Option<&String>` (borrowed) and `Option<String>` (ownership extracted after shrinking `len`); `&logs[0]` borrows the place `logs[0]` into `&String`; uncommenting `let c = logs[0];` puts the index place `logs[0]` directly into a value context, attempting to move out of a contiguous buffer (`E0507`).
 
-Throughout this chapter, `struct` packed fields that exist **simultaneously** into product types. How do you model a value that stands in **one of several mutually exclusive states**? The next chapter enters [Enums, pattern matching, and error modeling](/types/enums-and-matching/).
+Throughout this chapter, `struct` packed fields that exist **simultaneously** into product types. How do you model a value that stands in **one of several mutually exclusive states**? The next chapter enters [Enums, pattern matching, and error modeling](/guide/types/enums-and-matching/).

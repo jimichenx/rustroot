@@ -27,7 +27,7 @@ import derefMechanism from '../../../../../../../examples/types/box-deref-drop/s
 
 要分清 `*` 操作符和 `Deref` Trait，我们必须先明确一个最底层的物理事实：**语言内建的 `*` 解引用操作符，它的本质作用不是「算出一个值」，而是「在内存里定位一个位置」**。
 
-在 Rust 中，当我们想操作内存里的某份数据时，必须先通过**位置表达式（Place Expression）**指明「要操作哪块内存槽位」。回顾[位置表达式与值表达式](/types/places-and-values/)梳理过的四种定位方式：
+在 Rust 中，当我们想操作内存里的某份数据时，必须先通过**位置表达式（Place Expression）**指明「要操作哪块内存槽位」。回顾[位置表达式与值表达式](/guide/types/places-and-values/)梳理过的四种定位方式：
 
 | 位置表达式形式 | 代码示例 | 物理定位动作 |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ import derefMechanism from '../../../../../../../examples/types/box-deref-drop/s
 
 答案非常干脆：**让智能指针结构体提供一个标准方法，先把里面的数据「借出一个原生引用 `&T`」交给编译器；编译器拿到原生引用 `&T` 后，再用内建的 `*` 操作符去定位内存位置。**
 
-现在，请你用这个视角重新审视标准库里 `Deref` Trait 的真实源码定义（我们已在[泛型 Trait 与关联类型](/abstraction/associated-types/)学过其中的关联类型 `type Target`）：
+现在，请你用这个视角重新审视标准库里 `Deref` Trait 的真实源码定义（我们已在[泛型 Trait 与关联类型](/guide/abstraction/associated-types/)学过其中的关联类型 `type Target`）：
 
 ```rust
 pub trait Deref {
@@ -195,7 +195,7 @@ generic Deref: &i32 -> 42, Box -> 77, MyBox -> 99
 
 下一节，我们就来拆解编译器在 `Deref` 底座之上搭建的自动化桥梁——**`Deref Coercion`、方法解析链与接口设计边界**。
 
-[继续：Deref Coercion 与接口设计 →](/pointers/deref-coercion/)
+[继续：Deref Coercion 与接口设计 →](/guide/pointers/deref-coercion/)
 
 ### 动手核对与小练习
 

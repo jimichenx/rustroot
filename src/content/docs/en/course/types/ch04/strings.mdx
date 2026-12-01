@@ -31,7 +31,7 @@ Three rules cover everyday text handling:
 
 - **Read-only text uses `&str`**: a double-quoted string literal like `"hello"` has type `&str`. Use `&str` whenever code inspects text, logs messages, or accepts read-only string arguments.
 - **Owned, growable text uses `String`**: build one from a literal via `String::from("hello")` (or `String::new()` for an empty buffer), bind with `let mut`, and append string slices via `.push_str("...")`.
-- **Double quotes (`&str`) vs. single quotes (`char`)**: double quotes `"..."` produce a UTF-8 string slice `&str`; single quotes `'!'` produce a **`char`**—a fixed **4-byte Unicode scalar value** (see [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/)), appended via `.push('!')`.
+- **Double quotes (`&str`) vs. single quotes (`char`)**: double quotes `"..."` produce a UTF-8 string slice `&str`; single quotes `'!'` produce a **`char`**—a fixed **4-byte Unicode scalar value** (see [Scalars, tuples, and the unit type](/guide/appendix/basics/scalars-and-tuples/)), appended via `.push('!')`.
 
 Moving from Java, Python, or Go to Rust immediately raises two questions: **why split text into `&str` and `String` when other languages get by with a single `String` type, and why does `s[0]` fail to compile?**
 
@@ -57,9 +57,9 @@ Map the contiguous byte carriers from the previous two sections directly onto te
 | **`Vec<u8>`** | **`String`** | **24-byte control header** (`ptr`, `len`, `cap`) | **Standard-library `struct`**: owns and drops a growable UTF-8 heap buffer |
 | **`&Vec<u8>`** | **`&String`** | **8-byte thin pointer** (`ptr`) | Thin shared reference pointing to a `String` header on the stack |
 
-Matching the core-versus-library split in [Composing constructors](/types/type-combinations/), `str` and `String` sit at two different layers:
+Matching the core-versus-library split in [Composing constructors](/guide/types/type-combinations/), `str` and `String` sit at two different layers:
 
-- **`str` is a language primitive**: the compiler parses `"hello rust"`, validates its UTF-8 at compile time, bakes the bytes into the executable's **read-only data segment**, and fixes `&str`'s fat-pointer layout. Because read-only data stays valid for the entire run of the process, string literals have the full type **`&'static str`** (unpacked in [Subtyping, variance, and 'static](/pointers/lifetime-variance-and-static/)). Methods such as `.len()`, `.trim()`, and `.split()` are then implemented on `impl str` in the standard library.
+- **`str` is a language primitive**: the compiler parses `"hello rust"`, validates its UTF-8 at compile time, bakes the bytes into the executable's **read-only data segment**, and fixes `&str`'s fat-pointer layout. Because read-only data stays valid for the entire run of the process, string literals have the full type **`&'static str`** (unpacked in [Subtyping, variance, and 'static](/guide/pointers/lifetime-variance-and-static/)). Methods such as `.len()`, `.trim()`, and `.split()` are then implemented on `impl str` in the standard library.
 - **`String` is an ordinary standard-library struct**: its definition wraps a single private field, `pub struct String { vec: Vec<u8> }`. <span class="rr-keypoint">`String`'s valid-UTF-8 guarantee requires no compiler special-casing—private field encapsulation hides the inner `Vec<u8>`, while every public constructor and mutator (`String::from_utf8`, `push_str(&str)`) preserves UTF-8 as a library invariant.</span> Checking a raw `&[u8]` into `&str` without copying likewise calls the library function `std::str::from_utf8`.
 
 Verify the stack sizes and watch a single `&str` parameter accept heap buffers, substrings, and static literals alike:
@@ -153,7 +153,7 @@ Watch for two recurring allocation anti-patterns in application and AI-generated
 2. **Hardcoding `fn parse_header(line: &String) -> String` on a substring extractor**: widen the input to `line: &str` and return `Option<&str>` (via `line.split_once(':')` or `line.get(..idx)`), eliminating both heap allocation and byte copying.
 
 <Aside type="tip" title="Conversions, + concatenation, and method lookup">
-For the differences among `String::from`, `.to_owned()`, and `.to_string()`, why `s1 + &s2` moves its left operand to reuse heap capacity in place, and why `.trim()` and `.split()` live on `str` rather than `String`, see [String conversions, concatenation, and common operations](/appendix/mechanisms/strings/) in the appendix.
+For the differences among `String::from`, `.to_owned()`, and `.to_string()`, why `s1 + &s2` moves its left operand to reuse heap capacity in place, and why `.trim()` and `.split()` live on `str` rather than `String`, see [String conversions, concatenation, and common operations](/guide/appendix/mechanisms/strings/) in the appendix.
 </Aside>
 
 That completes contiguous sequence containers. The final section of this chapter turns to key-based lookups with `HashMap<K, V>`, tracing how inline bucket storage interacts with ownership handoff and borrowing.

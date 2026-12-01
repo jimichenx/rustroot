@@ -51,7 +51,7 @@ pub trait Add<Rhs = Self> {
 pub trait Copy: Clone {}
 ```
 
-编译器内部只认 `"add"`、`"copy"`、`"eq"` 等字符串标识，官方 `core` 库在对应 Trait 上标注 `#[lang = "..."]` 认领标识。用户自定义类型只需加上 `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` 或手写 `impl Add`，即可接入语言级运算符（完整清单见附录「[编译器钩子 Trait 速查](/appendix/mechanisms/lang-item-traits/)」）。
+编译器内部只认 `"add"`、`"copy"`、`"eq"` 等字符串标识，官方 `core` 库在对应 Trait 上标注 `#[lang = "..."]` 认领标识。用户自定义类型只需加上 `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` 或手写 `impl Add`，即可接入语言级运算符（完整清单见附录「[编译器钩子 Trait 速查](/guide/appendix/mechanisms/lang-item-traits/)」）。
 
 ### 生态公共约定 Trait
 
@@ -70,8 +70,8 @@ pub trait Copy: Clone {}
 
 1. **`core`（零操作系统、零堆分配）**：不依赖操作系统 API 与堆分配器。`Option<T>`、`Result<T, E>`、切片操作以及 `Copy`、`Add`、`From`、`TryFrom`、`AsRef`、`Borrow` 等核心 Trait 全部位于 `core` 中；
 2. **`alloc`（接入堆分配器即可使用）**：在无操作系统但提供堆分配器的硬件上，引入 `alloc` 即可获得 `Vec<T>`、`String`、`ToOwned` 以及后续篇章将展开的各类堆智能指针；
-3. **`std`（依赖操作系统服务）**：桌面与服务端默认启用，封装文件（`std::fs`）、网络（`std::net`）、线程（`std::thread`）等系统调用（这套极小内核取舍的横向对比可参阅附录「[Rust 的三条设计取舍](/appendix/comparisons/design-philosophy/)」）。
+3. **`std`（依赖操作系统服务）**：桌面与服务端默认启用，封装文件（`std::fs`）、网络（`std::net`）、线程（`std::thread`）等系统调用（这套极小内核取舍的横向对比可参阅附录「[Rust 的三条设计取舍](/guide/appendix/comparisons/design-philosophy/)」）。
 
 开发操作系统内核、单片机固件或精简 WebAssembly 模块时，只需在入口写一行 `#![no_std]` 卸下 `std`，所有权检查、模式匹配、泛型单态化与 `core` 中的全部 Trait 依然原样工作。
 
-本章沿着「编译期静态单态化」走完了泛型与 Trait 的主干规则。但正如[泛型与单态化](/abstraction/generics-and-monomorphization/)留下的第二条路径：当函数的不同分支需要在运行期返回不同的具体结构体，或者同一个 `Vec` 需要混装十几种实现了同一 Trait 的不同类型时，编译期单态化便会触及边界。下一章进入**[静态分发、动态分发与多态选型](/abstraction/dispatch-and-architecture/)**，拆解 16 字节虚表胖指针 `dyn Trait`。
+本章沿着「编译期静态单态化」走完了泛型与 Trait 的主干规则。但正如[泛型与单态化](/guide/abstraction/generics-and-monomorphization/)留下的第二条路径：当函数的不同分支需要在运行期返回不同的具体结构体，或者同一个 `Vec` 需要混装十几种实现了同一 Trait 的不同类型时，编译期单态化便会触及边界。下一章进入**[静态分发、动态分发与多态选型](/guide/abstraction/dispatch-and-architecture/)**，拆解 16 字节虚表胖指针 `dyn Trait`。

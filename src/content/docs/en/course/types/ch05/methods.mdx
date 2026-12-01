@@ -22,7 +22,7 @@ Rust **separates data declarations (`struct`) from behavior blocks (`impl`)**, r
 
 Attaching functions to `TextBuffer` opens an **`impl` (implementation)** block.
 
-Where a Java `class` locks fields and every method inside one pair of braces in a single file, decoupling `struct` from `impl` creates a **`1:N` (including `0`)** relationship: plain data carriers need no `impl` at all, while rich domain types can split behavior across multiple `impl TextBuffer` blocks (even across submodules inside the same crate), which the compiler merges under `TextBuffer` (see [Object-oriented ergonomics without class](/appendix/comparisons/oop/)).
+Where a Java `class` locks fields and every method inside one pair of braces in a single file, decoupling `struct` from `impl` creates a **`1:N` (including `0`)** relationship: plain data carriers need no `impl` at all, while rich domain types can split behavior across multiple `impl TextBuffer` blocks (even across submodules inside the same crate), which the compiler merges under `TextBuffer` (see [Object-oriented ergonomics without class](/guide/appendix/comparisons/oop/)).
 
 Every function declared inside an `impl` block is an **associated function**. Depending on whether its first parameter is `self`, associated functions split into two everyday categories:
 
@@ -36,7 +36,7 @@ Functions that do not take `self` (often shortened to "associated functions" in 
 Namespaced under the type rather than an instance, they are called with **double colons `::`**—`TextBuffer::new("[INFO] ")`, matching `String::from("hi")` and `Vec::new()`. Rust has no `new` keyword; by convention, constructors are associated functions named `new`, `with_capacity`, or `from_...`, and unlike Java, Rust never allows calling `::` functions through an instance dot `.`.
 
 <Aside type="note" title="Capital Self vs. lowercase self, plus ownership naming prefixes">
-Inside `impl TextBuffer`, capitalized **`Self`** aliases the target type `TextBuffer` (`-> Self` and `Self { ... }` mean `TextBuffer`), while lowercase **`self`** names the first parameter representing the receiver instance. Rust APIs also encode ownership cost in method prefixes: **`as_`** for cheap borrowed views, **`to_`** for allocating/copying conversions, **`into_`** for ownership-consuming conversions, and bare field names without `get_` for readers (see [Naming conventions and idioms](/appendix/basics/conventions/)).
+Inside `impl TextBuffer`, capitalized **`Self`** aliases the target type `TextBuffer` (`-> Self` and `Self { ... }` mean `TextBuffer`), while lowercase **`self`** names the first parameter representing the receiver instance. Rust APIs also encode ownership cost in method prefixes: **`as_`** for cheap borrowed views, **`to_`** for allocating/copying conversions, **`into_`** for ownership-consuming conversions, and bare field names without `get_` for readers (see [Naming conventions and idioms](/guide/appendix/basics/conventions/)).
 </Aside>
 
 ### Methods: the three receivers (`&self`, `&mut self`, `self`)
@@ -45,7 +45,7 @@ Associated functions whose first parameter is `self`, `&self`, or `&mut self` ar
 
 At the machine level, <span class="rr-keypoint">an inherent method is not a special runtime attachment inside an object—it is an ordinary function taking the target type as parameter zero.</span> At compile time, `rustc` resolves `buf.append("ok")` statically to `TextBuffer::append(&mut buf, "ok")`, jumping straight to a fixed code address with no object header and no vtable lookup.
 
-Whereas an implicit `this` in Java always grants read-write access without advertising mutation in the signature, Rust's **receiver** shorthand maps directly onto the three distinct types established in [Type constructors](/types/type-constructors/) and [References and mutable references](/types/reference-constructors/):
+Whereas an implicit `this` in Java always grants read-write access without advertising mutation in the signature, Rust's **receiver** shorthand maps directly onto the three distinct types established in [Type constructors](/guide/types/type-constructors/) and [References and mutable references](/guide/types/reference-constructors/):
 
 <small class="code-source">Source: <code>examples/types/methods/src/bin/method-receivers.rs</code> (excerpt)</small>
 <Code code={methodReceivers} lang="rust" anchor="three_receivers" />
@@ -63,7 +63,7 @@ While `&self` and `&mut self` cover everyday reads and updates, taking **`self` 
 Moving ownership into the receiver unlocks two compile-time guarantees:
 
 1. **Zero-copy handoff of owned resources**: inspect `into_string(self) -> String` above. If it took `&self`, it could not move `self.content` out behind a borrow and would have to allocate a fresh heap copy via `self.content.clone()`. Taking **`self`** moves `buf` into the method so `self.content` transfers straight out—copying 24 stack header bytes while touching zero heap bytes, the exact mechanism behind `String::into_bytes(self) -> Vec<u8>`.
-2. **Compile-time prevention of use-after-close**: when a socket, file writer, or database transaction finishes via `close(self)` or `commit(self)`, consuming `self` invalidates the caller's binding on that exact line. Any accidental post-close call fails at compile time without sprinkling runtime `if (this.isClosed)` guards across every method (extended into full compile-time state machines in [The typestate pattern](/architecture/typestate-pattern/)).
+2. **Compile-time prevention of use-after-close**: when a socket, file writer, or database transaction finishes via `close(self)` or `commit(self)`, consuming `self` invalidates the caller's binding on that exact line. Any accidental post-close call fails at compile time without sprinkling runtime `if (this.isClosed)` guards across every method (extended into full compile-time state machines in [The typestate pattern](/guide/architecture/typestate-pattern/)).
 
 Run the complete `method-receivers.rs` program to trace all three receivers in sequence:
 
@@ -104,7 +104,7 @@ On `v.push(4)`, `v` matches `&mut self` via autoref (`&mut v`); on `rr.get()`, `
 
 ### An immutable binding cannot supply `&mut self`
 
-This answers the question deferred from [Mutability and reassignment](/memory/reassignment/): why can `let v: Vec<i32> = Vec::new();` without `mut` not call `v.push(1)`?
+This answers the question deferred from [Mutability and reassignment](/guide/memory/reassignment/): why can `let v: Vec<i32> = Vec::new();` without `mut` not call `v.push(1)`?
 
 <small class="code-source">Source: <code>examples/types/methods/src/bin/missing-mut.rs</code></small>
 <Code code={missingMut} lang="rust" />
@@ -120,7 +120,7 @@ error[E0596]: cannot borrow `v` as mutable, as it is not declared as mutable
   |     ^ cannot borrow as mutable
 ```
 
-Desugaring makes the error immediate: `v.len()` becomes `Vec::len(&v)` (shared borrow allowed on `let v`), whereas `v.push(1)` becomes **`Vec::push(&mut v, 1)`**—rejected because `v` was never declared `let mut`. Likewise, calling `v.push(4)` while holding `let first = &v[0];` in [Vectors](/types/vectors/) fails because `Vec::push(&mut v, 4)` overlaps `first`'s active shared borrow (`E0502`).
+Desugaring makes the error immediate: `v.len()` becomes `Vec::len(&v)` (shared borrow allowed on `let v`), whereas `v.push(1)` becomes **`Vec::push(&mut v, 1)`**—rejected because `v` was never declared `let mut`. Likewise, calling `v.push(4)` while holding `let first = &v[0];` in [Vectors](/guide/types/vectors/) fails because `Vec::push(&mut v, 4)` overlaps `first`'s active shared borrow (`E0502`).
 
 ### A reference cannot supply consuming `self`
 

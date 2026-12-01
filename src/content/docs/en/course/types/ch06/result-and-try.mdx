@@ -42,7 +42,7 @@ enum Result<T, E> {
 ```
 
 - Operations producing a value on success return `Result<i32, ParseIntError>`.
-- Side-effecting operations that carry no business payload on success combine `Result` with the 0-byte unit type `()` ([Tuples, functions, and expressions](/types/functions-and-expressions/)) as **`Result<(), std::io::Error>`**—returning `Ok(())` on success and `Err(e)` on failure.
+- Side-effecting operations that carry no business payload on success combine `Result` with the 0-byte unit type `()` ([Tuples, functions, and expressions](/guide/types/functions-and-expressions/)) as **`Result<(), std::io::Error>`**—returning `Ok(())` on success and `Err(e)` on failure.
 
 Inspect both arms when parsing integers:
 
@@ -135,6 +135,6 @@ error[E0277]: `?` couldn't convert the error to `ParseIntError`
   |                 ------------------------------^ the trait `From<std::io::Error>` is not implemented for `ParseIntError`
 ```
 
-Notice `From::from(e)` in the expansion above: because the standard library defines no automatic conversion from `io::Error` into `ParseIntError`, `?` refuses to conflate them. Designing unified domain error enums and implementing `From` so `?` converts across error types automatically is unpacked in [From, Into, and blanket implementations](/abstraction/conversions-and-from/).
+Notice `From::from(e)` in the expansion above: because the standard library defines no automatic conversion from `io::Error` into `ParseIntError`, `?` refuses to conflate them. Designing unified domain error enums and implementing `From` so `?` converts across error types automatically is unpacked in [From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/).
 
 `Option<T>` and `Result<T, E>` put recoverable absence and failure straight into return types; the final section of this part draws the boundary against unrecoverable bugs that call for `panic!`.

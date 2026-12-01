@@ -48,7 +48,7 @@ pub trait AsMut<T: ?Sized> {
 
 1. **后续仍需使用的所有者传参要加 `&`**：`has_toml_ext<P: AsRef<Path>>(path: P)` 按值声明了形参 `P`。得益于标准库内置的引用桥接一揽子实现 `impl<T: ?Sized, U: ?Sized> AsRef<U> for &T where T: AsRef<U>`，传 `&owned_path` 时 `P` 推导为可复制的 `&PathBuf`，原变量继续有效；**一旦漏写 `&` 写成 `has_toml_ext(owned_path)`，`P` 就会推导为 `PathBuf`，原变量被按值移入函数并在返回时当场释放**（再用报 `E0382`）。
 2. **用「泛型薄壳 + 非泛型内层」消除单态化膨胀**：若 `has_toml_ext` 内含数十行解析逻辑，直接写在泛型体内会随 `&str`、`String`、`&Path`、`PathBuf` 四种调用重复生成四份机器码。标准库惯用法是让公开泛型外壳只留一行 `has_toml_ext_inner(path.as_ref())`（编译优化直接内联），核心逻辑集中在非泛型的 `has_toml_ext_inner(path: &Path)` 中，全程序只保留一份机器码。
-3. **普通单字符串参数直接写 `&str`**：若函数只需单个字符串切片，按[字符串：`str`、`&str` 与 `String`](/types/strings/)的选型准则直接写 `fn parse(s: &str)` 即可——传入 `&String` 时编译器会自动转为 `&str`（底层规则见[`Deref Coercion` 与接口设计边界](/pointers/deref-coercion/)），仅在跨无包含关系类型（如转 `&Path`、`&[u8]`）或切片元素兼容（`&[S]`）时才动用 `AsRef`。
+3. **普通单字符串参数直接写 `&str`**：若函数只需单个字符串切片，按[字符串：`str`、`&str` 与 `String`](/guide/types/strings/)的选型准则直接写 `fn parse(s: &str)` 即可——传入 `&String` 时编译器会自动转为 `&str`（底层规则见[`Deref Coercion` 与接口设计边界](/guide/pointers/deref-coercion/)），仅在跨无包含关系类型（如转 `&Path`、`&[u8]`）或切片元素兼容（`&[S]`）时才动用 `AsRef`。
 
 ### 为业务缓冲区实现 `AsRef` 与 `AsMut`
 
@@ -75,7 +75,7 @@ pub trait Borrow<Borrowed: ?Sized> {
 | **自反一揽子实现** | 无 `impl<T> AsRef<T> for T`（仅提供 `&T` / `&mut T` 桥接实现） | **内置 `impl<T: ?Sized> Borrow<T> for T`**（任意类型可借用为自身） |
 | **典型工程用途** | 路径、字节片等多载体只读入参（`File::open`） | 关联容器的跨类型键值查询（`HashMap::get`）与 `ToOwned` |
 
-这就解开了[键值容器：`HashMap<K, V>`](/types/hashmaps/)留下的现象：为什么 `HashMap<String, u16>` 查询时能直接写 `ports.get("gateway")` 传入 `&str`？改用 `K: Borrow<Q>` 约束后，既可传 `&String`（走自反实现），又可传 `"gateway"`（走 `String: Borrow<str>` 且保证哈希结果相等）：
+这就解开了[键值容器：`HashMap<K, V>`](/guide/types/hashmaps/)留下的现象：为什么 `HashMap<String, u16>` 查询时能直接写 `ports.get("gateway")` 传入 `&str`？改用 `K: Borrow<Q>` 约束后，既可传 `&String`（走自反实现），又可传 `"gateway"`（走 `String: Borrow<str>` 且保证哈希结果相等）：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/asref-and-borrow.rs</code>（节选）</small>
 <Code code={asrefAndBorrow} lang="rust" anchor="borrow_lookup" />

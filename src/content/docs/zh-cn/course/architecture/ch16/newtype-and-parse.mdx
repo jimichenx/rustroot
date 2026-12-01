@@ -113,7 +113,7 @@ error[E0308]: mismatched types
 
 除了「防参数混淆」和「锁定合法不变量」之外，`Newtype` 在 Rust 工程中还有第三个高频用途：**合法跨越孤儿规则（Orphan Rule）**。
 
-我们在[孤儿规则与全局一致性](/abstraction/orphan-rule-and-coherence/)中学过，为了防止两个互不相识的库对同一个类型实现同一个 Trait 造成冲突，Rust 编译器强制执行孤儿规则：**只有当「Trait」或「未被外部类型包裹的目标/参数类型」至少有一方定义在当前 `crate` 内部时，才允许编写 `impl Trait for Type`**。
+我们在[孤儿规则与全局一致性](/guide/abstraction/orphan-rule-and-coherence/)中学过，为了防止两个互不相识的库对同一个类型实现同一个 Trait 造成冲突，Rust 编译器强制执行孤儿规则：**只有当「Trait」或「未被外部类型包裹的目标/参数类型」至少有一方定义在当前 `crate` 内部时，才允许编写 `impl Trait for Type`**。
 
 因此，如果你想直接为标准库的 `Vec<String>` 实现标准库的 `fmt::Display` 以便直接用 `{}` 打印路由路径，编译器会报错拦住你（因为 `Display` 和 `Vec` 都属于外部标准库）。
 
@@ -150,7 +150,7 @@ error[E0308]: mismatched types
 
 下一节，我们就来建立无函数重载下的 API 签名设计体系与 **`Builder` 建造者模式**。
 
-[继续：灵活 API 签名设计与 Builder 模式 →](/architecture/api-design-and-builder/)
+[继续：灵活 API 签名设计与 Builder 模式 →](/guide/architecture/api-design-and-builder/)
 
 ---
 

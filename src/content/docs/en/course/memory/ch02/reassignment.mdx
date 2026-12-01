@@ -79,7 +79,7 @@ Uncommenting `// s.push_str("!");` produces a different compiler error:
 error[E0596]: cannot borrow `s` as mutable, as it is not declared as mutable
 ```
 
-Calling `s.push_str("!")` updates `len` inside the stack control header and modifies bytes in the heap buffer. On an ordinary owning variable without `let mut`, the compiler blocks both reassigning the variable (`E0384`) and obtaining mutable access through it to modify internal data (`E0596`). Writing `let mut s = String::from("hello");` unlocks both permissions together (how the compiler recognizes from `push_str`'s method signature alone that the call requires a mutable borrow is unpacked later in [Method receivers and autoderef](/types/methods/)).
+Calling `s.push_str("!")` updates `len` inside the stack control header and modifies bytes in the heap buffer. On an ordinary owning variable without `let mut`, the compiler blocks both reassigning the variable (`E0384`) and obtaining mutable access through it to modify internal data (`E0596`). Writing `let mut s = String::from("hello");` unlocks both permissions together (how the compiler recognizes from `push_str`'s method signature alone that the call requires a mutable borrow is unpacked later in [Method receivers and autoderef](/guide/types/methods/)).
 
 Like move invalidation, **mutability lives solely in the compiler's compile-time state table, adding zero tag bits in runtime memory**. Whether you write `let n = 7;` or `let mut n = 7;`, the runtime stack frame holds the exact same 4 integer bytes; the compiler verifies permissions against its state table during compilation and then emits ordinary machine instructions.
 
@@ -148,7 +148,7 @@ Running the default source prints `world hello`. Trace these three steps across 
 
 <ReinitMove />
 
-This confirms in runnable code the hardware reality uncovered in [Copy and move](/memory/minimal-model/): **moving out of `s` never destroys the variable `s` itself—it temporarily marks `s` as moved-from in the compile-time state table.** The compiler tracks variable liveness line by line along control flow: reading `s` after the move and before refilling is rejected, whereas writing a fresh value into `s`'s stack slot **restores `s` to valid**. Both `"world"` and `"hello"` then remain alive on the heap simultaneously until the closing `}` of `main`, where `s` and `t` drop their respective buffers.
+This confirms in runnable code the hardware reality uncovered in [Copy and move](/guide/memory/minimal-model/): **moving out of `s` never destroys the variable `s` itself—it temporarily marks `s` as moved-from in the compile-time state table.** The compiler tracks variable liveness line by line along control flow: reading `s` after the move and before refilling is rejected, whereas writing a fresh value into `s`'s stack slot **restores `s` to valid**. Both `"world"` and `"hello"` then remain alive on the heap simultaneously until the closing `}` of `main`, where `s` and `t` drop their respective buffers.
 
 ### 3. Uninitialized: deferred initialization
 

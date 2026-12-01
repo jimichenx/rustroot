@@ -19,14 +19,14 @@ Open the ownership chapter of *The Rust Programming Language* (*The Book*), and 
 > 2. There can only be **one owner at a time**.
 > 3. When the owner goes out of **scope**, the value will be **dropped**.
 
-Memorized in isolation from memory layout, those three lines read like arbitrary restrictions. Matched against our derivation in [Copy and move](/memory/minimal-model/), each rule maps to a concrete physical cause:
+Memorized in isolation from memory layout, those three lines read like arbitrary restrictions. Matched against our derivation in [Copy and move](/guide/memory/minimal-model/), each rule maps to a concrete physical cause:
 
 - **Rules one and three (who frees memory, and when)**: a heap buffer does not know when to reclaim itself, whereas the stack variable holding its control header has a deterministic scope exit (`}`). Naming that stack variable the **owner** and automatically triggering **drop** when it leaves `{}` eliminates manual `free` calls.
 - **Rule two (why only one owner at a time)**: if `t = s` left two live variables managing the same heap buffer, leaving `{}` would trigger a double free. To guarantee single release, assigning a value with cleanup duty transfers both the value and responsibility to the new variable—marking the old variable invalid at compile time while copying only the stack header bitwise at runtime. That transfer is a **move**; when no heap cleanup duty is involved, bitwise copying leaves both variables usable—a **copy**.
 
 ## Matching borrowing, lifetimes, and the borrow checker
 
-With the three ownership rules alone, even calling a read-only helper `print_it(s)` moves the argument and frees its heap buffer early. To support everyday function composition without sacrificing pointer safety, [References](/memory/references/) and [Dangling references](/memory/lifetimes/) forced out two companion mechanisms:
+With the three ownership rules alone, even calling a read-only helper `print_it(s)` moves the argument and frees its heap buffer early. To support everyday function composition without sacrificing pointer safety, [References](/guide/memory/references/) and [Dangling references](/guide/memory/lifetimes/) forced out two companion mechanisms:
 
 - **References and borrowing**: a restricted pointer that physically stores a target address while stripping away cleanup duty is a **reference**; creating a reference to let code read through an address without giving up ownership is **borrowing** ("use the address to read the data; the duty to free it stays with me").
 - **Lifetimes and the borrow checker**: because a reference does not control deallocation, an owner leaving scope early would leave the reference dangling. The static analysis pass inside the compiler that tracks variable liveness, blocks use-after-move, and verifies that no reference's valid span (**lifetime**) outlives its owner is the **borrow checker**.
@@ -44,7 +44,7 @@ Tracing the chain of "problem encountered → rule derived → Rust terminology"
 
 Encountering "ownership, moves, borrowing, and lifetimes" all at once often gives the impression that Rust runs an elaborate memory-management engine under the hood.
 
-Step back to our starting point in [The hard triangle](/memory/hard-triangle/): dynamically allocated heap memory ultimately has to be returned to the allocator through a call equivalent to C's `free`. Focusing strictly on heap reclamation in this chapter, strip away every piece of terminology and the entire system performs one job: **letting the compiler stand in for the programmer, calculate the single valid release point at compile time, and automatically insert that `free` call (unified in Rust under `drop`)**—ownership decides which closing `}` gets the call, move semantics guarantees the same heap block is never freed twice, and borrowing plus lifetimes guarantee no pointer ever reads that block after `free` runs.
+Step back to our starting point in [The hard triangle](/guide/memory/hard-triangle/): dynamically allocated heap memory ultimately has to be returned to the allocator through a call equivalent to C's `free`. Focusing strictly on heap reclamation in this chapter, strip away every piece of terminology and the entire system performs one job: **letting the compiler stand in for the programmer, calculate the single valid release point at compile time, and automatically insert that `free` call (unified in Rust under `drop`)**—ownership decides which closing `}` gets the call, move semantics guarantees the same heap block is never freed twice, and borrowing plus lifetimes guarantee no pointer ever reads that block after `free` runs.
 
 Once the borrow checker verifies the program and bakes those cleanup calls statically into machine code, ownership, borrowing, and lifetimes are completely erased from the compiled binary. At runtime, no collector scans memory and no reference counters tick—execution runs straight through, matching carefully hand-written C.
 
@@ -84,4 +84,4 @@ This chapter built the core backbone of **single ownership plus read-only borrow
 
 In the next chapter, we open the compiler and bring this model into real Rust code—writing our first `let`, `mut`, and `=` statements to watch how the compiler adjudicates variable declarations, reassignment, and shadowing.
 
-[Next chapter: Variables and assignment →](/memory/variables/)
+[Next chapter: Variables and assignment →](/guide/memory/variables/)

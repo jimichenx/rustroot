@@ -19,7 +19,7 @@ import TableOfContentsList from '../../../node_modules/@astrojs/starlight/dist/c
 import { CURRENT } from '../../config/site';
 
 const { toc } = Astro.locals.starlightRoute;
-const onAuthorPage = Astro.url.pathname.replace(/\/+$/, '') === '/about/author';
+const onAuthorPage = Astro.url.pathname.replace(/\/+$/, '') === '/guide/about/author';
 const showWechat = CURRENT.code === 'zh' && !onAuthorPage;
 ---
 

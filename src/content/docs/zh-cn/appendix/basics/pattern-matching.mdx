@@ -16,7 +16,7 @@ import patternPlaces from '../../../../../../examples/appendix/basic-syntax/src/
 import patternShapes from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-shapes.rs?raw';
 import patternModifiers from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs?raw';
 
-> **关联主线**：本页是[模式匹配与穷尽性检查](/types/pattern-matching/)的配套语法速查。主线已经厘清了可反驳与不可反驳模式的分界、穷尽性检查（`E0004`）以及模式绑定中的移动与借用规则；本页横向汇总模式在六类语法位置的分布、复合结构的拆解写法，以及通配符 `_`、匹配守卫与 `@` 绑定的细节。
+> **关联主线**：本页是[模式匹配与穷尽性检查](/guide/types/pattern-matching/)的配套语法速查。主线已经厘清了可反驳与不可反驳模式的分界、穷尽性检查（`E0004`）以及模式绑定中的移动与借用规则；本页横向汇总模式在六类语法位置的分布、复合结构的拆解写法，以及通配符 `_`、匹配守卫与 `@` 绑定的细节。
 
 ## 一、模式能出现在哪六个位置
 
@@ -73,7 +73,7 @@ pop: parse
 
 ### 3. 数组与切片模式
 
-定长数组 `[T; N]` 与动态长度切片 `&[T]`（见[切片与胖指针](/types/slices/)）支持直接按元素位置与首尾结构匹配，在解析命令行参数或二进制协议头时非常紧凑：
+定长数组 `[T; N]` 与动态长度切片 `&[T]`（见[切片与胖指针](/guide/types/slices/)）支持直接按元素位置与首尾结构匹配，在解析命令行参数或二进制协议头时非常紧凑：
 
 <small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code>（节选）</small>
 <Code code={patternShapes} lang="rust" anchor="slice_pattern" />

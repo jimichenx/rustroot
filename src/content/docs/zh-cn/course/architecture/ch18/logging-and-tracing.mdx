@@ -12,7 +12,7 @@ import tracingSource from '../../../../../../../examples/architecture/observabil
 
 有 Java 服务端背景的工程师刚写 Rust 项目时常会问：「`println!` 只能用来做本地实验，到了正式工程里，对应 Java `SLF4J + Log4j2 / Logback` 的标准日志方案是什么？为什么 Rust 标准库 `std` 里没有内置 `logger` 模块？」
 
-顺着我们在[章末视野：Rust 语言到底有多小？](/abstraction/kernel-and-library/)确立的「机制与策略分离」原则，标准库不内置日志器的原因很直接：嵌入式裸机程序需要往串口发紧凑字节，命令行工具需要往 `stderr` 打彩色文本，而云原生微服务需要往标准输出刷高吞吐的 JSON 流——一旦标准库固定死一套日志格式与配置规范，所有场景都会受制于它。
+顺着我们在[章末视野：Rust 语言到底有多小？](/guide/abstraction/kernel-and-library/)确立的「机制与策略分离」原则，标准库不内置日志器的原因很直接：嵌入式裸机程序需要往串口发紧凑字节，命令行工具需要往 `stderr` 打彩色文本，而云原生微服务需要往标准输出刷高吞吐的 JSON 流——一旦标准库固定死一套日志格式与配置规范，所有场景都会受制于它。
 
 在 Rust 生态中，日志与可观测性经历了从第一代平面日志门面 **`log`** 到现代异步结构化标准 **`tracing`** 的演进。
 
@@ -29,7 +29,7 @@ import tracingSource from '../../../../../../../examples/architecture/observabil
 
 ## 二、 为什么现代 Rust 从平面 `log` 进化到了 `tracing`？
 
-如果只是打印单行文本，`log` 已经够用。为什么今天以 `tokio` 为代表的现代异步生态转向了 **`tracing`**？这背后有两股物理推力——其中第二股直接源自[`Future` Trait 与 `poll`：状态机的推进机制](/concurrency/future-and-poll/)中的底层运行机制。
+如果只是打印单行文本，`log` 已经够用。为什么今天以 `tokio` 为代表的现代异步生态转向了 **`tracing`**？这背后有两股物理推力——其中第二股直接源自[`Future` Trait 与 `poll`：状态机的推进机制](/guide/concurrency/future-and-poll/)中的底层运行机制。
 
 ### 1. 从「拼字符串」走向「结构化键值（Structured Logging）」
 
@@ -66,7 +66,7 @@ tracing::info!(order_id = 1001, amount_cents = 250_000, "order settled");
 对 `async fn` 标注属性宏 **`#[tracing::instrument]`**（或对普通 `Future` 调用 `.instrument(info_span!("..."))`）时，宏在编译期会把原 `Future` 包装进一个 `Instrumented<F>` 状态机：
 - 每当工作线程调用 `poll` 进入该任务时，自动将当前 `Span` 压入线程活跃栈；
 - 在本次 `poll` 期间调用的任何同步子函数（即便子函数未接收 `order_id` 参数），内部发出的 `info!` / `warn!` 事件都会**自动继承外层活跃 `Span` 的全部键值**；
-- 一旦遇到 `.await` 返回 `Poll::Pending`（或任务完成返回 `Poll::Ready`），包装器在退出 `poll` 时利用[RAII 资源守卫](/pointers/drop-and-raii/)自动将该 `Span` 从线程上卸下——无论并发 `Future` 如何在线程池里穿插迁移，每个任务的上下文都彼此隔离。
+- 一旦遇到 `.await` 返回 `Poll::Pending`（或任务完成返回 `Poll::Ready`），包装器在退出 `poll` 时利用[RAII 资源守卫](/guide/pointers/drop-and-raii/)自动将该 `Span` 从线程上卸下——无论并发 `Future` 如何在线程池里穿插迁移，每个任务的上下文都彼此隔离。
 
 ## 三、 协同准则：错误传播与日志记录如何避免重复刷屏？
 
@@ -119,4 +119,4 @@ ERROR top-level handler caught failure error=request aborted for order #1002: ze
 
 数据进门、错误传播与追踪日志就绪后，把服务真正推向线上还剩最后一组运行期治理问题：没有 Spring 容器怎么把配置与连接池传给并发任务？下游卡死时怎么在没有 `context.Context` 的前提下做超时中断？收到停机信号时又该如何安全排空在途请求？下一节，我们收束生产服务的运行期生命周期。
 
-[继续：服务状态与并发韧性 · 依赖装配、超时取消与平滑停机 →](/architecture/service-lifecycle/)
+[继续：服务状态与并发韧性 · 依赖装配、超时取消与平滑停机 →](/guide/architecture/service-lifecycle/)

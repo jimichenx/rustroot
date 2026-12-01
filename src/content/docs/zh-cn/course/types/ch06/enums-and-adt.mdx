@@ -14,7 +14,7 @@ import variantNotType from '../../../../../../../examples/types/enum-option-matc
 import enumAdtLayout from '../../../../../../../examples/types/enum-option-match/src/bin/enum-adt-layout.rs?raw';
 import EnumTagPayload from '../../../../../../components/course/EnumTagPayload.astro';
 
-到目前为止，我们能自定义的复合类型只有[结构体（`struct`）](/types/structs/)——它把多个**同时存在**的字段打包成一个整体（例如账号同时拥有用户名与注册时间）。
+到目前为止，我们能自定义的复合类型只有[结构体（`struct`）](/guide/types/structs/)——它把多个**同时存在**的字段打包成一个整体（例如账号同时拥有用户名与注册时间）。
 
 但在真实业务中，还有另一类相反的数据形态：**一个值存在几种互斥的合法可能性，同一时刻只能处于其中一种，且每种可能性携带的数据各不相同。**例如权限系统中的用户角色只有三种合法状态：
 
@@ -61,7 +61,7 @@ class Admin extends Role { long deptId; long securityKey; }
 2. **拆成多个独立子类型**：`Guest`、`Member`、`Admin` 各自是不同的类，放进同一容器后退化为基类引用 `Role`，读取专属字段需经由运行时类型检查与向下转型（Downcast），难以直接按同一固定大小连续内联存储。
 
 <Aside type="tip" title="跨语言对照">
-从 C 的 `union`、C++ 的 `std::variant` 到 Java 的 `sealed class` 与 TypeScript 联合类型，各语言实现这类多选一模型的取舍对比可参阅附录「[不同语言如何实现「和类型」](/appendix/comparisons/sum-types/)」。
+从 C 的 `union`、C++ 的 `std::variant` 到 Java 的 `sealed class` 与 TypeScript 联合类型，各语言实现这类多选一模型的取舍对比可参阅附录「[不同语言如何实现「和类型」](/guide/appendix/comparisons/sum-types/)」。
 </Aside>
 
 ## 积类型、和类型与代数数据类型
@@ -108,7 +108,7 @@ Rust 的 `enum` 没有停留在常量表层面，而是允许每个变体直接�
 <small class="code-source">源文件：<code>examples/types/enum-option-match/src/bin/enum-basics.rs</code>（节选）</small>
 <Code code={enumBasics} lang="rust" anchor="role_def,role_use" />
 
-三种变体的声明与构造写法，与[结构体（`struct`）](/types/structs/)的三种形态一一对应：
+三种变体的声明与构造写法，与[结构体（`struct`）](/guide/types/structs/)的三种形态一一对应：
 
 1. **类单元变体（`Guest`）**：不携带任何载荷，构造时直接写 `Role::Guest`；
 2. **类元组变体（`Member(u64)`）**：圆括号内按位置声明载荷类型，构造时像调用函数一样传值 `Role::Member(500)`；
@@ -151,7 +151,7 @@ error[E0573]: expected type, found variant `Role::Member`
 
 ## 标签与共享载荷区
 
-上一小节的 `[Role; 3]` 留下了一个物理疑问：在[数组](/types/arrays/)中我们已经看到，`[T; N]` 把元素紧挨着连续平铺在内存中，要求每个元素在编译期拥有**完全相同的固定字节数**。可 `Guest`（0 字节载荷）、`Member(u64)`（8 字节载荷）与 `Admin`（16 字节载荷）长短不一，而且 `let mut r: Role` 在运行期还可能随时从 `Guest` 重新赋值为 `Admin`。不借助额外的堆对象包装，怎么把它们装进同样大小的槽位里（无论该槽位落在栈帧、外层结构体还是 `Vec<Role>` 堆缓冲区中）？
+上一小节的 `[Role; 3]` 留下了一个物理疑问：在[数组](/guide/types/arrays/)中我们已经看到，`[T; N]` 把元素紧挨着连续平铺在内存中，要求每个元素在编译期拥有**完全相同的固定字节数**。可 `Guest`（0 字节载荷）、`Member(u64)`（8 字节载荷）与 `Admin`（16 字节载荷）长短不一，而且 `let mut r: Role` 在运行期还可能随时从 `Guest` 重新赋值为 `Admin`。不借助额外的堆对象包装，怎么把它们装进同样大小的槽位里（无论该槽位落在栈帧、外层结构体还是 `Vec<Role>` 堆缓冲区中）？
 
 概念模型上，带载荷枚举按**「判别式标签 + 最大变体共享载荷区」**（底层称带标签联合体 Tagged Union）组织内存。先用 `size_of` 与 `size_of_val` 实测它们在 64 位平台上的字节大小：
 
@@ -172,13 +172,13 @@ r1 = 24B, r2 = 24B, r3 = 24B, [Role; 3] = 72B
 2. **判别式标签（Discriminant / Tag）与共享载荷区（Shared Payload）**：枚举内部包含区分当前变体（`0`、`1`、`2`）的判别式，以及按最大变体 `Admin`（两个 `u64`，`16B`）定长、由各变体分时复用的共享载荷区——`Guest` 闲置 16 字节，`Member` 只用 8 字节，`Admin` 用满 16 字节（无载荷的 `Direction` 只需 `1B`；`Role` 为满足 `u64` 的 8 字节对齐，由本机当前 `rustc` 布局为 8 字节判别式槽位——即 1 字节标签加 7 字节对齐填充——配合 16 字节载荷区）；
 3. **默认 `repr(Rust)` 不承诺内部布局细节**：`size_of` 只能核对总字节大小，不能反推出字段偏移。在未加 `#[repr(C)]` 或 `#[repr(u8)]` 等显式布局属性时，判别式占几字节、放在开头还是其他位置、各字段偏移如何排列，均由编译器决定而非语言承诺。
 
-把这块固定大小的内存槽位放回[类型的两面](/types/representation-and-constraints/)的信息守恒视角下，就能看清编译期与运行时的分工：
+把这块固定大小的内存槽位放回[类型的两面](/guide/types/representation-and-constraints/)的信息守恒视角下，就能看清编译期与运行时的分工：
 
 - **运行时只留识别变体所需的判别信息与当前载荷**：一个 `Role` 变量在运行期此刻处于哪个分支无法在编译期预知，因此必须在内存中保留判别信息；除此之外，内存中没有任何对象头或字段描述表；
 - **布局解释与约束全部留在编译期的具体类型 `Role` 上**：「总大小固定为 24 字节」「判别为 `Member` 时按 `u64` 解读载荷，判别为 `Admin` 时按两个 `u64` 解读（乃至含堆数据的变体离开作用域时如何按分支释放）」。这些映射规则全部记录在编译期的具体类型 `Role` 中，生成机器码时由编译器直接译为分支判断与偏移访问指令。
 
 <Aside type="caution" title="警惕巨型变体撑大整个枚举">
-因为共享载荷区必须迁就**最大的变体**，若某枚举有 9 个变体仅占 8 字节，唯独 1 个罕见变体内含 1024 字节大结构体，所有枚举实例都会膨胀到千字节以上。审查遇到这类头重脚轻的定义时，可将超大变体的载荷用[单一所有权的堆智能指针 `Box<T>`](/pointers/box-smart-pointer/)移到堆上，使该变体载荷缩回 8 字节指针。
+因为共享载荷区必须迁就**最大的变体**，若某枚举有 9 个变体仅占 8 字节，唯独 1 个罕见变体内含 1024 字节大结构体，所有枚举实例都会膨胀到千字节以上。审查遇到这类头重脚轻的定义时，可将超大变体的载荷用[单一所有权的堆智能指针 `Box<T>`](/guide/pointers/box-smart-pointer/)移到堆上，使该变体载荷缩回 8 字节指针。
 </Aside>
 
 正因为同一块共享载荷区在不同变体下承载着不同布局的数据（甚至处于未初始化的闲置状态），编译器禁止直接写 `r2.0` 或 `r3.security_key` 读取载荷。如何先核对运行时的当前变体、再按具体类型 `Role` 记录的对应布局安全取出数据，由下一节的模式匹配解决。

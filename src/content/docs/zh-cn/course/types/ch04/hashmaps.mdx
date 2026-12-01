@@ -59,13 +59,13 @@ error[E0382]: borrow of moved value: `team`
    |                      ^^^^ value borrowed here after move
 ```
 
-`i32` 复制、`String` 移动的基础规则在[声明与绑定](/memory/bindings/)中已经建立；这里真正值得明确的是接口设计意图：**为什么 `insert(k, v)` 默认按值收走键和值的所有权，而不只存一份引用？**
+`i32` 复制、`String` 移动的基础规则在[声明与绑定](/guide/memory/bindings/)中已经建立；这里真正值得明确的是接口设计意图：**为什么 `insert(k, v)` 默认按值收走键和值的所有权，而不只存一份引用？**
 
 原因在于有效区间的匹配：哈希表往往作为配置表或状态表长期存续，而构造键名的字符串变量可能只是某次函数调用或循环体内的短命局部变量。若哈希表默认只保存外部变量的借用地址，一旦外部局部变量离开作用域释放，表内的键就会变成悬垂引用。因此，常规业务通常定义为 `HashMap<String, V>`，在调用 `insert` 时将堆字符串的释放责任直接移交给哈希表统一保管（同名键覆盖时，`insert` 还会通过 `Option<V>` 交回被替换出的旧值 `Some(10)`）。
 
 ## 为什么持有查询结果时不能 `insert`
 
-再看查询环节。注意开篇与下方代码中的一个实用细节：尽管键类型 `K` 是 `String`，调用 `scores.get("Blue")` 时可以直接传入字面量 `"Blue"`（`&str`），无需为单次查询额外调用 `String::from` 分配堆内存（底层的 `Borrow` Trait 将在[`AsRef`、`AsMut` 与 `Borrow` Trait](/abstraction/asref-and-borrow/)中拆解）。
+再看查询环节。注意开篇与下方代码中的一个实用细节：尽管键类型 `K` 是 `String`，调用 `scores.get("Blue")` 时可以直接传入字面量 `"Blue"`（`&str`），无需为单次查询额外调用 `String::from` 分配堆内存（底层的 `Borrow` Trait 将在[`AsRef`、`AsMut` 与 `Borrow` Trait](/guide/abstraction/asref-and-borrow/)中拆解）。
 
 接下来按 Java 的日常习惯写：先查出 `"Blue"` 的分数握在手里，顺手往表里写入另一支互不相干的队伍 `"Red"`，最后打印刚才查出的结果：
 
@@ -150,9 +150,9 @@ fn record_login(logins: &mut HashMap<String, u32>, user: String) {
 <Aside type="note" title="标准库其余常用集合与本章容器的关系">
 除 `Vec<T>` 与 `HashMap<K, V>` 外，`std::collections` 中另外三个高频集合同样建立在本章的堆内存与所有权规则之上：
 
-- **`HashSet<T>`（去重集合）**：只需判断元素是否存在时使用，内部是 `HashMap<T, ()>` 的封装（值位填入占 `0` 字节的单元类型 `()`，见附录「[标量、元组与单元类型](/appendix/basics/scalars-and-tuples/)」）；
+- **`HashSet<T>`（去重集合）**：只需判断元素是否存在时使用，内部是 `HashMap<T, ()>` 的封装（值位填入占 `0` 字节的单元类型 `()`，见附录「[标量、元组与单元类型](/guide/appendix/basics/scalars-and-tuples/)」）；
 - **`BTreeMap<K, V>` 与 `BTreeSet<T>`（有序映射与集合）**：需要按键的大小顺序遍历或执行范围查询时，换用基于多路 B 树的 `BTreeMap<K, V>`；
 - **`VecDeque<T>`（双端队列）**：`Vec<T>` 在头部增删需整体平移后方元素（`O(N)`），高频在首尾两端增删元素时使用基于环形缓冲区的 `VecDeque<T>`。
 </Aside>
 
-走完本章，从基础引用 `&T` / `&mut T`、连续内存三载体 `[T; N]` / `&[T]` / `Vec<T>`、UTF-8 字符串到双参数键值容器 `HashMap<K, V>`，你已经看到同一套「物理表示 + 编译期安全约束」规则如何贯通所有内置与标准库容器。下一章进入[函数与结构体](/types/custom-types/)，看如何定义函数签名并组装自己的复合类型。
+走完本章，从基础引用 `&T` / `&mut T`、连续内存三载体 `[T; N]` / `&[T]` / `Vec<T>`、UTF-8 字符串到双参数键值容器 `HashMap<K, V>`，你已经看到同一套「物理表示 + 编译期安全约束」规则如何贯通所有内置与标准库容器。下一章进入[函数与结构体](/guide/types/custom-types/)，看如何定义函数签名并组装自己的复合类型。

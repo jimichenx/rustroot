@@ -15,7 +15,7 @@ import twoMut from '../../../../../../../examples/types/representation-and-rules
 import conflict from '../../../../../../../examples/types/representation-and-rules/src/bin/borrow-conflict.rs?raw';
 import diffRules from '../../../../../../../examples/types/representation-and-rules/src/bin/same-size-diff-rules.rs?raw';
 
-[References](/memory/references/) and [Dangling references](/memory/lifetimes/) derived why borrowing exists and how compile-time span checks rule out dangling addresses, while holding back mutation through references. Everyday code regularly needs both: inspecting a value without taking ownership, and mutating an existing variable in place—such as appending text to a string or incrementing a counter. Rust splits those two roles into **shared references (`&T`)** and **mutable references (`&mut T`)**.
+[References](/guide/memory/references/) and [Dangling references](/guide/memory/lifetimes/) derived why borrowing exists and how compile-time span checks rule out dangling addresses, while holding back mutation through references. Everyday code regularly needs both: inspecting a value without taking ownership, and mutating an existing variable in place—such as appending text to a string or incrementing a counter. Rust splits those two roles into **shared references (`&T`)** and **mutable references (`&mut T`)**.
 
 ## Basic syntax: reading, mutating, and parsing the declaration
 
@@ -34,19 +34,19 @@ println!("updated: {title}");
 A **reference** is a value storing the memory address of another place; creating a reference is **borrowing**. Three baseline facts govern the lines above:
 
 - **Shared reference `&T` (created with `&x`)**: `let reader: &String = &title;` permits reading the target without moving ownership; the target variable itself need not be declared `mut`.
-- **Mutable reference `&mut T` (created with `&mut x`)**: `let editor: &mut String = &mut title;` permits mutating the target in place; matching [Mutability and reassignment](/memory/reassignment/), borrowing `&mut x` requires `x` itself to be declared `let mut`.
+- **Mutable reference `&mut T` (created with `&mut x`)**: `let editor: &mut String = &mut title;` permits mutating the target in place; matching [Mutability and reassignment](/guide/memory/reassignment/), borrowing `&mut x` requires `x` itself to be declared `let mut`.
 - **Identical runtime width, zero cleanup duty**: for sized targets on a 64-bit platform (the baseline used throughout this chapter, at 8 bytes per machine word), both `&T` and `&mut T` occupy **8 stack bytes** storing the target's address and drop nothing when leaving scope.
 
 In a declaration like `let r: &mut i32 = &mut x;`, keep the two sides of `=` distinct:
 
 - **Type on the left, borrow expression on the right**: `: &mut i32` names the type—Rust has no standalone `mut i32` type qualifier, so `&mut i32` parses as the `&mut` constructor applied to `i32` (**`(&mut) i32`**, not `& (mut i32)`). On the right, `&mut x` takes the address of `x` to produce a `&mut i32` value.
-- **Three independent types**: as shown in [Type constructors](/types/type-constructors/), **`T`, `&T`, and `&mut T` are three distinct types**. Passing `&i32` where `&mut i32` is expected fails with `error[E0308]: mismatched types`.
+- **Three independent types**: as shown in [Type constructors](/guide/types/type-constructors/), **`T`, `&T`, and `&mut T` are three distinct types**. Passing `&i32` where `&mut i32` is expected fails with `error[E0308]: mismatched types`.
 
 From that starting point, three questions drive the rest of this section: what do the two `mut` positions in `let mut r: &mut T` each control, why does mixing `&T` and `&mut T` sometimes compile and sometimes hit `E0502`, and why does `&i32` implement `Copy` while `&mut i32` moves?
 
 ## Dereferencing with `*` and the two `mut` positions
 
-Calling `editor.push_str(...)` above mutated the string without writing an asterisk because the dot operator `.` dereferences its receiver automatically (derived in [Method receivers and autoderef](/types/methods/)). Reading or overwriting the target of `m: &mut i32` directly, with no dot call involved, requires the explicit **dereference operator `*`**.
+Calling `editor.push_str(...)` above mutated the string without writing an asterisk because the dot operator `.` dereferences its receiver automatically (derived in [Method receivers and autoderef](/guide/types/methods/)). Reading or overwriting the target of `m: &mut i32` directly, with no dot call involved, requires the explicit **dereference operator `*`**.
 
 Keep the two places separate: bare **`m`** names the reference variable's own 8-byte stack slot, whereas **`*m`** follows that address to the target variable `n`'s slot. On an in-place read or overwrite, `*m = *m + 1;` reads and updates `n` directly (because a reference owns nothing, however, `*m` cannot move a non-`Copy` value out of its target):
 
@@ -105,7 +105,7 @@ error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immuta
 
 Pair the three diagnostic annotations with the span diagram below to separate a **borrow conflict** from a **dangling reference**:
 
-1. **The immediate trigger is overlapping valid spans, not heap reallocation**: as established in [Dangling references](/memory/lifetimes/), a borrow's valid span runs up to its **last use** (non-lexical lifetimes). In the first snippet, `r`'s span ends at `println!("{r}");`, leaving `m`'s mutable span disjoint. Moving `println!("{r}");` below `m.push_str(...)` stretches `r`'s shared span across `m`. Notice that `r: &String` points to the stack variable `s` rather than directly into the heap buffer—even if `s` had spare capacity and `push_str` never reallocated, keeping `r` live across `m` still fails with `E0502` (how borrowing an internal element can dangle upon reallocation is demonstrated in [Vectors](/types/vectors/)).
+1. **The immediate trigger is overlapping valid spans, not heap reallocation**: as established in [Dangling references](/guide/memory/lifetimes/), a borrow's valid span runs up to its **last use** (non-lexical lifetimes). In the first snippet, `r`'s span ends at `println!("{r}");`, leaving `m`'s mutable span disjoint. Moving `println!("{r}");` below `m.push_str(...)` stretches `r`'s shared span across `m`. Notice that `r: &String` points to the stack variable `s` rather than directly into the heap buffer—even if `s` had spare capacity and `push_str` never reallocated, keeping `r` live across `m` still fails with `E0502` (how borrowing an internal element can dangle upon reallocation is demonstrated in [Vectors](/guide/types/vectors/)).
 2. **The borrow checker polices overlapping access paths to a place, not reference counts**: summarizing the rule as "at most one `&mut T`" makes it sound as if `rustc` merely counts reference variables. Even with a single reference `m: &mut String` in scope, reading `s` directly via `println!("{s}");` while `m` is still live fails the exact same way. <span class="rr-keypoint">At any point in a program, a memory place may have any number of active shared borrows (`&T`), or a single exclusive mutable borrow (`&mut T`) whose valid span overlaps no other access.</span>
 
 <BorrowConflict />
@@ -117,7 +117,7 @@ Expand the full experiment source below to verify both cases together:
 
 ## Why `&mut T` does not implement `Copy`
 
-Return to the question posed in [The two sides of a type](/types/representation-and-constraints/): on a 64-bit target, `&i32` and `&mut i32` are both 8-byte addresses—why does one implement `Copy` while the other moves?
+Return to the question posed in [The two sides of a type](/guide/types/representation-and-constraints/): on a 64-bit target, `&i32` and `&mut i32` are both 8-byte addresses—why does one implement `Copy` while the other moves?
 
 <small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/same-size-diff-rules.rs</code></small>
 <Code code={diffRules} lang="rust" />

@@ -47,15 +47,15 @@ Both `.unwrap()` and `.expect("reason")` convert a recoverable `Option` or `Resu
 
 1. **Ban `.unwrap()` on unvalidated external inputs in production paths**: chaining `.unwrap()` onto request headers, environment variables, database lookups, or network reads (`req.headers.get("Authorization").unwrap()`) promotes routine missing inputs into thread crashes—replace with `?`, `let ... else`, or `.unwrap_or`.
 2. **Use `.expect("invariant proof")` when a precondition is statically guaranteed by surrounding code**: on line 8 above, `"42".parse().expect("a literal we wrote ourselves")` parses a hardcoded ASCII literal known to succeed, calling `parse` only because its signature serves arbitrary strings. Documenting *why* `Err` is impossible inside `.expect(...)` turns any future regression into a self-explaining crash message.
-3. **Keep tests and throwaway prototypes concise**: inside `#[test]` functions where failure should abort the test immediately, `.unwrap()` is idiomatic—or return `Result<(), E>` from the test signature to use `?` directly (covered in [Testing in Rust](/architecture/testing-system/)).
+3. **Keep tests and throwaway prototypes concise**: inside `#[test]` functions where failure should abort the test immediately, `.unwrap()` is idiomatic—or return `Result<(), E>` from the test signature to use `?` directly (covered in [Testing in Rust](/guide/architecture/testing-system/)).
 
 ## Wrapping up this part
 
-Across the four chapters of **[this part](/types/)**, concrete data modeling in Rust now forms a single connected system:
+Across the four chapters of **[this part](/guide/types/)**, concrete data modeling in Rust now forms a single connected system:
 
-1. **[Everything is a type](/types/constructors/)**: decomposed concrete types into runtime byte layout plus compile-time constraints, showing how outer type constructors generate types and rewrite capabilities from the outside in.
-2. **[References and data containers](/types/references-and-slices/)**: traced `&T` / `&mut T`, `[T; N]`, `&[T]`, `Vec<T>`, `&str` / `String`, and `HashMap<K, V>`, connecting inline memory layouts and exclusive borrow spans to reallocation safety and index-move rules.
-3. **[Functions and structs](/types/custom-types/)**: set explicit function signature boundaries and organized custom product types (`struct`) through flat inline fields, the three method receivers, and place-versus-value expressions.
+1. **[Everything is a type](/guide/types/constructors/)**: decomposed concrete types into runtime byte layout plus compile-time constraints, showing how outer type constructors generate types and rewrite capabilities from the outside in.
+2. **[References and data containers](/guide/types/references-and-slices/)**: traced `&T` / `&mut T`, `[T; N]`, `&[T]`, `Vec<T>`, `&str` / `String`, and `HashMap<K, V>`, connecting inline memory layouts and exclusive borrow spans to reallocation safety and index-move rules.
+3. **[Functions and structs](/guide/types/custom-types/)**: set explicit function signature boundaries and organized custom product types (`struct`) through flat inline fields, the three method receivers, and place-versus-value expressions.
 4. **Enums, pattern matching, and error modeling (this chapter)**: modeled mutually exclusive states with closed sum types (`enum`) and exhaustive matching, replacing null pointers and unchecked exceptions at compile time via `Option<T>` and `Result<T, E>`.
 
-Every function and method we have written so far is tied to one concrete type. How do a dozen distinct types share behavior in a language without `class extends` inheritance? The next part enters **[Generics, traits, and functional composition](/abstraction/)**, unpacking static monomorphization and dynamic `dyn Trait` vtable fat pointers.
+Every function and method we have written so far is tied to one concrete type. How do a dozen distinct types share behavior in a language without `class extends` inheritance? The next part enters **[Generics, traits, and functional composition](/guide/abstraction/)**, unpacking static monomorphization and dynamic `dyn Trait` vtable fat pointers.

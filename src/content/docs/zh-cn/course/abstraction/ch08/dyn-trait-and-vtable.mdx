@@ -11,11 +11,11 @@ import { Aside, Code } from '@astrojs/starlight/components';
 import DynTraitVtable from '../../../../../../components/course/DynTraitVtable.astro';
 import dynFatPointer from '../../../../../../../examples/types/traits/src/bin/dyn-fat-pointer.rs?raw';
 
-上一节定位了静态单态化的两处边界：无法将 `Article` 与 `Metric` 直接混装进同一个 `Vec`，也无法在 `if / else` 运行期分支中按值返回不同的具体结构体。顺着[切片与胖指针](/types/slices/)建立的「动态大小类型 + 胖指针」模型，本节分三步推导出动态多态的内存结构。
+上一节定位了静态单态化的两处边界：无法将 `Article` 与 `Metric` 直接混装进同一个 `Vec`，也无法在 `if / else` 运行期分支中按值返回不同的具体结构体。顺着[切片与胖指针](/guide/types/slices/)建立的「动态大小类型 + 胖指针」模型，本节分三步推导出动态多态的内存结构。
 
 ## 从 `Summary` Trait 到动态大小类型 `dyn Summary`
 
-在[Trait 与泛型约束](/abstraction/traits-and-bounds/)中确认过，裸 `Summary` 只是 Trait 而非类型（报 `E0782`）。要把所有实现了 `Summary` 的实例归入同一种类型，先用关键字 **`dyn`**（Dynamic 缩写）充当类型构造器，合成出擦除具体类型身份的新类型——**`dyn Summary`**。
+在[Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)中确认过，裸 `Summary` 只是 Trait 而非类型（报 `E0782`）。要把所有实现了 `Summary` 的实例归入同一种类型，先用关键字 **`dyn`**（Dynamic 缩写）充当类型构造器，合成出擦除具体类型身份的新类型——**`dyn Summary`**。
 
 一旦擦除了底层具体类型，`dyn Summary` 在编译期占多少字节便无从确定：底层可能是 24 字节的 `Article`、24 字节但布局不同的 `Metric`，也可能是其他模块定义的 1 字节 `TinyBadge(u8)`。因此，与擦除了长度的裸切片 `[i32]` 一样，**`dyn Summary` 是编译期大小未知的动态大小类型（DST，未实现 `Sized`）**，不能直接作为局部变量或参数按值放在栈上。
 

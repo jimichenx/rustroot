@@ -7,12 +7,12 @@ description: 从值的物理表示与安全约束两面重塑类型认知，看�
 
 习惯了面向对象语言的开发者，提到「类型」常会先想到 `int`、`float`、`boolean` 语法表，再往后就是 `class`。如果顺着这套旧习惯直接去学 Rust 的容器与结构体，往往会把各种类型签名当成孤立的语法碎片死记硬背。
 
-因此这一篇不急着罗列整数和浮点数的语法表（基础标量语法已收拢在附录「[标量、元组与单元类型](/appendix/basics/scalars-and-tuples/)」供随时速查），而是分四步帮你把类型的底层坐标系重新立起来：
+因此这一篇不急着罗列整数和浮点数的语法表（基础标量语法已收拢在附录「[标量、元组与单元类型](/guide/appendix/basics/scalars-and-tuples/)」供随时速查），而是分四步帮你把类型的底层坐标系重新立起来：
 
-- **[一切皆类型](/types/constructors/)**：先退后一步搭起全景骨架——看清 Rust 如何把「物理表示 + 安全约束」装进编译期类型表，又如何用「类型构造器」按需组装出新类型；
-- **[引用与数据容器](/types/references-and-slices/)**：顺着构造器视角，逐一拆开日常最高频的 `&T` / `&mut T`、数组、切片、`Vec<T>`、字符串与 `HashMap<K, V>`；
-- **[函数与结构体](/types/custom-types/)**：掌握函数签名边界，亲手用 `struct` 定义自己的类型与方法接收者（`self` / `&self` / `&mut self`）；
-- **[枚举、模式匹配与错误建模](/types/enums-and-matching/)**：用代数数据类型 `enum` 与穷尽匹配表达业务分支，看清 Rust 如何用普通库类型 `Option<T>` 与 `Result<T, E>` 替代空指针与异常。
+- **[一切皆类型](/guide/types/constructors/)**：先退后一步搭起全景骨架——看清 Rust 如何把「物理表示 + 安全约束」装进编译期类型表，又如何用「类型构造器」按需组装出新类型；
+- **[引用与数据容器](/guide/types/references-and-slices/)**：顺着构造器视角，逐一拆开日常最高频的 `&T` / `&mut T`、数组、切片、`Vec<T>`、字符串与 `HashMap<K, V>`；
+- **[函数与结构体](/guide/types/custom-types/)**：掌握函数签名边界，亲手用 `struct` 定义自己的类型与方法接收者（`self` / `&self` / `&mut self`）；
+- **[枚举、模式匹配与错误建模](/guide/types/enums-and-matching/)**：用代数数据类型 `enum` 与穷尽匹配表达业务分支，看清 Rust 如何用普通库类型 `Option<T>` 与 `Result<T, E>` 替代空指针与异常。
 
 本篇聚焦确定类型下的数据组织与安全边界；跨类型的泛型抽象与 Trait、多所有者共享、并发及 `unsafe` 留到后续篇章展开。
 

@@ -20,7 +20,7 @@ import arrayConst from '../../../../../../../examples/types/representation-and-r
 
 刚学完借用、或有 C / C++ 背景的开发者，看到下面代码里的 `User`、`&User`、`&mut User` 时，往往会以为这里自始至终只有一个类型 `User`，前面的 `&` 和 `&mut` 只是贴在 `User` 上的访问修饰符（类似 C 语言里的 `const`）。
 
-先看一段定义并使用结构体 `User` 的代码（`struct User { id: i32 }` 定义了一个只含单个整数字段 `id` 的类型，通过 `.` 访问字段；完整语法可随时查阅附录「[`struct`、`enum` 与 `match` 语法](/appendix/basics/custom-types/)」）：
+先看一段定义并使用结构体 `User` 的代码（`struct User { id: i32 }` 定义了一个只含单个整数字段 `id` 的类型，通过 `.` 访问字段；完整语法可随时查阅附录「[`struct`、`enum` 与 `match` 语法](/guide/appendix/basics/custom-types/)」）：
 
 <small class="code-source">源文件：<code>examples/types/representation-and-rules/src/bin/on-demand-type.rs</code></small>
 <Code code={onDemand} lang="rust" />
@@ -84,7 +84,7 @@ error[E0107]: missing generics for struct `Vec`
 
 ### 3. 生命周期参数（无名有效区间与参数名 `'a`）
 
-回想[悬垂引用](/memory/lifetimes/)中见过的现象：外层变量 `r_outer` 与内层代码块里的 `r_inner`，在源码里表面都写作 `: &String`，为什么把内层借用赋给外层变量会被编译器拦截？
+回想[悬垂引用](/guide/memory/lifetimes/)中见过的现象：外层变量 `r_outer` 与内层代码块里的 `r_inner`，在源码里表面都写作 `: &String`，为什么把内层借用赋给外层变量会被编译器拦截？
 
 对照前两类参数，就能看清引用构造器 `&` 接收的实际参数：类型槽位 `T` 填入的是具体类型 `String`，常量槽位 `N` 填入的是具体数值 `3`；而 `&` 构造器的区间槽位，**实际填入的是一份由编译器测算出的不具名区间数据（描述这次借用在源码哪一段范围内有效），单引号开头的 `'a`（如 `&'a String`）只是给这份区间数据起的参数名。**
 
@@ -95,7 +95,7 @@ error[E0107]: missing generics for struct `Vec`
 初学时常把「省略 `'a`」误判成编译器藏起了一个默认名字，甚至想在局部变量上补写出 `let r: &'a String = &s;`。从参数命名的角度看，何时写 `'a`、何时不写遵循同一条规则：**只有需要在多处位置指代同一份区间数据时，才需要给它定义名字**。
 
 - **不使用区间名字时无需定义**：局部变量 `r_outer` 的有效区间只在自身这一个引用上生效，不需要跨位置与其他引用核对关联。编译器直接在内部持有这份无名区间数据即可，无需起名——若未提前声明名字就直接写 `let r: &'a String = &s;`，编译器会报未声明的生命周期名错误（`error[E0261]: use of undeclared lifetime name 'a`）。
-- **定义了名字却不使用会触发报错或警告**：参数名 `<'a>` 只在函数或结构体定义处声明，用来关联多处引用的有效区间。如果声明了 `<'a>` 却未使用，编译器会直接报错（如结构体上的 `E0392`）或发出未使用警告；即便标在单个函数参数上却没有任何返回值或其他参数复用这个名字，静态检查工具（如 Clippy）也会提示该命名多余。何时需要在函数或结构体上声明 `<'a>`，留到[生命周期的出发点](/pointers/lifetime-origin/)再展开。
+- **定义了名字却不使用会触发报错或警告**：参数名 `<'a>` 只在函数或结构体定义处声明，用来关联多处引用的有效区间。如果声明了 `<'a>` 却未使用，编译器会直接报错（如结构体上的 `E0392`）或发出未使用警告；即便标在单个函数参数上却没有任何返回值或其他参数复用这个名字，静态检查工具（如 Clippy）也会提示该命名多余。何时需要在函数或结构体上声明 `<'a>`，留到[生命周期的出发点](/guide/pointers/lifetime-origin/)再展开。
 
 ## 核心类型构造器一览
 

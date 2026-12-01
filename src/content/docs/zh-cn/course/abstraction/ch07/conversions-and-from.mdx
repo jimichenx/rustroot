@@ -97,7 +97,7 @@ connecting to 127.0.0.1:8080
 connecting to localhost:3000
 ```
 
-相比同名重载，`<T: Into<Endpoint>>` 只需维护一份函数体，且对下游扩展开放：外部模块日后定义新的地址结构 `CustomAddr` 时，无需修改 `connect` 源码，实现 `From<CustomAddr> for Endpoint` 即可直接传入（双向类型推断为何排斥同名重载及多可选参数的 `Builder` 模式，将在[灵活 API 签名设计](/architecture/api-design-and-builder/)中展开）。
+相比同名重载，`<T: Into<Endpoint>>` 只需维护一份函数体，且对下游扩展开放：外部模块日后定义新的地址结构 `CustomAddr` 时，无需修改 `connect` 源码，实现 `From<CustomAddr> for Endpoint` 即可直接传入（双向类型推断为何排斥同名重载及多可选参数的 `Builder` 模式，将在[灵活 API 签名设计](/guide/architecture/api-design-and-builder/)中展开）。
 
 <Aside type="caution" title="From 的职责边界：不校验失败、不夹带 I/O">
 并非所有「由 A 得到 B」的业务操作都适合写进 `From`：① 若输入可能越界或格式非法（如把任意字符串解析为端口号），禁止在 `from` 内调用 `.unwrap()` 触发崩溃，须改用返回 `Result` 的 `TryFrom`；② 若过程涉及数据库查询、网络请求或复杂业务规则（如凭 `UserId` 查库加载 `User`），应定义为具名业务函数，避免将高开销操作伪装成轻量值转换。
@@ -105,7 +105,7 @@ connecting to localhost:3000
 
 ## 跨层错误归并：`?` 运算符背后的 `From::from`
 
-掌握 `From<T>` 后，即可补齐[错误即数据：`Result<T, E>` 与 `?` 短路传播](/types/result-and-try/)留下的跨模块错误转换环节。在分层业务系统中，底层解析可能返回标准库的 `ParseIntError`，磁盘读取返回 `io::Error`，而顶层业务函数统一对外返回 `Result<u32, AppError>`。
+掌握 `From<T>` 后，即可补齐[错误即数据：`Result<T, E>` 与 `?` 短路传播](/guide/types/result-and-try/)留下的跨模块错误转换环节。在分层业务系统中，底层解析可能返回标准库的 `ParseIntError`，磁盘读取返回 `io::Error`，而顶层业务函数统一对外返回 `Result<u32, AppError>`。
 
 当函数内部写下 `raw.parse::<u32>()?` 时，`?` 在 `Err(e)` 分支等价于先调用 `From::from` 完成错误类型转换，再提前返回：
 

@@ -24,7 +24,7 @@ import borrowingPuzzles from '../../../../../../../examples/types/lifetimes/src/
 
 ## 时间上的嵌套借用：为什么没实现 `Copy` 的 `&mut T` 传参后不会失效？（重借用 Reborrowing）
 
-让我们先填平[第 4 章 4.1 节](/types/reference-constructors/)留下的那个经典悬念。
+让我们先填平[第 4 章 4.1 节](/guide/types/reference-constructors/)留下的那个经典悬念。
 
 当时我们学过，为了严格守住「同一时刻只能有一个可变引用」的读写排他铁律，`&mut T` **故意没有实现 `Copy`**：
 如果你在代码里写下 `let r2 = r1;`，`r1` 的独占借用权就会当场**移动（Move）**给 `r2`，原变量 `r1` 立刻失效（再用就报 `E0382`）。

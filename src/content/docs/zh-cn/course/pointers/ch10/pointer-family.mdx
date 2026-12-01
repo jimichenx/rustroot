@@ -40,7 +40,7 @@ import pointerFamily from '../../../../../../../examples/types/box-deref-drop/sr
 
 ## 第二步：同一个 8 字节地址，按「编译期约束」拆成三大家族
 
-回想我们在[类型的两面](/types/representation-and-constraints/)立下的基础规则：**在 Rust 中，两个物理内存表示一模一样的值，只要挂载了不同的编译期安全约束与释放责任，它们就是截然不同的独立类型。**
+回想我们在[类型的两面](/guide/types/representation-and-constraints/)立下的基础规则：**在 Rust 中，两个物理内存表示一模一样的值，只要挂载了不同的编译期安全约束与释放责任，它们就是截然不同的独立类型。**
 
 C 语言的做法是只给你一种裸指针 `T*`——它既可以用来临时只读借用，也可以用来修改数据，还可以代表拥有堆内存需要稍后 `free(p)`；至于当前这个 `T*` 到底能不能改、归谁释放、指没指向已经销毁的栈帧，编译器一概不管，全靠程序员自己记在脑子里。
 
@@ -87,10 +87,10 @@ value via raw pointer: *raw = 42
    一旦它实现了 `Deref<Target = T>`，编译器就允许你直接对它写 `*my_box` 解引用，允许直接用点号调用 `T` 的方法，甚至允许在函数传参时自动把 `&MyBox<T>` 脱壳转换成 `&T`（这正是本章 **10.3** 和 **10.4** 节要彻底拆解的机制）。
 2. **实现了 `Drop` Trait —— 让它「离开作用域时自动清理资源」**：
    普通引用 `&T` 和裸指针 `*const T` 离开作用域 `{}` 时，栈槽位直接丢弃，什么额外动作都不会发生。
-   而智能指针实现了 `Drop` Trait，编译器会在变量离开作用域的那一行，自动插入调用它的 `drop(&mut self)` 方法——如果是 `Box<T>` 或 `Vec<T>`，就去释放堆内存；如果是引用计数指针 `Rc<T>`，就把计数器减 `1`；如果是互斥锁守卫 `MutexGuard<T>`，就自动把操作系统的锁解开（这正是[`Drop` Trait 与确定性清理](/pointers/drop-and-raii/)要拆解的机制）。
+   而智能指针实现了 `Drop` Trait，编译器会在变量离开作用域的那一行，自动插入调用它的 `drop(&mut self)` 方法——如果是 `Box<T>` 或 `Vec<T>`，就去释放堆内存；如果是引用计数指针 `Rc<T>`，就把计数器减 `1`；如果是互斥锁守卫 `MutexGuard<T>`，就自动把操作系统的锁解开（这正是[`Drop` Trait 与确定性清理](/guide/pointers/drop-and-raii/)要拆解的机制）。
 
 <Aside type="tip" title="恍然大悟：原来第 4 章的 String 和 Vec<T> 早就是智能指针">
-按「封装堆地址 + 实现 `Deref` + 实现 `Drop`」这三条标准来核对，你会发现我们在[第 4 章](/types/references-and-slices/)早已烂熟于心的 **`Vec<T>`** 和 **`String`**，其实从头到尾就是两枚标准的**智能指针**：
+按「封装堆地址 + 实现 `Deref` + 实现 `Drop`」这三条标准来核对，你会发现我们在[第 4 章](/guide/types/references-and-slices/)早已烂熟于心的 **`Vec<T>`** 和 **`String`**，其实从头到尾就是两枚标准的**智能指针**：
 - 它们在栈上存着 24 字节 `(ptr, len, cap)`，独占堆上连续字节的所有权；
 - 它们实现了 **`Drop`**：当 `Vec<T>` 或 `String` 变量离开作用域时，自动清理元素并释放堆缓冲区；
 - 它们实现了 **`Deref`**：`Vec<T>` 的 `Deref::Target` 是切片 **`[T]`**，`String` 的 `Deref::Target` 是字符串切片 **`str`**——**这就是为什么在第 4 章里，你拿着 `&Vec<i32>` 可以直接传给要求 `&[i32]` 的函数，拿着 `&String` 可以直接传给要求 `&str` 的函数，还能直接调用切片上的所有方法。**
@@ -151,7 +151,7 @@ value via raw pointer: *raw = 42
 
 看清了整片森林的版图，下一节我们就请出上面全景表里排在第一位、结构最纯粹（不带 `len/cap` 扩容字段、也不带引用计数器）的智能指针鼻祖——**`Box<T>`**，看清它如何把栈上的数据搬到堆上，以及在真实工程中什么时候才应该动用它。
 
-[继续：单一所有权的堆智能指针 Box&lt;T&gt; →](/pointers/box-smart-pointer/)
+[继续：单一所有权的堆智能指针 Box&lt;T&gt; →](/guide/pointers/box-smart-pointer/)
 
 ### 动手核对与小练习
 

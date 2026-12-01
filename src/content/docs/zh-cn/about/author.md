@@ -28,6 +28,6 @@ sidebar:
 
 非商业分享与引用请保留署名并链接到本页或 [rustroot.cn](https://rustroot.cn)：
 
-> jimichen，Rust Root，https://rustroot.cn/about/author/
+> jimichen，Rust Root，https://rustroot.cn/guide/about/author/
 
 商业使用、付费培训或改编需事先获得书面许可，请来信联系。

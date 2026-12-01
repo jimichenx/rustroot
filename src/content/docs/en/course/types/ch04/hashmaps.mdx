@@ -59,13 +59,13 @@ error[E0382]: borrow of moved value: `team`
    |                      ^^^^ value borrowed here after move
 ```
 
-Why `i32` copies while `String` moves follows from [Declarations and bindings](/memory/bindings/); the architectural point here is **why `insert(k, v)` takes `K` and `V` by value rather than storing references by default**.
+Why `i32` copies while `String` moves follows from [Declarations and bindings](/guide/memory/bindings/); the architectural point here is **why `insert(k, v)` takes `K` and `V` by value rather than storing references by default**.
 
 It comes down to lifetime alignment: a hash map typically outlives the loop iteration or helper call that constructed a lookup key. If a map stored borrowed key addresses `&str` by default, the moment a short-lived local `String` exited scope, the key inside the map would dangle. Domain maps therefore default to `HashMap<String, V>`, transferring cleanup duty for both key and value into the map on `insert` (and when a duplicate key overwrites an existing entry, `insert` hands the displaced value back as `Some(10)` via `Option<V>`).
 
 ## Why holding a lookup result blocks `insert`
 
-Notice a convenient detail in `scores.get("Blue")`: even though `K` is `String`, `.get("Blue")` accepts a `&str` literal directly without allocating a temporary `String` (powered by the `Borrow` trait, unpacked in [AsRef, AsMut, and Borrow: view traits and read-only APIs](/abstraction/asref-and-borrow/)).
+Notice a convenient detail in `scores.get("Blue")`: even though `K` is `String`, `.get("Blue")` accepts a `&str` literal directly without allocating a temporary `String` (powered by the `Borrow` trait, unpacked in [AsRef, AsMut, and Borrow: view traits and read-only APIs](/guide/abstraction/asref-and-borrow/)).
 
 Now try a familiar Java pattern: look up `"Blue"`'s score, insert an unrelated `"Red"` entry, and then print `"Blue"`'s score:
 
@@ -148,9 +148,9 @@ fn record_login(logins: &mut HashMap<String, u32>, user: String) {
 <Aside type="note" title="Other standard-library collections built on the same rules">
 Three companion collections in `std::collections` follow the exact same ownership and inline-storage model:
 
-- **`HashSet<T>`**: uniqueness set implemented as a thin wrapper over `HashMap<T, ()>` (using the 0-byte unit type `()`, covered in [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/)).
+- **`HashSet<T>`**: uniqueness set implemented as a thin wrapper over `HashMap<T, ()>` (using the 0-byte unit type `()`, covered in [Scalars, tuples, and the unit type](/guide/appendix/basics/scalars-and-tuples/)).
 - **`BTreeMap<K, V>` and `BTreeSet<T>`**: sorted map and set backed by B-trees when ordered iteration or key-range queries are needed.
 - **`VecDeque<T>`**: ring-buffer double-ended queue providing `O(1)` push and pop at both front and back (where `Vec<T>` front removal costs `O(N)` shifts).
 </Aside>
 
-Across `&T` and `&mut T`, `[T; N]`, `&[T]`, `Vec<T>`, UTF-8 strings, and `HashMap<K, V>`, a single thread runs through every container: inline memory layout paired with compile-time span and ownership checks. The next chapter enters [Functions and structs](/types/custom-types/) to set function signature boundaries and assemble custom types of your own.
+Across `&T` and `&mut T`, `[T; N]`, `&[T]`, `Vec<T>`, UTF-8 strings, and `HashMap<K, V>`, a single thread runs through every container: inline memory layout paired with compile-time span and ownership checks. The next chapter enters [Functions and structs](/guide/types/custom-types/) to set function signature boundaries and assemble custom types of your own.

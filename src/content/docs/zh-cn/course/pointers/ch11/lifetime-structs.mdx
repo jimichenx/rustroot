@@ -34,12 +34,12 @@ struct KvView {
 
 要理解编译器为什么不让裸写的 `struct KvView { key: &str }` 通过，完全不需要死记硬背语法规定，直接用我们在 `11.1` 节建立的**「引用类型构造器 + 具体范围数值」**模型就能推出来。
 
-先回忆我们在[第 7 章 7.1 节](/abstraction/generics-and-monomorphization/)是怎么定义泛型结构体的：
+先回忆我们在[第 7 章 7.1 节](/guide/abstraction/generics-and-monomorphization/)是怎么定义泛型结构体的：
 如果你想定义一个结构体 `Pair`，它里面的字段 `first` 类型还不确定（用代号 `T` 表示），你能不能只写 `struct Pair { first: T }`？
 绝对不能——因为 `T` 是一个还没有填入具体类型的参数，所以结构体本身也必须变成一个接收类型参数的构造器，在头顶声明 **`struct Pair<T>`**。
 
 现在，把完全相同的逻辑套到 `KvView` 的字段 `key: &str` 上：
-1. 在[生命周期的出发点](/pointers/lifetime-origin/)我们已经知道，引用构造器 `&` 必须填满**两个编译期参数**（第一个是**有效范围**，第二个是目标类型 `str`），才能合成出一个具体类型；
+1. 在[生命周期的出发点](/guide/pointers/lifetime-origin/)我们已经知道，引用构造器 `&` 必须填满**两个编译期参数**（第一个是**有效范围**，第二个是目标类型 `str`），才能合成出一个具体类型；
 2. 当你在函数内部写 `let r: &str = &config_line;` 时，等号右边有一个实实在在的变量 `&config_line`，所以当场就把那段**具体的范围数值**填进 `&` 构造器里了；
 3. 可是当你写 `struct KvView { key: &str }` 时，你只是在画一张结构体的定义蓝图——**此时此刻，根本还没有借用任何具体的字符串变量，哪来的具体范围数值可以填进 `&str` 里？**
 
@@ -96,7 +96,7 @@ println!("{}", dangling_view.key); // 编译器当场报 E0597: `temp` does not 
 
 初学者第一次写带生命周期的结构体方法时，常会忘了在 `impl` 后面写 `<'a>`，只写成 `impl KvView<'a>`，结果又收到 `E0261: use of undeclared lifetime name 'a` 报错。
 
-直接对照[第 7 章](/abstraction/generics-and-monomorphization/)的 `impl<T> Pair<T>`，你就永远不会写错了：
+直接对照[第 7 章](/guide/abstraction/generics-and-monomorphization/)的 `impl<T> Pair<T>`，你就永远不会写错了：
 - 第一个 **`impl<'a>`**：是在向编译器**声明**「接下来的代码块里，我要引入一个名叫 `'a` 的生命周期泛型形参」；
 - 第二个 **`KvView<'a>`**：是把刚刚声明好的 `'a` **填入** `KvView` 构造器，指明我是为 `KvView<'a>` 实现方法。
 
@@ -189,7 +189,7 @@ parsed view: [domain => rustroot.cn], key = domain
 到现在为止，我们已经把**「使用点视角」**下的函数签名 `<'a>`（11.2）和结构体 `<'a>`（11.3）全都掌握了。
 下一节（**11.4 节**），我们将兑现 `11.2` 节留下的那个核心承诺，切换回**编译器的幕后原理视角**：彻底搞懂为什么不同长短的具体范围之间会有类似继承的**「包含/归属关系（协变 Variance）」**，以及那个活满全场的特殊范围 **`'static`** 到底是怎么工作的。
 
-[继续：编译器的幕后逻辑——范围包含关系（型变）与 'static →](/pointers/lifetime-variance-and-static/)
+[继续：编译器的幕后逻辑——范围包含关系（型变）与 'static →](/guide/pointers/lifetime-variance-and-static/)
 
 ### 动手核对与小练习
 

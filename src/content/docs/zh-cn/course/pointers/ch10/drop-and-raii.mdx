@@ -47,7 +47,7 @@ pub trait Drop {
 ```
 
 <Aside type="caution" title="互斥铁律：实现了 Copy 的类型绝不允许实现 Drop（E0184）">
-回想我们在[所有权与移动](/memory/minimal-model/)和[类型的两面](/types/representation-and-constraints/)立下的基础规则：**按位复制（`Copy`）与承担释放责任（`Drop`）在物理上互斥**。
+回想我们在[所有权与移动](/guide/memory/minimal-model/)和[类型的两面](/guide/types/representation-and-constraints/)立下的基础规则：**按位复制（`Copy`）与承担释放责任（`Drop`）在物理上互斥**。
 如果一个类型实现了 `Drop`（意味着它管理着堆内存或外部系统资源），一旦允许它同时实现 `Copy`，一次简单的赋值 `let b = a;` 就会复制出两个都认为自己负有清理责任的有效变量，离开作用域时必然触发**双重释放（Double Free）**。因此，如果你尝试给同一个类型同时加上 `Copy` 和 `Drop`，编译器会当场以 **`error[E0184]: the trait Copy may not be implemented for this type; the type has a destructor`** 拦截。
 </Aside>
 
@@ -193,7 +193,7 @@ after drop(s1), s2 and s3 are still alive
 现在，我们已经彻底吃透了「单一所有权下的智能指针」。
 从下一章（**第 11 章：生命周期（`'a`）与借用边界**）开始，我们将把镜头聚焦到指针家族的第一支——**引用（`&T` 与 `&mut T`）**身上：按「出发点 → 使用点 → 原理点 → 实战拼图」四层阶梯，彻底吃透生命周期与借用边界。
 
-[进入第 11 章：生命周期（'a）与借用边界 →](/pointers/lifetimes-and-borrowing/)
+[进入第 11 章：生命周期（'a）与借用边界 →](/guide/pointers/lifetimes-and-borrowing/)
 
 ### 动手核对与小练习
 

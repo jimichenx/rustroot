@@ -31,7 +31,7 @@ println!("{literal} -> {msg}");
 
 - **只读文本用 `&str`**：代码中直接写出的双引号字面量 `"hello"`，类型就是 `&str`。只需读取文本、打印日志或向函数传递只读字符串参数时，直接使用 `&str`；
 - **动态修改与独立持有用 `String`**：运行期需要拼接修改或将文本长期保存在结构体中时，用 `String::from("hello")` 从字面量构造（或用 `String::new()` 创建空串），声明为 `let mut` 后调用 `.push_str("...")` 追加字符串切片；
-- **区分双引号 `&str` 与单引号 `char`**：Rust 不混用单双引号——双引号 `"..."` 是字符串切片 `&str`，单引号 `'!'` 则是固定占 **4 字节**、表示单个 **Unicode 标量值（Unicode Scalar Value）** 的 `char` 类型（见附录「[标量、元组与单元类型](/appendix/basics/scalars-and-tuples/)」），对应调用 `.push('!')` 追加单个 `char`。
+- **区分双引号 `&str` 与单引号 `char`**：Rust 不混用单双引号——双引号 `"..."` 是字符串切片 `&str`，单引号 `'!'` 则是固定占 **4 字节**、表示单个 **Unicode 标量值（Unicode Scalar Value）** 的 `char` 类型（见附录「[标量、元组与单元类型](/guide/appendix/basics/scalars-and-tuples/)」），对应调用 `.push('!')` 追加单个 `char`。
 
 单看创建与追加，写法与其他语言差别不大。但从 Java、Python 或 Go 转向 Rust 时，很快会遇到两处疑问：**为什么其他语言靠一个 `String` 就能包办字面量、子串和拼接，Rust 却要拆出 `&str` 与 `String`？** 以及在处理文本时，**为什么取第 0 个元素写 `s[0]` 会直接编译失败？**
 
@@ -57,9 +57,9 @@ println!("{literal} -> {msg}");
 | **`Vec<u8>`** | **`String`** | **24 字节控制头**（含 `ptr`、`len`、`cap`） | **标准库结构体**：拥有并负责释放堆缓冲区，支持动态追加与扩容 |
 | **`&Vec<u8>`** | **`&String`** | **8 字节瘦指针** `ptr` | 指向栈上 `String` 控制头的普通只读引用 |
 
-回扣[构造器的组合](/types/type-combinations/)中「语言内置 vs 标准库」的划分，`str` 与 `String` 的实现层次并不对称：
+回扣[构造器的组合](/guide/types/type-combinations/)中「语言内置 vs 标准库」的划分，`str` 与 `String` 的实现层次并不对称：
 
-- **`str` 是编译器内置的原生类型（Primitive Type）**：编译器负责解析双引号字面量 `"hello rust"`，在编译期校验 UTF-8 并写入可执行文件的**只读数据段（Read-Only Data Segment）**，同时确定 `&str` 的切片胖指针布局。只读数据段在程序运行全程有效，字面量的完整类型为 **`&'static str`**（`'static` 表示全局有效区间，详见[编译器的幕后逻辑：范围包含关系（型变）与 `'static`](/pointers/lifetime-variance-and-static/)）。而你在 `str` 上调用的 `.len()`、`.trim()`、`.split()` 等方法，均写在标准库的 `impl str` 块里；
+- **`str` 是编译器内置的原生类型（Primitive Type）**：编译器负责解析双引号字面量 `"hello rust"`，在编译期校验 UTF-8 并写入可执行文件的**只读数据段（Read-Only Data Segment）**，同时确定 `&str` 的切片胖指针布局。只读数据段在程序运行全程有效，字面量的完整类型为 **`&'static str`**（`'static` 表示全局有效区间，详见[编译器的幕后逻辑：范围包含关系（型变）与 `'static`](/guide/pointers/lifetime-variance-and-static/)）。而你在 `str` 上调用的 `.len()`、`.trim()`、`.split()` 等方法，均写在标准库的 `impl str` 块里；
 - **`String` 是标准库定义的普通结构体**：它的定义只有一行私有字段封装 `pub struct String { vec: Vec<u8> }`。<span class="rr-keypoint">`String` 的合法 UTF-8 约束并非编译器特权，而是靠私有字段隔离内部 `Vec<u8>`，再由公开构造与修改入口（如受检转换 `String::from_utf8`、只接收合法切片的 `push_str(&str)`）共同守住的库级不变量。</span>将字节切片 `&[u8]` 零复制受检转换为 `&str`，调用的同样是标准库函数 `std::str::from_utf8`。
 
 运行下面这段程序，在 64 位平台上核对各类型的栈大小与 `&str` 统一接纳不同内存来源的表现：
@@ -153,7 +153,7 @@ end byte index 1 is not a char boundary; it is inside '语' (bytes 0..3 of strin
 2. **只读切分函数写死 `&String -> String`**：如 `fn parse_header(line: &String) -> String` 只截取冒号前的字段名返回，可将参数放宽为 `line: &str`，并在调用方仍持有原文本时返回 `Option<&str>`（配合 `line.split_once(':')` 或 `line.get(..idx)`），省去堆分配与字节复制。
 
 <Aside type="tip" title="转换、拼接与方法查找">
-关于 `String::from` / `.to_owned()` / `.to_string()` 的表意差异、为什么 `s1 + &s2` 会移走左操作数以原地复用堆缓冲区，以及为什么 `.trim()` / `.split()` 等方法全部定义在 `str` 而非 `String` 上，可按需查阅附录「[字符串转换、拼接与高频操作机制](/appendix/mechanisms/strings/)」。
+关于 `String::from` / `.to_owned()` / `.to_string()` 的表意差异、为什么 `s1 + &s2` 会移走左操作数以原地复用堆缓冲区，以及为什么 `.trim()` / `.split()` 等方法全部定义在 `str` 而非 `String` 上，可按需查阅附录「[字符串转换、拼接与高频操作机制](/guide/appendix/mechanisms/strings/)」。
 </Aside>
 
 至此，按顺序组织的连续内存容器已经拆解完毕。下一节进入按键（Key）直接查找值（Value）的 `HashMap<K, V>`，看哈希表的基础读写以及借用规则与内联布局会带来哪些变化。

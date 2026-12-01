@@ -11,7 +11,7 @@ import { Aside, Code } from '@astrojs/starlight/components';
 import PlaceChain from '../../../../../../components/course/PlaceChain.astro';
 import placeAndValue from '../../../../../../../examples/types/structs/src/bin/place-and-value.rs?raw';
 
-在[元组、函数与表达式](/types/functions-and-expressions/)中，我们见过 `a + b`、`Counter::new()` 这类算出新结果的表达式。但回顾前两章的代码，另一些写法不仅能读取结果，还能直接放在等号左侧接收写入，或跟在 `&mut` 后面借出可变引用：
+在[元组、函数与表达式](/guide/types/functions-and-expressions/)中，我们见过 `a + b`、`Counter::new()` 这类算出新结果的表达式。但回顾前两章的代码，另一些写法不仅能读取结果，还能直接放在等号左侧接收写入，或跟在 `&mut` 后面借出可变引用：
 
 ```rust
 count = 20;
@@ -64,14 +64,14 @@ error[E0070]: invalid left-hand side of assignment
 `people.len()` 只算出数字结果 `2`，不对应任何等待写入的变量或字段槽位，赋值左侧要求位置表达式的前提无法成立。
 
 <Aside type="note" title="对值表达式直接取引用时发生了什么？">
-既然值表达式不指代现成槽位，为什么日常写 `let r = &String::from("temp");` 能通过编译？当借用运算符 `&` 直接作用于值表达式时，编译器会先在当前栈帧开辟一个匿名的**临时位置（Temporary）**存放算出的新值，再让 `r` 借用该临时槽位并延长其存活范围。临时位置的存活与提前释放边界（`E0716`）见附录「[位置表达式进阶](/appendix/mechanisms/place-and-value/)」。
+既然值表达式不指代现成槽位，为什么日常写 `let r = &String::from("temp");` 能通过编译？当借用运算符 `&` 直接作用于值表达式时，编译器会先在当前栈帧开辟一个匿名的**临时位置（Temporary）**存放算出的新值，再让 `r` 借用该临时槽位并延长其存活范围。临时位置的存活与提前释放边界（`E0716`）见附录「[位置表达式进阶](/guide/appendix/mechanisms/place-and-value/)」。
 </Aside>
 
 ## 写、借、读三种上下文
 
 同一个位置表达式（如 `people[0].name` 或 `*name_slot`），编译器会根据它所处的语法上下文执行不同操作：
 
-- **写入上下文（放在 `=`、`+=` 左侧）**：向该槽位写入新值（若槽位原先持有有效的移动类型旧值，会按[可变与重新赋值](/memory/reassignment/)规则当场释放旧值）。前提是该位置具备可变权限——来自 `let mut` 绑定或可变引用 `*m`，否则报 `E0384`。
+- **写入上下文（放在 `=`、`+=` 左侧）**：向该槽位写入新值（若槽位原先持有有效的移动类型旧值，会按[可变与重新赋值](/guide/memory/reassignment/)规则当场释放旧值）。前提是该位置具备可变权限——来自 `let mut` 绑定或可变引用 `*m`，否则报 `E0384`。
 - **借用上下文（跟在 `&` 或 `&mut` 之后）**：不取走槽位里的值，只借出指向该槽位的引用（`&mut` 额外要求位置可写且满足读写排他，否则报 `E0596` 或 `E0502`）。
 - **取值上下文（放在 `=` 右侧、函数实参等需要值的地方）**：从槽位中读取值。读取后的行为完全由该槽位的**类型**决定：实现 `Copy` 的类型（如 `people[0].age: u32`）按位复制一份，原槽位继续有效；未实现 `Copy` 的类型（如 `String`），则试图将值从该槽位**移动**走。
 
@@ -106,7 +106,7 @@ error[E0507]: cannot move out of `*r` which is behind a shared reference
 | **1. 变量名** | `let s = title;` | **允许（整格移动）** | 变量独占所有权，状态表直接将该变量记为已移出（再用报 `E0382`） |
 | **2. 结构体 / 元组字段** | `let s = single.name;` | **允许（部分移动）** | 字段名在编译期静态确定，状态表可单独将该字段记为已移出，其余字段照常访问与释放 |
 | **3. 数组 / `Vec` 下标** | `let s = names[0];`<br/>`let s = people[1].name;` | **禁止（`E0508` / `E0507`）** | 下标 `i` 通常在运行期算出，编译期无法静态标记单格失效，且连续缓冲区不能留下未初始化空位（需改用借用 `&names[0]`、`.get(0)` 或 `pop`） |
-| **4. 引用解引用** | `let s = *r;`<br/>`r.into_bytes()` | **禁止（`E0507`）** | 引用（无论 `&T` 还是 `&mut T`）只借用地址、不持有所有权，不能把借来的目标值移空（堆独占指针 `Box<T>` 的特例将在[内建 `*` 与 `Deref` Trait](/pointers/deref-mechanism/)中说明） |
+| **4. 引用解引用** | `let s = *r;`<br/>`r.into_bytes()` | **禁止（`E0507`）** | 引用（无论 `&T` 还是 `&mut T`）只借用地址、不持有所有权，不能把借来的目标值移空（堆独占指针 `Box<T>` 的特例将在[内建 `*` 与 `Deref` Trait](/guide/pointers/deref-mechanism/)中说明） |
 
 完整实验源码与默认输出如下：
 
@@ -130,4 +130,4 @@ let d = logs.pop();
 
 `logs.get(0)` 与 `logs.pop()` 是方法调用，属于**值表达式**，分别算出新构造的 `Option<&String>`（借用）与 `Option<String>`（已缩减 `len` 移出所有权）；`&logs[0]` 对位置表达式 `logs[0]` 取引用，算出 `&String`；唯独取消 `let c = logs[0];` 的注释会触发 `E0507`，因为 `logs[0]` 是下标位置表达式，直接放在右侧会试图从连续缓冲区中移走单个 `String`。
 
-本章用 `struct` 将多个**同时存在**的字段打包成了积类型（Product Type），并理清了槽位访问与方法调用的全部基础规则。如果业务需要表达「一个值只处于几种互斥可能性之一（或关系）」，又该如何建模？下一章进入[枚举、模式匹配与错误建模](/types/enums-and-matching/)。
+本章用 `struct` 将多个**同时存在**的字段打包成了积类型（Product Type），并理清了槽位访问与方法调用的全部基础规则。如果业务需要表达「一个值只处于几种互斥可能性之一（或关系）」，又该如何建模？下一章进入[枚举、模式匹配与错误建模](/guide/types/enums-and-matching/)。

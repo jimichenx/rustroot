@@ -17,17 +17,17 @@ import result from '../../../../../../examples/appendix/niche-optimization/src/b
 import nested from '../../../../../../examples/appendix/niche-optimization/src/bin/nested.rs?raw';
 import repr from '../../../../../../examples/appendix/niche-optimization/src/bin/repr.rs?raw';
 
-> **关联主线**：本页是[消灭空指针：`Option<T>` 与空位优化](/types/option-and-null/)的配套机制详解，前置知识见[引用](/memory/references/)与[切片与胖指针](/types/slices/)。示例位于 `examples/appendix/niche-optimization`，文中的字节数与编译器内部布局观测均基于本机 `rustc 1.97.1`（64 位 `aarch64-apple-darwin` 平台）。
+> **关联主线**：本页是[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)的配套机制详解，前置知识见[引用](/guide/memory/references/)与[切片与胖指针](/guide/types/slices/)。示例位于 `examples/appendix/niche-optimization`，文中的字节数与编译器内部布局观测均基于本机 `rustc 1.97.1`（64 位 `aarch64-apple-darwin` 平台）。
 
 ## 问题：什么情况下 `Option<T>` 不多占字节
 
-在[消灭空指针：`Option<T>` 与空位优化](/types/option-and-null/)中我们观测到：`Option<&i32>` 与 `&i32` 同样占 8 字节，而 `Option<u32>` 却从 4 字节涨到了 8 字节。
+在[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)中我们观测到：`Option<&i32>` 与 `&i32` 同样占 8 字节，而 `Option<u32>` 却从 4 字节涨到了 8 字节。
 
 要不要多占字节并非随机决定，而是取决于内部类型是否存在**非法位模式（空位，Niche）**——即该类型的字节宽度所能表达的全部位组合中，类型不变量禁止合法值使用的那些组合。编译器可以利用这些闲置的非法位模式编码其他变体，从而省去单独的判别式空间。
 
 ## 前提：类型内部存在非法位模式
 
-在[引用](/memory/references/)中确立过引用的第一条限制：合法引用必须指向有效数据。对于 `T: Sized` 的瘦引用 `&i32`，64 位平台的 8 字节槽位中全零位模式不指向任何有效对象，**不可能是合法的 `&i32`**，标准库保证该全零位模式即用来编码 `None`。
+在[引用](/guide/memory/references/)中确立过引用的第一条限制：合法引用必须指向有效数据。对于 `T: Sized` 的瘦引用 `&i32`，64 位平台的 8 字节槽位中全零位模式不指向任何有效对象，**不可能是合法的 `&i32`**，标准库保证该全零位模式即用来编码 `None`。
 
 除引用外，许多类型或标准库内部包装都带有各自的非法位模式：
 
@@ -134,7 +134,7 @@ Result<i32, i32>     8
 Result<bool, bool>   2
 ```
 
-- **`Result<&str, i32>`（16 字节）**：如[切片与胖指针](/types/slices/)所述，64 位下 `&str` 是占 16 字节的胖指针。本机 `rustc 1.97.1` 利用其数据指针槽的空位写入 `null` 标记当前处于 `Err` 分支，同时把 `Err(i32)` 的 4 字节整数存进另一半槽位里，使整个 `Result<&str, i32>` 保持 **16 字节**；
+- **`Result<&str, i32>`（16 字节）**：如[切片与胖指针](/guide/types/slices/)所述，64 位下 `&str` 是占 16 字节的胖指针。本机 `rustc 1.97.1` 利用其数据指针槽的空位写入 `null` 标记当前处于 `Err` 分支，同时把 `Err(i32)` 的 4 字节整数存进另一半槽位里，使整个 `Result<&str, i32>` 保持 **16 字节**；
 - **`Result<i32, i32>`（8 字节）**：两侧均无空位，占 4 字节判别式加 4 字节共享载荷；
 - **`Result<bool, bool>`（2 字节）**：虽然单个 `bool` 有 254 个空位，但当前编译器并未将两个 `bool` 变体合并编码进 1 个字节，而是采用 1 字节判别式加 1 字节载荷，共 2 字节——这说明默认 `repr(Rust)` 下的空位压缩是编译器的启发式优化，并不承诺穷尽所有理论上可行的位编码。
 
@@ -172,7 +172,7 @@ WithData repr(u8) 32
 
 核对 `WithData` 的三个变体：`Text(String)` 占 24 字节，`Int(i32)` 带 4 字节整数载荷，`Nothing` 无载荷。在默认 `repr(Rust)` 下，本机 `rustc 1.97.1`（64 位）生成的 LLVM IR 显示：编译器复用了 `String` 内部**容量字段**的高位空位——向容量槽写入两个不同的负数位模式分别区分 `Int` 与 `Nothing`，并在 `Int(i32)` 分支中把 4 字节整数存进后方闲置的机器字槽位，使整个三变体枚举保持 **24 字节**（若误以为复用的是只有 1 个全零空位的指针字段，反而解释不了为何能同时编码 `Int` 与 `Nothing` 两个非 `Text` 变体）。
 
-一旦给外层枚举加上 `#[repr(C)]` 或 `#[repr(u8)]`，体积立刻变成 **32 字节**：显式 `repr` 要求按规定单独放置判别式（`repr(u8)` 虽将判别式定为 1 字节，但为满足 `String` 的 8 字节对齐仍需补 7 字节填充，加上 24 字节载荷共 32 字节），**主动关闭了跨变体的空位压缩**。注意，外层标 `#[repr(C)]` 只固定了枚举外壳的判别式与载荷排布；若载荷内部仍包含 `String` 这类默认 `repr(Rust)` 且持有堆指针的类型，它本身依然不能直接跨 FFI 传递或按字节落盘——真正的跨语言结构体与枚举需要从外到内每一层字段都使用 FFI 安全且布局确定的类型（见[跨越语言边界：FFI 与 C ABI](/architecture/ffi-and-c-abi/)）。
+一旦给外层枚举加上 `#[repr(C)]` 或 `#[repr(u8)]`，体积立刻变成 **32 字节**：显式 `repr` 要求按规定单独放置判别式（`repr(u8)` 虽将判别式定为 1 字节，但为满足 `String` 的 8 字节对齐仍需补 7 字节填充，加上 24 字节载荷共 32 字节），**主动关闭了跨变体的空位压缩**。注意，外层标 `#[repr(C)]` 只固定了枚举外壳的判别式与载荷排布；若载荷内部仍包含 `String` 这类默认 `repr(Rust)` 且持有堆指针的类型，它本身依然不能直接跨 FFI 传递或按字节落盘——真正的跨语言结构体与枚举需要从外到内每一层字段都使用 FFI 安全且布局确定的类型（见[跨越语言边界：FFI 与 C ABI](/guide/architecture/ffi-and-c-abi/)）。
 
 ## 保证与实现细节的边界
 

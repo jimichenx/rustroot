@@ -34,7 +34,7 @@ fn longer(a: &str, b: &str) -> &str {
 
 我们先回答第一个问题：为什么在函数体内部编译器能自己搞定一切，一到 `fn longer(a: &str, b: &str) -> &str` 的签名上就非要你标 `<'a>`？
 
-回想我们在[元组、函数与表达式](/types/functions-and-expressions/)立下的铁律：**在 Rust 中，函数签名是隔开「函数实现者」与「外部调用者」的唯一边界。**
+回想我们在[元组、函数与表达式](/guide/types/functions-and-expressions/)立下的铁律：**在 Rust 中，函数签名是隔开「函数实现者」与「外部调用者」的唯一边界。**
 编译器在检查调用方代码会不会产生悬垂引用时，**只看 `longer` 的函数签名，绝不会去偷看 `longer` 函数体里面的 `if / else` 代码**（否则一旦库作者修改了函数体内部实现，所有外部调用方的编译检查就全乱套了）。
 
 现在，假设你是编译器，你只看着这行没有标 `'a` 的签名：
@@ -114,7 +114,7 @@ fn bad_return<'a>() -> &'a str {
 现在，请你停下来思考一个绝大多数教程从来没带你深想过、却能把第 7 章（泛型）和第 11 章（生命周期）彻底打通的问题：
 
 观察 `fn longer<'a>(a: &'a str, b: &'a str) -> &'a str` 头顶的尖括号 **`<'a>`**。
-我们在[第 7 章 7.1 节](/abstraction/generics-and-monomorphization/)学过，当你在函数头顶写下类型泛型 `fn process<T>(x: T)` 时，因为 `i32`（4 字节）和 `String`（24 字节）的物理尺寸和机器指令完全不同，编译器会在编译期通过**单态化（Monomorphization）**，把 `process<T>` 复制压模成 `process_i32` 和 `process_String` **多个不同版本的机器码函数**。
+我们在[第 7 章 7.1 节](/guide/abstraction/generics-and-monomorphization/)学过，当你在函数头顶写下类型泛型 `fn process<T>(x: T)` 时，因为 `i32`（4 字节）和 `String`（24 字节）的物理尺寸和机器指令完全不同，编译器会在编译期通过**单态化（Monomorphization）**，把 `process<T>` 复制压模成 `process_i32` 和 `process_String` **多个不同版本的机器码函数**。
 
 那么，同样写在尖括号 `<...>` 里的生命周期泛型参数 `<'a>`：
 1. **当我们在不同作用域下多次调用 `longer<'a>` 时，编译器也会为不同的范围数值生成多个版本的 `longer` 机器码函数吗？**
@@ -194,7 +194,7 @@ result_first = RustRoot, prefix = Rus
 
 掌握了函数签名上 `<'a>` 的关系声明法，下一节我们继续保持「使用点视角」，看看第二个需要声明 `<'a>` 的地方——**当结构体字段里存了引用（`struct View<'a>`）时，这个 `<'a>` 声明的又是什么关系，以及在工程架构上如何防止 `<'a>` 传遍整个项目**。
 
-[继续：结构体里的 'a——构造器参数穿透、依附关系与架构取舍 →](/pointers/lifetime-structs/)
+[继续：结构体里的 'a——构造器参数穿透、依附关系与架构取舍 →](/guide/pointers/lifetime-structs/)
 
 ### 动手核对与小练习
 

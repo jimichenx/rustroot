@@ -144,4 +144,4 @@ hello/
 3. **拓扑调度 `rustc`**：`cargo` 计算出所有依赖 `crate` 的先后依赖图，将没有互相依赖的底层包**多核并行**交给 `rustc` 编译成 `.rlib` 中间库缓存在 `target/` 下，最后编译你自己的 `src/main.rs` 并调用系统链接器合成二进制可执行文件；
 4. **启动运行**：`cargo` 直接执行生成的 `target/debug/hello`（后续只要第三方依赖未变动，再次 `cargo run` 只会重新编译你修改过的那一个本地 `crate`）。
 
-理清了单包环境下 `rustup`、`rustc` 与 `cargo` 的协作全貌后，当你的项目膨胀为包含多个子模块与可选功能开关的中大型仓库时，可以回到主线第 15 章（[多包工作空间、Features 条件编译与依赖治理](/architecture/cargo-and-features/)）掌握多包架构准则。
+理清了单包环境下 `rustup`、`rustc` 与 `cargo` 的协作全貌后，当你的项目膨胀为包含多个子模块与可选功能开关的中大型仓库时，可以回到主线第 15 章（[多包工作空间、Features 条件编译与依赖治理](/guide/architecture/cargo-and-features/)）掌握多包架构准则。

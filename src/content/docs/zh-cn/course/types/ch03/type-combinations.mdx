@@ -20,7 +20,7 @@ import builtinVsStd from '../../../../../../../examples/types/representation-and
 
 ## 预制件与正交零件
 
-回扣[困难三角](/memory/hard-triangle/)中的取舍：在 Java 或 Python 里，写下 `ArrayList` 或对象引用时，语言已经在底层替你捆绑了四个默认决定：
+回扣[困难三角](/guide/memory/hard-triangle/)中的取舍：在 Java 或 Python 里，写下 `ArrayList` 或对象引用时，语言已经在底层替你捆绑了四个默认决定：
 
 1. **数据存放在哪**：默认分配在堆上；
 2. **由谁负责释放**：交给运行时的垃圾回收（GC）；
@@ -47,7 +47,7 @@ Rust 将这些决定拆成互不干扰的构造器维度——不需要的能力
 
 <PeelOnionDiagram />
 
-再通过一段可运行程序核对两层嵌套的拆读与栈大小（阅读时重点关注变量与签名的类型层级，`Option` 与切片的具体方法将在后续章节展开）。其中 `fn first_item(nums: &[i32]) -> Option<&i32>` 定义了一个函数（`nums` 是参数，`->` 后是返回类型），内部调用切片自带的 `.first()` 方法取出首个元素的只读引用（若切片为空则返回 `None`）；`println!` 中的 `{:?}` 是调试打印格式（详见附录「[怎么打印变量？](/appendix/basics/printing/)」）：
+再通过一段可运行程序核对两层嵌套的拆读与栈大小（阅读时重点关注变量与签名的类型层级，`Option` 与切片的具体方法将在后续章节展开）。其中 `fn first_item(nums: &[i32]) -> Option<&i32>` 定义了一个函数（`nums` 是参数，`->` 后是返回类型），内部调用切片自带的 `.first()` 方法取出首个元素的只读引用（若切片为空则返回 `None`）；`println!` 中的 `{:?}` 是调试打印格式（详见附录「[怎么打印变量？](/guide/appendix/basics/printing/)」）：
 
 <small class="code-source">源文件：<code>examples/types/representation-and-rules/src/bin/peel-onion.rs</code></small>
 <Code code={peelOnion} lang="rust" />
@@ -71,7 +71,7 @@ size of Option<&i32>: 8 bytes
    - **第 1 层（最外层 `Option<...>`）**：Rust 普通引用不允许为空，切片可能为空、取不到首元素时，外层套上枚举构造器 `Option`，要求调用方显式区分有值 `Some(...)` 与无值 `None`；
    - **第 2 层（内部 `&i32`）**：取到元素时，包裹在 `Some` 里返回的是指向原切片首元素的只读引用 `&i32`（占 8 字节），不复制原数组。
 
-同时留意输出末尾的两行字节大小，它们直观印证了「最外层构造器重定物理表示」：指向定长整数的 `&i32` 只占 8 字节，而指向不定长切片的 `&[i32]` 变成了 **16 字节**（原因见[切片与胖指针](/types/slices/)）；反过来，在 8 字节的 `&i32` 外面再套一层 `Option` 变成 `Option<&i32>`，总大小却没有增加，依然是 **8 字节**（原因见[消灭空指针：`Option<T>` 与空位优化](/types/option-and-null/)）。
+同时留意输出末尾的两行字节大小，它们直观印证了「最外层构造器重定物理表示」：指向定长整数的 `&i32` 只占 8 字节，而指向不定长切片的 `&[i32]` 变成了 **16 字节**（原因见[切片与胖指针](/guide/types/slices/)）；反过来，在 8 字节的 `&i32` 外面再套一层 `Option` 变成 `Option<&i32>`，总大小却没有增加，依然是 **8 字节**（原因见[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)）。
 
 ## 语言内置构造器与标准库构造器
 
@@ -86,14 +86,14 @@ size of Option<&i32>: 8 bytes
 - **数组与切片构造器**：`[T; N]`、`[T]`（以及字符串切片 `str`）
 - **元组构造器**：`(T1, T2, ...)` 与单元类型 `()`
 
-而日常高频使用的 `Vec<T>`、`String`、`Option<T>`、`Result<T, E>`、`Box<T>`，都不是语言关键字，而是标准库用结构体（`struct`）与枚举（`enum`）定义出来的普通库类型——只是标准库通过 `std::prelude` 默认导入了这些常用名字，平时免去了手写 `std::vec::Vec` 的前缀（详见附录「[模块、可见性（`pub`）与 Prelude 机制](/appendix/basics/modules/)」；关于显式成本、正交组合与极小内核这三条贯穿全局的设计理念，也可选读附录「[Rust 的三条设计取舍](/appendix/comparisons/design-philosophy/)」）。
+而日常高频使用的 `Vec<T>`、`String`、`Option<T>`、`Result<T, E>`、`Box<T>`，都不是语言关键字，而是标准库用结构体（`struct`）与枚举（`enum`）定义出来的普通库类型——只是标准库通过 `std::prelude` 默认导入了这些常用名字，平时免去了手写 `std::vec::Vec` 的前缀（详见附录「[模块、可见性（`pub`）与 Prelude 机制](/guide/appendix/basics/modules/)」；关于显式成本、正交组合与极小内核这三条贯穿全局的设计理念，也可选读附录「[Rust 的三条设计取舍](/guide/appendix/comparisons/design-philosophy/)」）。
 
 ## 本章收束：读懂 Rust 类型的三层视角
 
 走完本章三节，再看任意一行 Rust 代码里的类型签名，你的关注点可以从表面的语法符号切换到三层底层机制：
 
-1. **从「只看内存字节」切到「编译期类型表」（[类型的两面](/types/representation-and-constraints/)）**：Rust 没有 `class` 与运行时堆对象头。源码里的每个具体类型，在编译器内部都对应编译期类型表中一个包含「物理表示」与「行为与安全约束」的独立类型实体。编译器查类型表驱动编译期状态表，完成移动、借用与数据不变量检查；生成机器码时整张类型表被擦除，运行时只留下紧凑的裸字节与直接跳转指令。
-2. **从「修饰符错觉」切到「构造器填参生成新类型」（[类型构造器](/types/type-constructors/)）**：`T`、`&T`、`&mut T` 不是同一个类型加修饰符，而是互不隶属的独立类型；即便是表面同写 `&String` 的两处借用，只要编译器测算填入的**无名有效区间数据**一长一短，合成出的也是两个不同的类型实体（无需跨位置指代同一份区间数据时，不用定义参数名 `'a`）。新类型的栈大小与 `Copy` 等约束一律由**最外层类型构造器重新填写**，不照搬内部参数 `T`。
+1. **从「只看内存字节」切到「编译期类型表」（[类型的两面](/guide/types/representation-and-constraints/)）**：Rust 没有 `class` 与运行时堆对象头。源码里的每个具体类型，在编译器内部都对应编译期类型表中一个包含「物理表示」与「行为与安全约束」的独立类型实体。编译器查类型表驱动编译期状态表，完成移动、借用与数据不变量检查；生成机器码时整张类型表被擦除，运行时只留下紧凑的裸字节与直接跳转指令。
+2. **从「修饰符错觉」切到「构造器填参生成新类型」（[类型构造器](/guide/types/type-constructors/)）**：`T`、`&T`、`&mut T` 不是同一个类型加修饰符，而是互不隶属的独立类型；即便是表面同写 `&String` 的两处借用，只要编译器测算填入的**无名有效区间数据**一长一短，合成出的也是两个不同的类型实体（无需跨位置指代同一份区间数据时，不用定义参数名 `'a`）。新类型的栈大小与 `Copy` 等约束一律由**最外层类型构造器重新填写**，不照搬内部参数 `T`。
 3. **从「背诵繁碎签名」切到「正交零件由外向内拆装」（本节）**：Rust 没有把堆分配、垃圾回收、可变与可空捆绑成在运行时付代价的预制件，而是拆成少数语言内置构造器（`&T`、`[T; N]`、`[T]`、元组）与标准库泛型构造器（`Vec<T>`、`Option<T>`、`Result<T, E>`、`Box<T>`）按需组合。面对多层嵌套签名，**从最外层构造器向内逐层拆读**，第一层即可确定栈槽位大小、复制或移动行为以及是否承担释放责任。
 
 <Aside type="note" title="术语交接：从「类型实体」回归标准术语">
@@ -138,6 +138,6 @@ size of Option<&i32>: 8 bytes
 
 </details>
 
-立住这三层视角后，本篇接下来的推进路线也就清晰了：下一章先进入[引用与数据容器](/types/references-and-slices/)，逐一拆解引用、数组、切片、`Vec<T>`、字符串与 `HashMap<K, V>` 的内存布局与使用边界；随后在[函数与结构体](/types/custom-types/)和[枚举、模式匹配与错误建模](/types/enums-and-matching/)中亲手定义自己的结构体与枚举构造器，并拆开 `Option<T>` 与 `Result<T, E>` 的内部构造。
+立住这三层视角后，本篇接下来的推进路线也就清晰了：下一章先进入[引用与数据容器](/guide/types/references-and-slices/)，逐一拆解引用、数组、切片、`Vec<T>`、字符串与 `HashMap<K, V>` 的内存布局与使用边界；随后在[函数与结构体](/guide/types/custom-types/)和[枚举、模式匹配与错误建模](/guide/types/enums-and-matching/)中亲手定义自己的结构体与枚举构造器，并拆开 `Option<T>` 与 `Result<T, E>` 的内部构造。
 
-[下一章：引用与数据容器 →](/types/references-and-slices/)
+[下一章：引用与数据容器 →](/guide/types/references-and-slices/)

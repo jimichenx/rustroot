@@ -87,7 +87,7 @@ Rust 不支持在结构体定义中给单个字段标 `mut`（不能写 `struct 
 
 如果结构体同时包含 `String` 字段与 `u32` 字段，不移动整个实例，只把其中的 `String` 字段单独赋给新变量，会发生什么？
 
-在[数组](/types/arrays/)与[动态数组 `Vec<T>`](/types/vectors/)中，编译器禁止写 `let s = names[0];` 移出单个元素，原因是下标 `i` 可以是运行期算出的变量，编译期无法静态追踪哪个槽位已空。而**结构体的字段名（如 `user.name`）在源码中是编译期静态确定的**。运行下面这段程序（顶部 `#[derive(Debug)]` 让结构体支持 `{:?}` 调试打印）：
+在[数组](/guide/types/arrays/)与[动态数组 `Vec<T>`](/guide/types/vectors/)中，编译器禁止写 `let s = names[0];` 移出单个元素，原因是下标 `i` 可以是运行期算出的变量，编译期无法静态追踪哪个槽位已空。而**结构体的字段名（如 `user.name`）在源码中是编译期静态确定的**。运行下面这段程序（顶部 `#[derive(Debug)]` 让结构体支持 `{:?}` 调试打印）：
 
 <small class="code-source">源文件：<code>examples/types/structs/src/bin/partial-move.rs</code></small>
 <Code code={partialMove} lang="rust" />

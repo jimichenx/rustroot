@@ -9,7 +9,7 @@ The repository is the source of the course site. Lessons are published as they a
 | Site | Language | Status |
 |---|---|---|
 | https://rustroot.cn | Simplified Chinese | Published. |
-| https://rustroot.dev | English | Local only. Not deployed yet. |
+| https://rustroot.dev | English | Published (chapters 1–6). |
 
 ## Stack
 
@@ -64,10 +64,11 @@ A part, a chapter, and a lesson do not use the `chNN` folder name in the public 
 
 | Page | File | URL |
 |---|---|---|
-| Catalog | `course/index.md` | `/course/` |
-| Part | `course/ownership/index.md` | `/ownership/` |
-| Chapter | `course/ownership/ch01/index.md` with `id: rules` | `/ownership/rules/` |
-| Lesson | `course/ownership/ch01/hard-triangle.mdx` | `/ownership/hard-triangle/` |
+| Catalog | `course/index.md` | `/guide/` |
+| Preface / Author | `about/preface.md`, `about/author.md` | `/guide/about/preface/`, `/guide/about/author/` |
+| Part | `course/memory/index.md` | `/guide/memory/` |
+| Chapter | `course/memory/ch01/index.md` with `id: ownership` | `/guide/memory/ownership/` |
+| Lesson | `course/memory/ch01/hard-triangle.mdx` | `/guide/memory/hard-triangle/` |
 
 `rustroot.cn/<path>` and `rustroot.dev/<path>` are hreflang alternates.
 

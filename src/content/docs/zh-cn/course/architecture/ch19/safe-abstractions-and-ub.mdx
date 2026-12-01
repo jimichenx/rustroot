@@ -111,7 +111,7 @@ pair.last_valid();       // 触发越界读取野内存，内存安全防线彻�
 1. **对外部用户而言（模块外）**：只要你的模块把内部状态字段（如 `Vec` 的 `ptr`、`len`、`cap`）严密设为私有，外部十万行业务代码就算写得再烂，也绝不可能破坏内存安全；
 2. **对库维护者而言（模块内）**：因为同一 `mod` 内的所有代码都有权直接修改私有字段，所以 **`unsafe` 代码块所依赖的安全前提，是由它所在的整个 `mod` 共同维护的**。因此，在工程架构上，请务必把含有 `unsafe` 的底层数据结构单独放在一个尽量短小、职责纯粹的独立子模块中，把审查半径缩到最小。
 
-还要牢记一条曾引发 2015 年 Rust 1.0 前夕安全危机的底层公理：**安全抽象绝不能把「防悬垂、防数据竞争」建立在「某个守卫的 `Drop::drop` 一定会被执行」这个假设上**——因为外部调用方完全可以在 100% 安全的 Rust 代码里通过 `Rc` 循环引用或 `std::mem::forget` 合法跳过 `Drop`（关于这场著名的 Leakpocalypse 事件以及标准库 `thread::scope` 如何避开 `Drop` 守卫实现安全抽象，可延伸阅读[附录：`thread::scope` 与 1.0 泄漏危机](/appendix/mechanisms/scoped-threads/)）。
+还要牢记一条曾引发 2015 年 Rust 1.0 前夕安全危机的底层公理：**安全抽象绝不能把「防悬垂、防数据竞争」建立在「某个守卫的 `Drop::drop` 一定会被执行」这个假设上**——因为外部调用方完全可以在 100% 安全的 Rust 代码里通过 `Rc` 循环引用或 `std::mem::forget` 合法跳过 `Drop`（关于这场著名的 Leakpocalypse 事件以及标准库 `thread::scope` 如何避开 `Drop` 守卫实现安全抽象，可延伸阅读[附录：`thread::scope` 与 1.0 泄漏危机](/guide/appendix/mechanisms/scoped-threads/)）。
 
 <UnsafeTrustBoundaryDiagram />
 

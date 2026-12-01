@@ -41,7 +41,7 @@ Suppose a roster holds two names: borrow the first element into `leader`, append
 <small class="code-source">Source: <code>examples/types/slices/src/bin/vec-safety-rules.rs</code> (excerpt)</small>
 <Code code={vecSafetyRules} lang="rust" anchor="push_while_borrowed" />
 
-Uncommenting line 14 (`// names.push(String::from("Carol"));`) triggers the same `E0502` borrow conflict seen in [References and mutable references](/types/reference-constructors/):
+Uncommenting line 14 (`// names.push(String::from("Carol"));`) triggers the same `E0502` borrow conflict seen in [References and mutable references](/guide/types/reference-constructors/):
 
 <small class="code-source">Compiler output (after uncommenting line 14 in vec-safety-rules.rs)</small>
 ```text
@@ -56,7 +56,7 @@ error[E0502]: cannot borrow `names` as mutable because it is also borrowed as im
    |                        ------ immutable borrow later used here
 ```
 
-Why does appending element `2` at the tail endanger a read-only reference to element `0`? This is the **reallocation-induced dangling reference** previewed in [References and mutable references](/types/reference-constructors/), rooted directly in `Vec<T>`'s control header and growth mechanics.
+Why does appending element `2` at the tail endanger a read-only reference to element `0`? This is the **reallocation-induced dangling reference** previewed in [References and mutable references](/guide/types/reference-constructors/), rooted directly in `Vec<T>`'s control header and growth mechanics.
 
 ### The 24-byte control header and reallocation
 
@@ -100,7 +100,7 @@ Contrast `ArrayList<String>` in Java with `Vec<String>` in Rust to see why `E050
 
 ## Why indexing cannot move an element out
 
-In Java, `String first = names.get(0);` copies an object reference. In Rust, **`names[0]`** designates the **`String` slot itself** inside the heap buffer, having type `String` rather than `&String` (indexing implicitly dereferences the element pointer, a rule unified under [Place expressions and value expressions](/types/places-and-values/)).
+In Java, `String first = names.get(0);` copies an object reference. In Rust, **`names[0]`** designates the **`String` slot itself** inside the heap buffer, having type `String` rather than `&String` (indexing implicitly dereferences the element pointer, a rule unified under [Place expressions and value expressions](/guide/types/places-and-values/)).
 
 Evaluating `names[0]` on the right-hand side of `=` extracts a value from that slot: `scores[0]` copies 4 bytes because `i32: Copy`, whereas `let first = names[0];` on `Vec<String>` attempts to **move** slot `0` out of the vector:
 
@@ -123,13 +123,13 @@ help: consider borrowing here
    |                 +
 ```
 
-The invariant matches `E0508` in [Arrays](/types/arrays/): `Vec<T>` guarantees that every slot in `0..len` holds an initialized `T` so scope exit can drop all `len` elements cleanly; moving slot `0` alone would punch an uninitialized hole into the middle of `0..len`.
+The invariant matches `E0508` in [Arrays](/guide/types/arrays/): `Vec<T>` guarantees that every slot in `0..len` holds an initialized `T` so scope exit can drop all `len` elements cleanly; moving slot `0` alone would punch an uninitialized hole into the middle of `0..len`.
 
 Separate **borrowing an element in place** from **removing ownership while closing the gap**:
 
 1. **Read-only borrows (element stays inside `Vec`)**:
    - **`&names[i]`**: borrows `&String` directly (panicking at runtime if `i >= len`).
-   - **`names.get(i)`**: preferred whenever `i` may be out of bounds. Instead of dereferencing, `.get(i)` returns **`Option<&T>`** (`Option<&String>`): `Some(&names[i])` carrying an 8-byte shared reference when in bounds, or `None` when out of bounds, never moving the element (unpacked in [Eliminating null: Option\<T\> and niche optimization](/types/option-and-null/)).
+   - **`names.get(i)`**: preferred whenever `i` may be out of bounds. Instead of dereferencing, `.get(i)` returns **`Option<&T>`** (`Option<&String>`): `Some(&names[i])` carrying an 8-byte shared reference when in bounds, or `None` when out of bounds, never moving the element (unpacked in [Eliminating null: Option\<T\> and niche optimization](/guide/types/option-and-null/)).
 2. **Ownership extraction (shrinks `len` so `0..len` stays dense)**:
    - **`names.pop()`**: removes and returns the last element as **`Option<T>`** (`Option<String>`) in `O(1)` time while decrementing `len` (`None` if empty). Notice in the output below that `second` (`Option<&String>`) and `popped` (`Option<String>`) both format via `{:?}` as `Some("Bob")`, yet `get(1)` only borrowed `"Bob"` whereas `pop()` took ownership and left `["Alice"]` behind.
    - **`names.remove(i)`**: moves out index `i` and shifts all trailing elements one slot left (`O(N)`).

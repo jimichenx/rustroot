@@ -17,7 +17,7 @@ import closedVsOpen from '../../../../../../../examples/types/traits/src/bin/clo
 
 传统面向对象语言中的 `class` 将三件职责耦合在同一个语法单元内：① 定义数据的物理内存布局；② 挂载该类型的固有方法；③ 绑定类继承树与多态行为（`extends Base implements Drawable`）。有时业务只想复用父类的两个字段，却不得不通过 `extends` 连带引入整条继承链、对象头与虚表耦合。
 
-Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨语言细节对照见附录「[没有 `class` 的对象感](/appendix/comparisons/oop/)」）：
+Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨语言细节对照见附录「[没有 `class` 的对象感](/guide/appendix/comparisons/oop/)」）：
 
 <ClassUnbundling />
 
@@ -47,7 +47,7 @@ Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/closed-vs-open.rs</code>（节选）</small>
 <Code code={closedVsOpen} lang="rust" anchor="open_trait" />
 
-在开放集合内部，再按是否需要混装或运行期擦除二选一：同质单类型调用（如通用矩阵运算）优先选静态泛型 **`<T: Notifier>`** 以保留编译期内联；确需把不同实现混装进同一列表（如 `&[&dyn Notifier]` 或 GUI 插件容器 `Vec<Box<dyn Widget>>`）时，再选动态分发 **`dyn Notifier`**（「新增操作」与「新增数据类型」的双向权衡详见附录「[从「数据 × 操作」矩阵看面向对象、函数式与 Rust 的取舍](/appendix/comparisons/oop-and-fp/)」）。
+在开放集合内部，再按是否需要混装或运行期擦除二选一：同质单类型调用（如通用矩阵运算）优先选静态泛型 **`<T: Notifier>`** 以保留编译期内联；确需把不同实现混装进同一列表（如 `&[&dyn Notifier]` 或 GUI 插件容器 `Vec<Box<dyn Widget>>`）时，再选动态分发 **`dyn Notifier`**（「新增操作」与「新增数据类型」的双向权衡详见附录「[从「数据 × 操作」矩阵看面向对象、函数式与 Rust 的取舍](/guide/appendix/comparisons/oop-and-fp/)」）。
 
 | 选型方案 | 适用前提 | 新增操作 | 新增数据类型/变体 | 内存与运行期成本 |
 | --- | --- | --- | --- | --- |
@@ -68,4 +68,4 @@ Email to ops@example.com: deploy finished
 POST https://hooks.internal/alert: deploy finished
 ```
 
-掌握了接收者三件套、`Option<T>`、关联类型、一揽子实现与静态单态化之后，下一章进入本篇收官——**[迭代器与闭包](/abstraction/iterators-and-closures/)**，剥开日常最高频的 `for` 循环与 `|x| ...` 闭包外壳，看这些基础机制如何在标准库中合流为零成本流水线。
+掌握了接收者三件套、`Option<T>`、关联类型、一揽子实现与静态单态化之后，下一章进入本篇收官——**[迭代器与闭包](/guide/abstraction/iterators-and-closures/)**，剥开日常最高频的 `for` 循环与 `|x| ...` 闭包外壳，看这些基础机制如何在标准库中合流为零成本流水线。

@@ -14,7 +14,7 @@ import variantNotType from '../../../../../../../examples/types/enum-option-matc
 import enumAdtLayout from '../../../../../../../examples/types/enum-option-match/src/bin/enum-adt-layout.rs?raw';
 import EnumTagPayload from '../../../../../../components/course/EnumTagPayload.astro';
 
-Up to this point, our only custom composite type has been [`struct`](/types/structs/), which bundles fields that exist **at the same time** (an account always has both a username and a creation timestamp).
+Up to this point, our only custom composite type has been [`struct`](/guide/types/structs/), which bundles fields that exist **at the same time** (an account always has both a username and a creation timestamp).
 
 Real systems regularly face the opposite shape: **a value occupies one of several mutually exclusive states at any given moment, and each state carries its own distinct data.** Consider an access-control role with three valid states:
 
@@ -61,7 +61,7 @@ Subclasses isolate per-role fields, yet misfire on two counts when modeling a fi
 2. **Fragmented subtypes require heap indirection**: `Guest`, `Member`, and `Admin` are separate classes of different sizes; storing them in one collection reduces elements to `Role` heap references and runtime downcasts rather than flat, fixed-width inline values.
 
 <Aside type="tip" title="Cross-language comparison">
-For how C `union`, C++ `std::variant`, Java `sealed class`, and TypeScript discriminated unions each trade off safety and layout, see [How different languages implement sum types](/appendix/comparisons/sum-types/) in the appendix.
+For how C `union`, C++ `std::variant`, Java `sealed class`, and TypeScript discriminated unions each trade off safety and layout, see [How different languages implement sum types](/guide/appendix/comparisons/sum-types/) in the appendix.
 </Aside>
 
 ## Product types, sum types, and algebraic data types
@@ -104,7 +104,7 @@ Going beyond integer constants, each variant can attach its own **payload** dire
 <small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/enum-basics.rs</code> (excerpt)</small>
 <Code code={enumBasics} lang="rust" anchor="role_def,role_use" />
 
-Notice how the three variant shapes mirror the three [`struct`](/types/structs/) forms one-for-one:
+Notice how the three variant shapes mirror the three [`struct`](/guide/types/structs/) forms one-for-one:
 
 1. **Unit-like variant (`Guest`)**: carries no payload; constructed as `Role::Guest`.
 2. **Tuple-like variant (`Member(u64)`)**: declares positional payload types in parentheses; constructed like a function call, `Role::Member(500)`.
@@ -147,7 +147,7 @@ error[E0573]: expected type, found variant `Role::Member`
 
 ## Discriminant tag and shared payload
 
-Packing `[r1, r2, r3]` into `[Role; 3]` raises an immediate physical question: [Arrays](/types/arrays/) require every element to occupy **the exact same compile-time byte width**, and a mutable `let mut r: Role` can be overwritten from `Guest` (0-byte payload) to `Admin` (16-byte payload) in place at runtime. Without heap-boxing variants, how do different payloads fit into identical slots?
+Packing `[r1, r2, r3]` into `[Role; 3]` raises an immediate physical question: [Arrays](/guide/types/arrays/) require every element to occupy **the exact same compile-time byte width**, and a mutable `let mut r: Role` can be overwritten from `Guest` (0-byte payload) to `Admin` (16-byte payload) in place at runtime. Without heap-boxing variants, how do different payloads fit into identical slots?
 
 Conceptually, a data-carrying enum lays out memory as a **discriminant tag plus a shared payload sized to its largest variant** (a tagged union). Measure `Direction`, `BadRole`, and `Role` on a 64-bit target:
 
@@ -168,10 +168,10 @@ Pair those measurements with the schematic above to keep physical structure and 
 2. **Discriminant tag + shared payload**: a discriminant records which variant is active (`0`, `1`, or `2`), while the 16-byte payload area (sized to the largest variant `Admin`, two `u64`s) is time-shared across variants: unused under `Guest`, half-used under `Member`, and filled under `Admin` (payload-free `Direction` needs only `1B`, whereas `Role` pads its 1-byte tag out to an 8-byte slot on this compiler to keep `u64` 8-byte aligned).
 3. **Default `repr(Rust)` leaves internal offsets unspecified**: without an explicit `#[repr(C)]` or `#[repr(u8)]` attribute, `rustc` chooses tag width, tag placement, and field offsets freely.
 
-Viewed through [The two sides of a type](/types/representation-and-constraints/), runtime memory retains only what cannot be known ahead of time (the active discriminant and payload bytes, with zero object header), while `Role`'s compile-time entry records how to interpret and drop those payload bytes under each tag.
+Viewed through [The two sides of a type](/guide/types/representation-and-constraints/), runtime memory retains only what cannot be known ahead of time (the active discriminant and payload bytes, with zero object header), while `Role`'s compile-time entry records how to interpret and drop those payload bytes under each tag.
 
 <Aside type="caution" title="Watch out for one oversized variant bloating every instance">
-Because the shared payload accommodates the **largest variant**, an enum with nine 8-byte variants and one rare 1,024-byte struct variant inflates every instance past a kilobyte. When reviewing lopsided enums, move the outlier payload onto the heap behind [`Box<T>`](/pointers/box-smart-pointer/) to shrink that variant back down to an 8-byte pointer.
+Because the shared payload accommodates the **largest variant**, an enum with nine 8-byte variants and one rare 1,024-byte struct variant inflates every instance past a kilobyte. When reviewing lopsided enums, move the outlier payload onto the heap behind [`Box<T>`](/guide/pointers/box-smart-pointer/) to shrink that variant back down to an 8-byte pointer.
 </Aside>
 
 Because the shared payload holds different layouts under different variants (or sits uninitialized under `Guest`), `rustc` forbids reading `r2.0` or `r3.security_key` directly. Checking the runtime tag and extracting payload fields safely in one atomic step is the job of pattern matching in the next section.

@@ -17,7 +17,7 @@ import sameLayout from '../../../../../../../examples/types/representation-and-r
 
 Coming from Java, C#, or Python, seeing an entire part devoted to "types" can look disproportionate: primitives like `int`, `float`, and `boolean` fit in a one-page table, and everything larger belongs to classes and objects.
 
-That assumption marks the first structural split between Rust and object-oriented runtimes. Rather than cataloging scalar bit widths here (available anytime in [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/)), these three sections map out how Rust organizes type metadata as a whole. Composite types such as `Vec<u8>` appear briefly as test subjects; later chapters in this part unpack them in full.
+That assumption marks the first structural split between Rust and object-oriented runtimes. Rather than cataloging scalar bit widths here (available anytime in [Scalars, tuples, and the unit type](/guide/appendix/basics/scalars-and-tuples/)), these three sections map out how Rust organizes type metadata as a whole. Composite types such as `Vec<u8>` appear briefly as test subjects; later chapters in this part unpack them in full.
 
 ## From "everything is an object" to "everything is a type"
 
@@ -38,7 +38,7 @@ And a Rust type carries far more than a C-style byte layout, yet nothing like a 
 
 Systems programmers coming from C often bring the opposite assumption: a type tells the compiler how many bytes to read and how to interpret the bit pattern.
 
-We can test that hypothesis directly. The standard-library function `std::mem::size_of::<T>()` returns how many stack bytes a value of type `T` occupies (the turbofish syntax `::<...>` passes a type argument to a function, covered in [Generics and monomorphization](/abstraction/generics-and-monomorphization/)). Run it across five types on a 64-bit target:
+We can test that hypothesis directly. The standard-library function `std::mem::size_of::<T>()` returns how many stack bytes a value of type `T` occupies (the turbofish syntax `::<...>` passes a type argument to a function, covered in [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/)). Run it across five types on a 64-bit target:
 
 <small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/type-sizes.rs</code></small>
 <Code code={sizes} lang="rust" />
@@ -54,7 +54,7 @@ Vec<u8>:   24 bytes
 
 Two pairs in that output have identical stack layouts:
 
-1. **`&i32` and `&mut i32`** each occupy 8 bytes storing the memory address of an `i32` on the stack (`&mut i32` is a **mutable reference** permitting writes to its target; its exclusivity rules are derived in [References and mutable references](/types/reference-constructors/)).
+1. **`&i32` and `&mut i32`** each occupy 8 bytes storing the memory address of an `i32` on the stack (`&mut i32` is a **mutable reference** permitting writes to its target; its exclusivity rules are derived in [References and mutable references](/guide/types/reference-constructors/)).
 2. **`String` and `Vec<u8>`** (a growable byte vector) each occupy 24 stack bytes (`ptr`, `len`, and `cap`) pointing to contiguous bytes on the heap.
 
 <TypeMemoryLayoutDiagram />
@@ -93,13 +93,13 @@ In source code, `: i32`, `: &i32`, `: &mut i32`, and `: String` look like brief 
 | **1. Physical representation** | How are the bytes **laid out** in memory? | 1. **Size and alignment**: byte width (4 bytes for `i32`, 24 bytes for `String`) and whether size is known at compile time (`Sized`).<br/>2. **Bit interpretation**: whether those bytes represent a signed integer, a memory address, or a multi-word control header. |
 | **2. Behavioral and safety constraints** | What operations are **allowed**, and who owns cleanup? | 1. **Callable behavior**: inherent methods and implemented traits.<br/>2. **Ownership and drop duty**: does `=` copy (`Copy`) or move? Does scope exit run `Drop` to free heap memory?<br/>3. **Access permissions and invariants**: shared read (`&T`) or exclusive write (`&mut T`)? Must contents satisfy an invariant such as valid UTF-8?<br/>4. **Valid span (lifetime)**: over which code region do any contained references remain valid? |
 
-Placing this **compile-time type table** alongside the **compile-time state table** from [Declarations and bindings](/memory/bindings/) shows how the compiler checks code in practice:
+Placing this **compile-time type table** alongside the **compile-time state table** from [Declarations and bindings](/guide/memory/bindings/) shows how the compiler checks code in practice:
 
 <CompilerTypeTableDiagram />
 
 Walk through three consequences visible in the diagram:
 
-1. **Every reference entry is bound to a concrete valid span**: there is no span-free `&i32` floating in the compiler's type table. <span class="rr-keypoint">Although outer `r1` and inner `r2` are both written `&i32` in source code, their valid spans differ, making them two separate concrete types in the compile-time type table.</span> Assigning a longer outer reference into a shorter inner slot is safe, whereas assigning shorter-lived `r2` into outer `r1` fails span verification immediately (matching [Dangling references](/memory/lifetimes/)).
+1. **Every reference entry is bound to a concrete valid span**: there is no span-free `&i32` floating in the compiler's type table. <span class="rr-keypoint">Although outer `r1` and inner `r2` are both written `&i32` in source code, their valid spans differ, making them two separate concrete types in the compile-time type table.</span> Assigning a longer outer reference into a shorter inner slot is safe, whereas assigning shorter-lived `r2` into outer `r1` fails span verification immediately (matching [Dangling references](/guide/memory/lifetimes/)).
 2. **`&i32` and `&mut i32` carry opposite constraint columns**: both record an 8-byte address under representation, yet `&i32` records `Copy: yes` while `&mut i32` records `Copy: no`. When compiling `let m2 = m1;`, `rustc` looks up `m1`'s entry in the **type table**, reads `Copy: no`, and updates `m1` to **moved-from** in the **state table**.
 3. **`String` and `Vec<u8>` are likewise distinct entries**: both record a 24-byte header, while `String`'s constraint column additionally enforces valid UTF-8, gating every constructor and mutation method.
 
@@ -115,7 +115,7 @@ Comparing where Python, Java, C, and Rust keep that metadata exposes the physica
 
 <TypeErasureDiagram />
 
-For a side-by-side comparison across five languages, see [From "everything is an object" to "everything is a type"](/appendix/comparisons/objects-to-types/) in the appendix; for how Rust unbundles the roles traditionally merged into `class`, see [Object-oriented ergonomics without class](/appendix/comparisons/oop/).
+For a side-by-side comparison across five languages, see [From "everything is an object" to "everything is a type"](/guide/appendix/comparisons/objects-to-types/) in the appendix; for how Rust unbundles the roles traditionally merged into `class`, see [Object-oriented ergonomics without class](/guide/appendix/comparisons/oop/).
 
 <Aside type="note" title="When does type metadata survive until runtime?">
 Compile-time type erasure is Rust's default path. Metadata stays around at runtime only when a fact genuinely cannot be known until execution—such as the element count of a dynamically sized slice `&[T]` or the concrete method table behind a polymorphic `dyn Trait`. Even then, Rust attaches that single missing word (`len` or a `vtable` pointer) to the pointer rather than adding a header to the target data.

@@ -12,7 +12,7 @@ import tuplesAndUnit from '../../../../../../../examples/types/structs/src/bin/t
 import fnAndUnit from '../../../../../../../examples/types/structs/src/bin/fn-and-unit.rs?raw';
 import exprBlocks from '../../../../../../../examples/types/structs/src/bin/expr-blocks.rs?raw';
 
-前两章拆解的[数组](/types/arrays/) `[T; N]` 与 `Vec<T>` 都要求所有元素属于同一种类型。在进入自定义结构体（`struct`）之前，本节依次立稳组织日常代码的四块基础构件：打包不同类型数据的**元组**、取代 `void` 的 0 字节**单元类型 `()`**、**函数签名与分号返回规则**，以及能直接求值的**代码块与控制流表达式**。
+前两章拆解的[数组](/guide/types/arrays/) `[T; N]` 与 `Vec<T>` 都要求所有元素属于同一种类型。在进入自定义结构体（`struct`）之前，本节依次立稳组织日常代码的四块基础构件：打包不同类型数据的**元组**、取代 `void` 的 0 字节**单元类型 `()`**、**函数签名与分号返回规则**，以及能直接求值的**代码块与控制流表达式**。
 
 ## 元组：打包不同类型的值
 
@@ -142,7 +142,7 @@ error[E0308]: `if` and `else` have incompatible types
 
 - **`loop`（无限循环）可交出计算值**：循环持续运行直至遇到 `break`；写成 `break 表达式;`（如 `break count * 100;`）可在退出循环的同时，将该值作为整个 `loop { ... }` 表达式的结果赋给 `code`；
 - **`while`（条件循环）固定产出 `()`**：若初始条件即为 `false`，循环体一次也不会执行，编译器无法保证拿到结果值，因此 `while` 表达式的类型固定为 `()`；
-- 遍历集合的 `for` 循环求值类型同样固定为 `()`，其背后的迭代器协议将在[`for` 循环与迭代器](/abstraction/for-and-iterators/)中拆解。
+- 遍历集合的 `for` 循环求值类型同样固定为 `()`，其背后的迭代器协议将在[`for` 循环与迭代器](/guide/abstraction/for-and-iterators/)中拆解。
 
 运行完整的 `expr-blocks.rs`，核对三类表达式的求值结果：
 

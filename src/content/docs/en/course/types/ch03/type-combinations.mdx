@@ -20,7 +20,7 @@ Those signatures are not isolated syntax quirks to memorize one by one. **Other 
 
 ## Pre-packaged bundles vs. orthogonal building blocks
 
-Return to the trade-offs in [The hard triangle](/memory/hard-triangle/). Writing `ArrayList` or an object reference in Java or Python quietly locks in four runtime choices at once:
+Return to the trade-offs in [The hard triangle](/guide/memory/hard-triangle/). Writing `ArrayList` or an object reference in Java or Python quietly locks in four runtime choices at once:
 
 1. **Where data lives**: allocated on the heap by default.
 2. **Who reclaims it**: tracked by a runtime garbage collector.
@@ -47,7 +47,7 @@ Follow the rule from the previous section: **the outermost constructor determine
 
 <PeelOnionDiagram />
 
-Now verify two-layer nesting and stack byte widths in runnable code. Focus on the signature layers rather than the slice and `Option` methods unpacked later: `fn first_item(nums: &[i32]) -> Option<&i32>` takes `nums` and returns a read-only reference to the first element wrapped in `Option` (`None` if the slice is empty), while `{:?}` prints debug output (covered in [How to print variables](/appendix/basics/printing/)):
+Now verify two-layer nesting and stack byte widths in runnable code. Focus on the signature layers rather than the slice and `Option` methods unpacked later: `fn first_item(nums: &[i32]) -> Option<&i32>` takes `nums` and returns a read-only reference to the first element wrapped in `Option` (`None` if the slice is empty), while `{:?}` prints debug output (covered in [How to print variables](/guide/appendix/basics/printing/)):
 
 <small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/peel-onion.rs</code></small>
 <Code code={peelOnion} lang="rust" />
@@ -69,7 +69,7 @@ Peel both the parameter and return type of `first_item` from the outside in:
    - **Layer 1 (outermost `Option<...>`)**: ordinary Rust references are never null; because an empty slice has no first element, wrapping the return type in `Option` forces callers to handle both `Some(...)` and `None`.
    - **Layer 2 (inner `&i32`)**: when present, `Some` carries an 8-byte shared reference into the caller's slice without copying the underlying array.
 
-Check the last two byte counts in the output as well—both demonstrate the outermost constructor rewriting physical representation: `&i32` to a fixed-size integer occupies 8 bytes, whereas `&[i32]` to an unsized slice widens to **16 bytes** (derived in [Slices and fat pointers](/types/slices/)); conversely, wrapping an 8-byte `&i32` inside `Option<&i32>` adds zero extra bytes and stays **8 bytes** (derived in [Eliminating null: Option\<T\> and niche optimization](/types/option-and-null/)).
+Check the last two byte counts in the output as well—both demonstrate the outermost constructor rewriting physical representation: `&i32` to a fixed-size integer occupies 8 bytes, whereas `&[i32]` to an unsized slice widens to **16 bytes** (derived in [Slices and fat pointers](/guide/types/slices/)); conversely, wrapping an 8-byte `&i32` inside `Option<&i32>` adds zero extra bytes and stays **8 bytes** (derived in [Eliminating null: Option\<T\> and niche optimization](/guide/types/option-and-null/)).
 
 ## Language built-ins vs. standard-library constructors
 
@@ -84,14 +84,14 @@ Only a small set of foundational constructors are **built into the language** an
 - **Array and slice constructors**: `[T; N]`, `[T]` (along with the string slice `str`)
 - **Tuple constructors**: `(T1, T2, ...)` and the unit type `()`
 
-Everyday workhorses such as `Vec<T>`, `String`, `Option<T>`, `Result<T, E>`, and `Box<T>` are not language keywords at all. They are ordinary `struct` and `enum` types defined in the standard library and imported automatically via `std::prelude` so you need not write `std::vec::Vec` by hand (see [Modules, visibility (pub), and the prelude](/appendix/basics/modules/) and [Rust's three design trade-offs](/appendix/comparisons/design-philosophy/) in the appendix).
+Everyday workhorses such as `Vec<T>`, `String`, `Option<T>`, `Result<T, E>`, and `Box<T>` are not language keywords at all. They are ordinary `struct` and `enum` types defined in the standard library and imported automatically via `std::prelude` so you need not write `std::vec::Vec` by hand (see [Modules, visibility (pub), and the prelude](/guide/appendix/basics/modules/) and [Rust's three design trade-offs](/guide/appendix/comparisons/design-philosophy/) in the appendix).
 
 ## Chapter wrap-up: three lenses for reading any Rust signature
 
 Across the three sections of this chapter, reading a Rust type shifts from memorizing surface punctuation to checking three underlying mechanisms:
 
-1. **From raw byte layouts to the compile-time type table ([The two sides of a type](/types/representation-and-constraints/))**: Rust has neither `class` definitions nor runtime object headers. Every concrete type maps to an entry in the compiler's type table pairing physical representation with safety constraints; `rustc` checks ownership, borrowing, and invariants against that table and erases it before emitting machine code.
-2. **From "type modifiers" to parameterized constructors ([Type constructors](/types/type-constructors/))**: `T`, `&T`, and `&mut T` are distinct types; even two local `: &String` bindings become separate concrete types when the compiler fills in different unnamed valid spans (needing no `'a` name unless tied across multiple positions). Stack size, `Copy`, and drop duty are always set by the **outermost constructor**.
+1. **From raw byte layouts to the compile-time type table ([The two sides of a type](/guide/types/representation-and-constraints/))**: Rust has neither `class` definitions nor runtime object headers. Every concrete type maps to an entry in the compiler's type table pairing physical representation with safety constraints; `rustc` checks ownership, borrowing, and invariants against that table and erases it before emitting machine code.
+2. **From "type modifiers" to parameterized constructors ([Type constructors](/guide/types/type-constructors/))**: `T`, `&T`, and `&mut T` are distinct types; even two local `: &String` bindings become separate concrete types when the compiler fills in different unnamed valid spans (needing no `'a` name unless tied across multiple positions). Stack size, `Copy`, and drop duty are always set by the **outermost constructor**.
 3. **From memorizing combinations to peeling orthogonal parts (this section)**: instead of bundling heap allocation, GC, mutability, and nullability into every value, Rust composes a small set of built-in constructors (`&T`, `[T; N]`, `[T]`, tuples) with standard-library generic types (`Vec<T>`, `Option<T>`, `Result<T, E>`, `Box<T>`). Peel any nested signature **from the outside in**, and the outer layer immediately settles stack size, copy versus move, and cleanup responsibility.
 
 <Aside type="note" title="Terminology going forward: concrete types and distinct types">
@@ -136,6 +136,6 @@ Work through three diagnostic checks using the rules from this chapter:
 
 </details>
 
-With these three lenses in place, the next chapter enters [References and data containers](/types/references-and-slices/) to unpack the memory layouts and safety boundaries of `&T` and `&mut T`, arrays, slices, `Vec<T>`, strings, and `HashMap<K, V>`, before [Functions and structs](/types/custom-types/) and [Enums, pattern matching, and error modeling](/types/enums-and-matching/) show how to define custom constructors and open up `Option<T>` and `Result<T, E>`.
+With these three lenses in place, the next chapter enters [References and data containers](/guide/types/references-and-slices/) to unpack the memory layouts and safety boundaries of `&T` and `&mut T`, arrays, slices, `Vec<T>`, strings, and `HashMap<K, V>`, before [Functions and structs](/guide/types/custom-types/) and [Enums, pattern matching, and error modeling](/guide/types/enums-and-matching/) show how to define custom constructors and open up `Option<T>` and `Result<T, E>`.
 
-[Next chapter: References and data containers →](/types/references-and-slices/)
+[Next chapter: References and data containers →](/guide/types/references-and-slices/)

@@ -11,12 +11,12 @@ import { Code } from '@astrojs/starlight/components';
 import roleSumType from '../../../../../../examples/appendix/sum-types/src/bin/role-sum-type.rs?raw';
 
 :::note[关联章节]
-关联章节：[从常量枚举到代数数据类型（ADT）](/types/enums-and-adt/)。阅读时机：读完第 6 章第 1 节后随时可读。是否必读：否（按需选读）。示例均在 `examples/appendix/sum-types/`，数字为 64 位平台实测输出。
+关联章节：[从常量枚举到代数数据类型（ADT）](/guide/types/enums-and-adt/)。阅读时机：读完第 6 章第 1 节后随时可读。是否必读：否（按需选读）。示例均在 `examples/appendix/sum-types/`，数字为 64 位平台实测输出。
 :::
 
 ## 你带着什么问题来
 
-在[从常量枚举到代数数据类型（ADT）](/types/enums-and-adt/)一节中，我们确立了一个顶层概念：**只要你在表达「一个类型存在几种互斥的合法可能性（或关系），且每种可能性携带各自的数据」，你就是在构建和类型（Sum Type）**。
+在[从常量枚举到代数数据类型（ADT）](/guide/types/enums-and-adt/)一节中，我们确立了一个顶层概念：**只要你在表达「一个类型存在几种互斥的合法可能性（或关系），且每种可能性携带各自的数据」，你就是在构建和类型（Sum Type）**。
 
 无论是面向对象（OOP）语言里的「父类 + 子类（`subclass`）」，还是 C 语言里的「`enum` + `union`」，抑或是 Rust 里的 `enum`，它们都在尝试解决同一个数据建模问题。
 

@@ -40,7 +40,7 @@ Three syntax rules cover everyday array usage:
 
 In Java or C#, you can size an array from a runtime variable (`int n = readInput(); new int[n];`). Try writing `[0; n]` with a runtime variable in Rust, and compilation fails—**the length `N` in `[T; N]` must be a compile-time constant** (sequences sized or grown at runtime belong to slices `&[T]` and vectors `Vec<T>` in the next two sections).
 
-The last output line above (`size of [i32; 4]: 16 bytes`) shows what that constraint buys. Four 4-byte `i32` values total `4 × 4 = 16` bytes, matching the information-conservation principle from [The two sides of a type](/types/representation-and-constraints/):
+The last output line above (`size of [i32; 4]: 16 bytes`) shows what that constraint buys. Four 4-byte `i32` values total `4 × 4 = 16` bytes, matching the information-conservation principle from [The two sides of a type](/guide/types/representation-and-constraints/):
 
 - **Java's `new int[4]` lives on the heap**: because `int[]` erases length from the static type to accept any runtime count, the heap object carries a **12-byte object header plus a 4-byte `length` field** alongside the 16 element bytes (plus a reference on the stack), and `a.length` reads memory at runtime.
 - **Rust's `[i32; 4]` sits inline right where it is declared**: exactly **16 bytes** on the stack—no heap allocation, no pointer indirection, and zero runtime bytes spent storing `4`.

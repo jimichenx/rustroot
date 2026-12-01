@@ -41,7 +41,7 @@ error[E0277]: the size for values of type `[i32]` cannot be known at compilation
 That diagnostic exposes the conflict between `[i32]` and stack-frame layout:
 
 1. **The slice type `[T]`**: in Rust's type system, the **slice type** proper is bare **`[T]`** without `&` (`[-]` applied to `i32` yields `[i32]`). It represents any contiguous sequence of `T` elements in memory, recording element layout and alignment while leaving the element count open.
-2. **Dynamically sized types (DSTs)**: as established in [The stack and the heap](/memory/stack-and-heap/), every local variable and parameter slot in a stack frame requires a byte size known at compile time. With `; N` erased, `[i32]` could span 12 bytes or 4,000 bytes, so `rustc` cannot size `arr`'s stack slot. Types whose byte width is unknown at compile time are **dynamically sized types (DSTs)** (reported in diagnostics as not implementing `Sized`) and cannot sit directly on the stack by value.
+2. **Dynamically sized types (DSTs)**: as established in [The stack and the heap](/guide/memory/stack-and-heap/), every local variable and parameter slot in a stack frame requires a byte size known at compile time. With `; N` erased, `[i32]` could span 12 bytes or 4,000 bytes, so `rustc` cannot size `arr`'s stack slot. Types whose byte width is unknown at compile time are **dynamically sized types (DSTs)** (reported in diagnostics as not implementing `Sized`) and cannot sit directly on the stack by value.
 
 Because bare `[i32]` has no fixed byte width—and summing elements never required copying the whole array anyway—we wrap it in an outer reference constructor `&` (or `&mut`), forming a **slice reference `&[i32]`** (or `&mut [i32]`, often called a **slice** in everyday shorthand). No matter how long the target sequence is, the reference variable itself occupies a fixed width on the stack.
 
@@ -51,7 +51,7 @@ Wrapping `[i32]` in `&` gives the stack slot a fixed width, only to expose the n
 
 In the previous section, `&[i32; 4]` stored a single eight-byte starting address `ptr` on the stack because length `4` lived in the compile-time type. Now `&[i32]` has erased that compile-time length, while stack arrays `a4` and `a3` lay out raw elements inline with no runtime length header. If `&[i32]` stored only a bare starting address, `sum` would know where to start reading and have no idea where the sequence ends.
 
-By conservation of information ([The two sides of a type](/types/representation-and-constraints/)), the element count erased at compile time must live somewhere at runtime. Only three candidates exist:
+By conservation of information ([The two sides of a type](/guide/types/representation-and-constraints/)), the element count erased at compile time must live somewhere at runtime. Only three candidates exist:
 
 1. **Pass a separate `len: usize` argument alongside the address** (the C approach): splitting address and length into independent variables lets a caller pass `len = 4` for an `[i32; 3]`, silently reading out-of-bounds memory.
 2. **Put a runtime length header back onto the underlying array** (the Java approach): beyond taxing every fixed-size array with header bytes, a header on `a4` can record only the whole array's length (`4`)—it still cannot represent a two-element subrange borrowed out of the middle.
@@ -75,7 +75,7 @@ Those two byte counts contrast Rust's two pointer widths (on 64-bit platforms, a
 
 <FatPointerCompare />
 
-Keep model vs. ABI guarantees clear: `(ptr, len)` illustrates the two words carried by a slice fat pointer (4 and 8 bytes on 32-bit targets), while Rust does not guarantee internal field order as a stable ABI; moreover, fat pointers to other DSTs carry different second words—a reference to `dyn Trait` stores a vtable pointer rather than an element length (unpacked in [dyn Trait and vtables](/abstraction/dyn-trait-and-vtable/)).
+Keep model vs. ABI guarantees clear: `(ptr, len)` illustrates the two words carried by a slice fat pointer (4 and 8 bytes on 32-bit targets), while Rust does not guarantee internal field order as a stable ABI; moreover, fat pointers to other DSTs carry different second words—a reference to `dyn Trait` stores a vtable pointer rather than an element length (unpacked in [dyn Trait and vtables](/guide/abstraction/dyn-trait-and-vtable/)).
 
 <span class="rr-keypoint">Applied to `[T]`, the `&` constructor restores the length erased at compile time inside a 16-byte fat pointer at runtime.</span> Pairing address and length inside a single value eliminates C-style length mismatches while keeping the underlying elements free of header overhead.
 
@@ -125,7 +125,7 @@ from Vec[..2]:  300
 The exact same `sum(slice: &[i32])` accepts stack arrays (`&stack_arr`), heap vectors (`&heap_vec`), and subranges of either. **Whenever a function only reads or mutates a contiguous sequence in place, write its parameter as `&[T]` or `&mut [T]`—never `&[T; N]` or `&Vec<T>`.**
 
 <Aside type="note" title="Why do &[i32; 4] and &Vec<i32> coerce to &[i32] automatically?">
-Passing `&stack_arr` (`&[i32; 4]`) or `&heap_vec` (`&Vec<i32>`) to a `&[i32]` parameter relies on two compile-time coercions: `&[T; N]` converts via built-in **unsize coercion** (supplying `N` as the fat pointer's `len`), while `&Vec<T>` converts via **`Deref` coercion** through the standard library's `Deref` trait (extracting the heap buffer's `ptr` and `len`), derived in full in [Deref coercion, method resolution, and API boundaries](/pointers/deref-coercion/).
+Passing `&stack_arr` (`&[i32; 4]`) or `&heap_vec` (`&Vec<i32>`) to a `&[i32]` parameter relies on two compile-time coercions: `&[T; N]` converts via built-in **unsize coercion** (supplying `N` as the fat pointer's `len`), while `&Vec<T>` converts via **`Deref` coercion** through the standard library's `Deref` trait (extracting the heap buffer's `ptr` and `len`), derived in full in [Deref coercion, method resolution, and API boundaries](/guide/pointers/deref-coercion/).
 </Aside>
 
 The standard library concentrates shared sequence algorithms on the primitive `[T]` type itself:
@@ -145,7 +145,7 @@ Two rules unlock most of the [`slice` (`[T]`) documentation](https://doc.rust-la
 2. **Read the receiver for access permissions, not allocation guarantees**: methods taking `&self` (`len`, `is_empty`, `contains`) require only `&[T]`; methods taking `&mut self` (`reverse`, `sort_unstable`, `sort`) require `&mut [T]` and reorder elements in place rather than returning a new container. Note that **`&mut self` declares mutable access, not zero heap allocation**—`reverse` and `sort_unstable` allocate nothing, whereas stable `sort` may allocate a scratch buffer on the heap.
 
 <Aside type="note" title="Sharing methods across containers without class inheritance">
-Object-oriented standard libraries typically share collection methods through class hierarchies (leaving Java's primitive `int[]` outside `Collection` and splitting sorting across `Arrays.sort` and `Collections.sort`). Rust decouples storage ownership (`[T; N]`, `Vec<T>`) from contiguous sequence operations (`[T]`): implement an algorithm once on `[T]`, and every contiguous carrier (down to a mutable subslice `&mut nums[1..4]`) inherits it with zero vtable dispatch (see [Object-oriented ergonomics without class](/appendix/comparisons/oop/)).
+Object-oriented standard libraries typically share collection methods through class hierarchies (leaving Java's primitive `int[]` outside `Collection` and splitting sorting across `Arrays.sort` and `Collections.sort`). Rust decouples storage ownership (`[T; N]`, `Vec<T>`) from contiguous sequence operations (`[T]`): implement an algorithm once on `[T]`, and every contiguous carrier (down to a mutable subslice `&mut nums[1..4]`) inherits it with zero vtable dispatch (see [Object-oriented ergonomics without class](/guide/appendix/comparisons/oop/)).
 </Aside>
 
 ## Summary and quick check

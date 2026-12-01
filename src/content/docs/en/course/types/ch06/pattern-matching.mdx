@@ -40,7 +40,7 @@ Running `match-role.rs` prints `quotas: 10, 600, 11999`. Two syntax rules govern
 
 On top of that syntax, `rustc` enforces two static checks:
 
-1. **All arms must yield the same type**: like `if / else` in [Tuples, functions, and expressions](/types/functions-and-expressions/), `match` is an expression whose arms must agree on one return type (`u64` above, or `E0308` otherwise).
+1. **All arms must yield the same type**: like `if / else` in [Tuples, functions, and expressions](/guide/types/functions-and-expressions/), `match` is an expression whose arms must agree on one return type (`u64` above, or `E0308` otherwise).
 2. **Exhaustiveness checking (`E0004`)**: `match` must cover **every inhabited value** of the scrutinee type. Commenting out line 12 (`Role::Admin`) fails immediately:
 
 <small class="code-source">Compiler output (after commenting out line 12 in match-role.rs)</small>
@@ -63,10 +63,10 @@ A catch-all `_` arm silences future `E0004` compiler reminders—a newly added `
 ## From `let` destructuring to `if let` and `let else`
 
 <Aside type="note" title="Patterns work far beyond enum and match">
-Pattern matching is Rust's universal destructuring syntax: alongside `enum` and `match`, the exact same patterns unpack tuples, structs, slices, and literal ranges inside ordinary `let` bindings, function parameters (`fn move_to((x, y): (i32, i32))`), and `for` loop headers (see [Pattern matching reference](/appendix/basics/pattern-matching/) and [The expression problem: OOP, FP, and Rust](/appendix/comparisons/oop-and-fp/)).
+Pattern matching is Rust's universal destructuring syntax: alongside `enum` and `match`, the exact same patterns unpack tuples, structs, slices, and literal ranges inside ordinary `let` bindings, function parameters (`fn move_to((x, y): (i32, i32))`), and `for` loop headers (see [Pattern matching reference](/guide/appendix/basics/pattern-matching/) and [The expression problem: OOP, FP, and Rust](/guide/appendix/comparisons/oop-and-fp/)).
 </Aside>
 
-Every `let` statement already has the grammar `let pattern = expression;` (`let x = 5;` in [Declarations and bindings](/memory/bindings/) is an identifier pattern catching the whole value), which lets a single `let` unpack tuples and structs directly.
+Every `let` statement already has the grammar `let pattern = expression;` (`let x = 5;` in [Declarations and bindings](/guide/memory/bindings/) is an identifier pattern catching the whole value), which lets a single `let` unpack tuples and structs directly.
 
 If a block of code **only cares about `Role::Member`**, can you skip `match` and write a bare `let Role::Member(points) = role;`?
 
@@ -151,7 +151,7 @@ error[E0382]: borrow of partially moved value: `task`
 Trace the two rules across the four `match` blocks above:
 
 1. **Matching a reference pushes borrows into bindings automatically (match ergonomics)**: the first two `match` expressions inspect `&Task` and `&mut Task` while writing value-shaped `Task::Run(name)` patterns—`rustc` looks through the outer reference and binds `name` as `&String` or `&mut String`.
-2. **Matching by value only moves when a variable binding is created**: the third `match task` inspects `task` by value using wildcard `Task::Run(_)`, binding nothing and leaving `task` completely intact (note that `_name` with a leading underscore *is* still a real variable binding and moves ownership; only bare `_` skips binding—see [Pattern matching reference](/appendix/basics/pattern-matching/)). Only the fourth `match task` with `Task::Run(name)` moves the `String` into `name` (`E0382` on subsequent use of `task`).
+2. **Matching by value only moves when a variable binding is created**: the third `match task` inspects `task` by value using wildcard `Task::Run(_)`, binding nothing and leaving `task` completely intact (note that `_name` with a leading underscore *is* still a real variable binding and moves ownership; only bare `_` skips binding—see [Pattern matching reference](/guide/appendix/basics/pattern-matching/)). Only the fourth `match task` with `Task::Run(name)` moves the `String` into `name` (`E0382` on subsequent use of `task`).
 
 For a binding pattern `Task::Run(name)`, the three scrutinee forms parallel method receivers directly:
 

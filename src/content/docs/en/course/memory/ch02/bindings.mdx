@@ -38,7 +38,7 @@ In most mainstream languages, `let n = 7;` is called defining a variable. Undern
 Why do official Rust documentation and compiler diagnostics refer to `let` as establishing a **variable binding**, and why choose the keyword `let` (as in mathematical notation, "let `n = 7`") rather than `var`? Two concrete facts drive both choices:
 
 - **Immutable by default**: the word `var` (variable) implies a value expected to vary, whereas relationships created with `let` in Rust cannot be modified unless marked explicitly as `let mut`.
-- **Separating the name from the underlying stack slot and value**: in many languages, a local variable name stays tied to the same piece of storage throughout its scope. In Rust, ownership transfers can **move** a variable's resource into another variable (invalidating the original), and repeating `let` with the same name can rebind that name to a separate stack slot (covered in [Shadowing and scope](/memory/shadowing/)). Reading `let n = 7;` precisely as "declare a stack slot and **bind** the name `n` to its value" keeps names and values distinct when tracing moves and shadowing later.
+- **Separating the name from the underlying stack slot and value**: in many languages, a local variable name stays tied to the same piece of storage throughout its scope. In Rust, ownership transfers can **move** a variable's resource into another variable (invalidating the original), and repeating `let` with the same name can rebind that name to a separate stack slot (covered in [Shadowing and scope](/guide/memory/shadowing/)). Reading `let n = 7;` precisely as "declare a stack slot and **bind** the name `n` to its value" keeps names and values distinct when tracing moves and shadowing later.
 
 ### Type annotations, type inference, and printing to the terminal
 
@@ -46,9 +46,9 @@ Look at the other three pieces of foundational syntax in `binding.rs`:
 
 - **Type annotations and primitive type names**: `let count: i32 = 7;` writes `: i32` after the variable name to state the type explicitly. Rust names integer types by combining `i` (signed) or `u` (unsigned) with bit width—`i32` occupies 4 bytes, `u64` occupies 8 bytes, and `usize` matches the target pointer width for indexing; floating-point types are `f32` and `f64`, and booleans use `bool`.
 - **Type inference**: `let n = 7;` omits `: i32`, leaving the compiler to infer the type from the literal on the right (unannotated integer literals default to `i32`, and floating-point literals default to `f64`).
-- **Terminal printing with `println!`**: the double-quoted string is a format string; `"{n} {count}"` reads same-named variables directly inside braces, equivalent to positional placeholders `println!("{} {}", n, count);`. The trailing `!` marks a macro invocation. For now, hold on to one rule: **`println!` borrows variables internally to read their contents—it never takes ownership or moves a variable** (see [How to print variables](/appendix/basics/printing/) in the appendix for additional format specifiers).
+- **Terminal printing with `println!`**: the double-quoted string is a format string; `"{n} {count}"` reads same-named variables directly inside braces, equivalent to positional placeholders `println!("{} {}", n, count);`. The trailing `!` marks a macro invocation. For now, hold on to one rule: **`println!` borrows variables internally to read their contents—it never takes ownership or moves a variable** (see [How to print variables](/guide/appendix/basics/printing/) in the appendix for additional format specifiers).
 
-Keep one compile-time fact straight as well: **omitting a type annotation never means untyped or dynamically typed.** Before emitting machine instructions, the compiler must know the exact stack byte size of every local variable and whether it carries heap cleanup responsibility at scope exit. Even with `: i32` omitted, `n` is statically fixed as `i32` at compile time (see [Scalars, tuples, and the unit type](/appendix/basics/scalars-and-tuples/) for the full set of built-in primitives).
+Keep one compile-time fact straight as well: **omitting a type annotation never means untyped or dynamically typed.** Before emitting machine instructions, the compiler must know the exact stack byte size of every local variable and whether it carries heap cleanup responsibility at scope exit. Even with `: i32` omitted, `n` is statically fixed as `i32` at compile time (see [Scalars, tuples, and the unit type](/guide/appendix/basics/scalars-and-tuples/) for the full set of built-in primitives).
 
 ## Why the same `=` splits into copy and move
 
@@ -72,7 +72,7 @@ Keep the code structure identical and replace the integer with a `String` managi
 <small class="code-source">Source: <code>examples/memory/variables/src/bin/init-move.rs</code></small>
 <Code code={move} lang="rust" />
 
-Inspect line 3 first: `String::from("hello")` uses `::` to call an associated function on `String` (similar to a static factory method in other languages), allocating a heap character buffer for `"hello"` and storing the three-word control header (heap pointer `ptr`, length `len`, capacity `cap`—24 bytes on a 64-bit target) in the stack variable `s`. Notice why we did not write `let s = "hello";`: a bare double-quoted literal `"hello"` points into the executable's read-only data segment and involves neither heap allocation nor deallocation (unpacked later in [Strings](/types/strings/)). Observing how heap cleanup responsibility changes hands requires `String`.
+Inspect line 3 first: `String::from("hello")` uses `::` to call an associated function on `String` (similar to a static factory method in other languages), allocating a heap character buffer for `"hello"` and storing the three-word control header (heap pointer `ptr`, length `len`, capacity `cap`—24 bytes on a 64-bit target) in the stack variable `s`. Notice why we did not write `let s = "hello";`: a bare double-quoted literal `"hello"` points into the executable's read-only data segment and involves neither heap allocation nor deallocation (unpacked later in [Strings](/guide/types/strings/)). Observing how heap cleanup responsibility changes hands requires `String`.
 
 Uncomment `// println!("{s}");` and run the code. The compiler rejects the program and prints a structured diagnostic:
 
@@ -94,7 +94,7 @@ help: consider cloning the value if the performance cost is acceptable
   |              ++++++++
 ```
 
-This is the first `rustc` diagnostic in this guide. Rather than memorizing error code `E0382`, read a Rust diagnostic by following the dashes (`-`) and carets (`^`) underneath the source lines—these three annotations replay the exact **compile-time state table** established in [Copy and move](/memory/minimal-model/):
+This is the first `rustc` diagnostic in this guide. Rather than memorizing error code `E0382`, read a Rust diagnostic by following the dashes (`-`) and carets (`^`) underneath the source lines—these three annotations replay the exact **compile-time state table** established in [Copy and move](/guide/memory/minimal-model/):
 
 1. **The static criterion (line 3 annotation)**: `s` has type `String`, which does not implement the `Copy` trait (a trait declares the operations a type supports). Inside the real Rust compiler, the single rule separating copy from move is **whether a type implements `Copy`**: scalars such as `i32` and `bool` implement `Copy` and follow copy semantics, whereas `String` does not implement `Copy` and follows move semantics.
 2. **Transferring responsibility (line 4 `value moved here`)**: executing `let t = s;` copies only the 24-byte control header bitwise from `s` into `t` at runtime (`s`'s stack slot remains in the current stack frame, and code generation can often elide even that stack copy). Inside the compile-time state table, cleanup responsibility for the heap buffer transfers to `t`, and `s` is marked **invalid** (moved-from).
@@ -115,7 +115,7 @@ Both `s` and `t` in Java hold references to a heap object reclaimed by the runti
 
 ### 3. Using data without transferring responsibility: borrowing
 
-When a new variable only needs to read `"hello"` inside `s` without taking over cleanup responsibility, create a [reference](/memory/references/):
+When a new variable only needs to read `"hello"` inside `s` without taking over cleanup responsibility, create a [reference](/guide/memory/references/):
 
 <small class="code-source">Source: <code>examples/memory/variables/src/bin/init-reference.rs</code></small>
 <Code code={reference} lang="rust" />

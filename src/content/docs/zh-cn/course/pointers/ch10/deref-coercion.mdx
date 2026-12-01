@@ -105,7 +105,7 @@ greet(step2);
    - **函数返回值位置**：函数签名写着 `-> &str`，函数体返回 `&self.inner_string`；
    - **结构体字段初始化位置**：字段类型明确定义为 `&'a str`。
 2. **场景 B：点号 `.` 方法调用与字段访问（调用点自动解引用，Autoderef）**
-   回想我们在[第 5 章 5.3 节](/types/methods/)学过的方法接收者自动调整规则：当你写下 `receiver.method()` 时，哪怕没有函数实参那样的目标类型提示，编译器也会自动启动**方法解析搜索链**：
+   回想我们在[第 5 章 5.3 节](/guide/types/methods/)学过的方法接收者自动调整规则：当你写下 `receiver.method()` 时，哪怕没有函数实参那样的目标类型提示，编译器也会自动启动**方法解析搜索链**：
    - 先看当前层级的 `receiver`（比如 `Box<String>`）自身以及 `&Box<String>`、`&mut Box<String>` 有没有名叫 `method` 的方法；
    - 如果当前壳子上没有，编译器就自动解引用脱一层壳（通过 `Deref` 变成 `String`），再去查 `String`、`&String`、`&mut String` 上有没有这个方法；
    - 如果还没有，继续通过 `Deref` 脱壳变成 `str`，查 `str`、`&str`、`&mut str` 上的方法（例如 `boxed_name.is_ascii()` 最终找到的就是 `str::is_ascii(&self)`）。
@@ -179,7 +179,7 @@ extension = Some("rs")
 到这里，我们已经把支撑智能指针的第一个核心系统 Trait——负责「平时怎么透明访问数据」的 **`Deref` / `DerefMut`** 彻底拆解完毕。
 下一节，作为第 10 章的收官之战，我们来拆解智能指针的第二个核心系统 Trait——负责「离开作用域时怎么确定性清理资源」的 **`Drop` Trait 与 RAII 资源守卫模式**。
 
-[继续：Drop Trait 与 RAII 守卫 →](/pointers/drop-and-raii/)
+[继续：Drop Trait 与 RAII 守卫 →](/guide/pointers/drop-and-raii/)
 
 ### 动手核对与小练习
 

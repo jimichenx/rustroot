@@ -12,7 +12,7 @@ import tuplesAndUnit from '../../../../../../../examples/types/structs/src/bin/t
 import fnAndUnit from '../../../../../../../examples/types/structs/src/bin/fn-and-unit.rs?raw';
 import exprBlocks from '../../../../../../../examples/types/structs/src/bin/expr-blocks.rs?raw';
 
-Both [Arrays](/types/arrays/) `[T; N]` and `Vec<T>` require every element to share a single type. Before defining custom `struct` types, this section puts four everyday building blocks in place: heterogeneous **tuples**, the 0-byte **unit type `()`** that replaces `void`, **function signatures and semicolon return rules**, and **blocks and control-flow expressions** that evaluate directly to values.
+Both [Arrays](/guide/types/arrays/) `[T; N]` and `Vec<T>` require every element to share a single type. Before defining custom `struct` types, this section puts four everyday building blocks in place: heterogeneous **tuples**, the 0-byte **unit type `()`** that replaces `void`, **function signatures and semicolon return rules**, and **blocks and control-flow expressions** that evaluate directly to values.
 
 ## Tuples: grouping values of different types
 
@@ -142,7 +142,7 @@ Rust's three loop forms split according to whether the compiler can guarantee a 
 
 - **`loop` (unconditional loop) can return a value**: running until `break`, **`break expr;`** (`break count * 100;`) exits the loop while handing `expr` out as the value of the entire `loop { ... }` expression.
 - **`while` (conditional loop) always has type `()`**: if the condition starts out `false`, the body never executes once, so no break value is guaranteed.
-- **`for` loops** over collections likewise always evaluate to `()`; the iterator protocol driving `for` is unpacked in [for loops and iterators](/abstraction/for-and-iterators/).
+- **`for` loops** over collections likewise always evaluate to `()`; the iterator protocol driving `for` is unpacked in [for loops and iterators](/guide/abstraction/for-and-iterators/).
 
 Expand the complete `expr-blocks.rs` source to verify all three expression forms together:
 

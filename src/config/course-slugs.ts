@@ -1,20 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// 目录按篇收拢，章用全书连续的 chNN，方便在文件夹里看见顺序：
-//   course/index.md                              → /course/
-//   course/ownership/index.md                    → /ownership/
-//   course/ownership/ch01/index.md（id: bills）   → /ownership/bills/
-//   course/ownership/ch01/hard-triangle.mdx      → /ownership/hard-triangle/
-// 篇的先后由其中最小的章号决定，所以 types/ 里的 ch04 排在 ownership/ 的 ch03 之后。
-// 同一篇里改 chNN，公开地址不变。课换到另一篇，前缀跟着篇文件夹走。
+// 目录按篇收拢，章用全书连续的 chNN，方便在文件夹里看见顺序。
+// 公开地址一律挂在 /guide/ 下，首页 / 仍在站点根：
+//   about/author.md                              → /guide/about/author/
+//   course/index.md                              → /guide/
+//   course/memory/index.md                       → /guide/memory/
+//   course/memory/ch01/index.md（id: ownership）  → /guide/memory/ownership/
+//   course/memory/ch01/hard-triangle.mdx         → /guide/memory/hard-triangle/
+//   appendix/basics/index.md                     → /guide/appendix/basics/
+// 篇的先后由其中最小的章号决定。同一篇里改 chNN，公开地址不变。
 // 篇扉页写 unnumbered: true 时，课直接放在篇文件夹里，不建 chNN，不占篇序和章号。
 //
 // 英文目录还没有扉页和章描述页时，同一相对路径的课借用中文算出的地址。
 
 const slugText = /^[a-z][a-z0-9-]*$/;
 const chapterDirName = /^ch\d{2}$/;
-const reserved = new Set(['course', 'about', 'appendix', 'index']);
+const reserved = new Set(['course', 'about', 'appendix', 'index', 'guide']);
+
+/** 指南正文的公开路径前缀。首页 `/` 不走这里。 */
+export const GUIDE_PREFIX = 'guide';
+
+export function publicCourseSlug(rest = ''): string {
+	return rest ? `${GUIDE_PREFIX}/${rest}` : GUIDE_PREFIX;
+}
 
 export interface LessonNode {
 	entry: string;
@@ -40,6 +49,9 @@ export interface ChapterNode {
 }
 
 export interface PartNode {
+	/** 篇文件夹名，如 memory。HomeCourseRoute 用它对照。 */
+	folder: string;
+	/** 公开地址，如 guide/memory。 */
 	slug: string;
 	label?: string;
 	draft: boolean;
@@ -95,7 +107,9 @@ function stem(name: string): string {
 }
 
 function defaultSlug(entry: string): string {
-	return entry.replace(/\\/g, '/').replace(/\.(md|mdx)$/, '').replace(/\/index$/, '');
+	const slug = entry.replace(/\\/g, '/').replace(/\.(md|mdx)$/, '').replace(/\/index$/, '');
+	if (slug === 'about' || slug.startsWith('about/')) return publicCourseSlug(slug);
+	return slug;
 }
 
 function unquote(raw: string): string {
@@ -199,8 +213,9 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 		const file = path.join(courseDir, indexFiles[0].name);
 		const meta = readMeta(file);
 		rejectBefore(meta, file);
-		if (meta.id) throw new Error(`${file} 是课程目录，公开地址固定为 /course/`);
-		outline.contents = { label: labelOf(meta, file), slug: 'course', draft: meta.draft };
+		if (meta.id) throw new Error(`${file} 是课程目录，公开地址固定为 /guide/`);
+		outline.contents = { label: labelOf(meta, file), slug: GUIDE_PREFIX, draft: meta.draft };
+		local.set(`course/${indexFiles[0].name}`, GUIDE_PREFIX);
 	}
 	for (const entry of dirents) {
 		if (!entry.isFile() || /^index\.mdx?$/.test(entry.name)) continue;
@@ -219,7 +234,8 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 		const partEntries = fs.readdirSync(partDir, { withFileTypes: true }).filter(item => !skippedName(item.name));
 		const partIndex = partEntries.find(item => item.isFile() && /^index\.mdx?$/.test(item.name));
 		const part: PartNode = {
-			slug: partSlug,
+			folder: partSlug,
+			slug: publicCourseSlug(partSlug),
 			draft: false,
 			hasIndex: false,
 			unnumbered: false,
@@ -230,14 +246,14 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 			const file = path.join(partDir, partIndex.name);
 			const meta = readMeta(file);
 			rejectBefore(meta, file);
-			if (meta.id) throw new Error(`${file} 是篇扉页，公开地址就是文件夹名 /${partSlug}/`);
+			if (meta.id) throw new Error(`${file} 是篇扉页，公开地址是 /${part.slug}/`);
 			part.label = labelOf(meta, file);
 			part.draft = meta.draft;
 			part.unnumbered = meta.unnumbered;
 			part.hasIndex = true;
 			part.entry = `course/${entry.name}/${partIndex.name}`;
 			part.file = file;
-			local.set(part.entry, partSlug);
+			local.set(part.entry, part.slug);
 		}
 
 		for (const item of partEntries) {
@@ -250,7 +266,7 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 				rejectBefore(meta, full);
 				if (meta.id) throw new Error(`${full} 的公开地址由篇文件夹和文件名决定，不要写 id`);
 				const lessonEntry = `course/${entry.name}/${item.name}`;
-				const slug = `${partSlug}/${stem(item.name)}`;
+				const slug = publicCourseSlug(`${partSlug}/${stem(item.name)}`);
 				local.set(lessonEntry, slug);
 				part.lessons.push({
 					entry: lessonEntry,
@@ -298,7 +314,7 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 					rejectBefore(meta, full);
 					if (meta.id) throw new Error(`${full} 的公开地址由篇文件夹和文件名决定，不要写 id`);
 					const lessonEntry = `course/${entry.name}/${item.name}/${file}`;
-					const slug = `${partSlug}/${stem(file)}`;
+					const slug = publicCourseSlug(`${partSlug}/${stem(file)}`);
 					local.set(lessonEntry, slug);
 					return {
 						entry: lessonEntry,
@@ -310,7 +326,7 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 					};
 				});
 			const chapterEntry = indexName ? `course/${entry.name}/${item.name}/${indexName}` : undefined;
-			const chapterSlug = id ? `${partSlug}/${id}` : undefined;
+			const chapterSlug = id ? publicCourseSlug(`${partSlug}/${id}`) : undefined;
 			if (chapterEntry && chapterSlug) local.set(chapterEntry, chapterSlug);
 			part.chapters.push({
 				folder: item.name,
@@ -346,7 +362,8 @@ function parseAppendix(contentDir: string): PartNode | undefined {
         if (!fs.existsSync(index)) throw new Error(`${dir} 缺少附录扉页 index.md`);
         const meta = readMeta(index);
         const appendix: PartNode = {
-                slug: 'appendix',
+                folder: 'appendix',
+                slug: publicCourseSlug('appendix'),
                 label: labelOf(meta, index),
                 draft: meta.draft,
                 hasIndex: true,
@@ -369,14 +386,15 @@ function parseAppendix(contentDir: string): PartNode | undefined {
                         throw new Error(`${chapterIndex} 的 sidebar.order 应为不重复的 1～26 整数`);
                 }
                 seenOrders.add(order!);
-                const slug = `appendix/${item.name}`;
+                const chapterRel = `appendix/${item.name}`;
+                const slug = publicCourseSlug(chapterRel);
                 const lessons = fs.readdirSync(chapterDir)
                         .filter(file => contentName(file) && !/^index\.mdx?$/.test(file))
                         .map(file => {
                                 const full = path.join(chapterDir, file);
                                 const lessonMeta = readMeta(full);
                                 return {
-                                        entry: `${slug}/${file}`,
+                                        entry: `${chapterRel}/${file}`,
                                         slug: `${slug}/${stem(file)}`,
                                         title: lessonMeta.title || lessonMeta.label || stem(file),
                                         order: lessonMeta.order,
@@ -391,7 +409,7 @@ function parseAppendix(contentDir: string): PartNode | undefined {
                         label: labelOf(chapterMeta, chapterIndex),
                         draft: chapterMeta.draft,
                         hasIndex: true,
-                        entry: `${slug}/index.md`,
+                        entry: `${chapterRel}/index.md`,
                         file: chapterIndex,
                         lessons,
                 });
@@ -407,6 +425,11 @@ function resolved(contentDir: string): CacheEntry {
 
 	const { outline, local } = parseCourse(contentDir);
         outline.appendix = parseAppendix(contentDir);
+	if (outline.appendix?.entry) local.set(outline.appendix.entry, outline.appendix.slug);
+	for (const chapter of outline.appendix?.chapters ?? []) {
+		if (chapter.entry && chapter.slug) local.set(chapter.entry, chapter.slug);
+		for (const lesson of chapter.lessons) local.set(lesson.entry, lesson.slug);
+	}
 	const zh = contentDir === 'zh-cn' ? local : parseCourse('zh-cn').local;
 	const slugs = new Map<string, string>();
 	for (const entry of walkFiles(docsRoot(contentDir))) {
@@ -461,4 +484,9 @@ export function loadCourse(contentDir: string): CourseOutline {
 export function publicSlug(contentDir: string, entry: string): string {
 	const normalized = entry.replace(/\\/g, '/');
 	return resolved(contentDir).slugs.get(normalized) ?? defaultSlug(normalized);
+}
+
+/** 当前语言全部公开路径（不含首尾斜杠），用来生成旧地址跳转表。 */
+export function listedPublicSlugs(contentDir: string): string[] {
+	return [...resolved(contentDir).slugs.values()];
 }

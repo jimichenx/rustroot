@@ -22,17 +22,17 @@ import lifecycleSource from '../../../../../../../examples/architecture/observab
 
 Rust 服务端工程直接用已有的类型与所有权工具完成依赖装配：
 - 将启动期校验完毕的只读配置、内部自带连接池句柄的数据库客户端及原子统计量，组合成一个普通的 `struct AppState`；
-- 外层套上我们在[跨线程共享所有权：`Arc<T>`](/concurrency/arc-atomic-sharing/)中学过的原子引用计数指针 **`Arc<AppState>`**，在派生每个工作任务或路由处理器时显式传入 `Arc::clone(&state)`（运行时仅复制 8 字节地址并执行一次原子加一，不深拷贝底层资源）；
+- 外层套上我们在[跨线程共享所有权：`Arc<T>`](/guide/concurrency/arc-atomic-sharing/)中学过的原子引用计数指针 **`Arc<AppState>`**，在派生每个工作任务或路由处理器时显式传入 `Arc::clone(&state)`（运行时仅复制 8 字节地址并执行一次原子加一，不深拷贝底层资源）；
 - 若个别底层工具函数确需进程级延迟初始化的全局只读单例（如全局编译一次的正则表达式），直接使用标准库的 `std::sync::LazyLock<T>` 或 `OnceLock<T>`，无需引入任何第三方依赖注入框架。
 
 ## 二、 `Drop` 即取消：为什么 Rust 异步不需要传 `context.Context`？
 
 回到第二个问题：当下游接口卡死超过 50 毫秒时，没有 `ctx` 参数的 Rust 异步函数是怎么被外层中止的？
 
-答案直接藏在[`Future` Trait 与 `poll`：状态机的推进机制](/concurrency/future-and-poll/)建立的惰性物理模型里：
+答案直接藏在[`Future` Trait 与 `poll`：状态机的推进机制](/guide/concurrency/future-and-poll/)建立的惰性物理模型里：
 在 Go 中，启动一个 `goroutine` 后它就由运行时独立调度推进，外层无法从外部直接销毁它，只能传一个 `ctx` 通道进去让它自己轮询检查退出信号；而在 Rust 中，**`async` 代码块或函数返回的只是一个被动的 `Future` 状态机值**——只有外层继续调用 `.poll()`，它才会往下推进到下一个挂起点。
 
-这意味着：**在任意 `.await` 挂起点上，只要外层决定不再 `poll` 这个状态机，并直接让它离开作用域触发 `Drop`，该异步任务当场就被取消了**，状态机内部持有的套接字、缓冲区与锁守卫也会顺着[确定性清理规则](/pointers/drop-and-raii/)立即释放。
+这意味着：**在任意 `.await` 挂起点上，只要外层决定不再 `poll` 这个状态机，并直接让它离开作用域触发 `Drop`，该异步任务当场就被取消了**，状态机内部持有的套接字、缓冲区与锁守卫也会顺着[确定性清理规则](/guide/pointers/drop-and-raii/)立即释放。
 
 标准超时包装器 **`tokio::time::timeout(duration, future)`** 正是利用了这一点：它把你的业务 `Future` 与一个定时器合绑在同一个外层状态机里同时轮询；一旦定时器先到期返回 `Poll::Ready`，`timeout` 直接把未完成的业务 `Future` 原地 `Drop` 销毁并返回 `Err(Elapsed)`，内层函数签名无需做任何改动：
 
@@ -95,9 +95,9 @@ worker drained cleanly, completed=1
 
 至此，我们在 **Safe Rust（安全 Rust）** 世界里的全部拼图——从底层栈与堆的内存模型、类型构造器与 Trait 体系、并发与异步状态机，一直到多包工程架构、类型驱动设计、编译期宏与生产级服务基建——已经全部贯通。
 
-翻过这一页，我们将进入本指南的压轴终章：**[`unsafe` 安全抽象与系统边界](/architecture/unsafe-and-boundaries/)**，探明标准库是如何用极小范围的裸指针与安全抽象撑起上述一切安全承诺，并与外部 C ABI 世界直接互通的。
+翻过这一页，我们将进入本指南的压轴终章：**[`unsafe` 安全抽象与系统边界](/guide/architecture/unsafe-and-boundaries/)**，探明标准库是如何用极小范围的裸指针与安全抽象撑起上述一切安全承诺，并与外部 C ABI 世界直接互通的。
 
-[继续：`unsafe` 安全抽象与系统边界 →](/architecture/unsafe-and-boundaries/)
+[继续：`unsafe` 安全抽象与系统边界 →](/guide/architecture/unsafe-and-boundaries/)
 
 ### 附：本节完整可运行实验源码
 

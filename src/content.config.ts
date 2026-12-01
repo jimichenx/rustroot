@@ -58,8 +58,8 @@ function withCourseNumbers(loader: Loader): Loader {
  *
  * Starlight 默认的 docsLoader 会加载整个 `src/content/docs/`，
  * 这里改为 `src/content/docs/<contentDir>/`，于是：
- *   src/content/docs/zh-cn/course/index.md  →  https://rustroot.cn/course/
- *   src/content/docs/en/course/index.md     →  https://rustroot.dev/course/
+ *   src/content/docs/zh-cn/course/index.md  →  https://rustroot.cn/guide/
+ *   src/content/docs/en/course/index.md     →  https://rustroot.dev/guide/
  *
  * course/ 下的课和章不沿用文件路径做地址，见 src/config/course-slugs.ts。
  *
@@ -75,7 +75,7 @@ export const collections = {
 			}),
 		),
 		schema: docsSchema({
-			// id：章描述页在所属篇下的地址，如 bills → /ownership/bills/。
+			// id：章描述页在所属篇下的地址，如 ownership → /guide/memory/ownership/。
 			extend: z.object({
 				id: z.string().regex(/^[a-z][a-z0-9-]*$/).optional(),
 				// 篇扉页。为 true 时这一篇不占篇序和章号，课直接放在篇文件夹里。

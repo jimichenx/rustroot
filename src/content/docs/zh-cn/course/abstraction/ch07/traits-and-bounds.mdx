@@ -20,7 +20,7 @@ import retroactive from '../../../../../../../examples/types/traits/src/bin/retr
 
 ## 定义与实现 Trait
 
-在[方法接收者三件套与自动解引用](/types/methods/)中，`impl Article { ... }` 只为单个具体类型挂载固有方法。现在有两个内存布局互不相干的结构体：文章 `Article`（64 位下占 48 字节）与监控指标 `Metric`（占 24 字节）。要让它们对外承诺同一项「生成文本摘要」的能力，分两步编写 `trait` 定义与 `impl Trait for Type` 实现：
+在[方法接收者三件套与自动解引用](/guide/types/methods/)中，`impl Article { ... }` 只为单个具体类型挂载固有方法。现在有两个内存布局互不相干的结构体：文章 `Article`（64 位下占 48 字节）与监控指标 `Metric`（占 24 字节）。要让它们对外承诺同一项「生成文本摘要」的能力，分两步编写 `trait` 定义与 `impl Trait for Type` 实现：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/trait-not-type.rs</code>（节选）</small>
 <Code code={traitNotType} lang="rust" anchor="define_and_impl" />
@@ -52,9 +52,9 @@ help: use a new generic type parameter, constrained by `Summary`
 
 报错信息 `expected a type, found a trait`（期望一个类型，却发现了一个 Trait）直接划开了 Trait 与 `interface` 的界限。在 Java 中，所有对象都存放在堆上，`interface` **本身就是一个类型**——声明 `Summary item` 时，栈变量固定占一个对象引用字长，运行时顺着堆对象头查找方法表。
 
-而在 Rust 中，回看[类型的两面](/types/representation-and-constraints/)：具体类型必须明确规定值的物理表示（栈尺寸与对齐）。`Article` 在栈上占 48 字节，`Metric` 占 24 字节，而 `Summary` 只规定了方法签名，没有规定内存占多少字节。<span class="rr-keypoint">Trait 本身不是类型，而是比类型高一层的「筛选类型的 Trait 约束」。</span>
+而在 Rust 中，回看[类型的两面](/guide/types/representation-and-constraints/)：具体类型必须明确规定值的物理表示（栈尺寸与对齐）。`Article` 在栈上占 48 字节，`Metric` 占 24 字节，而 `Summary` 只规定了方法签名，没有规定内存占多少字节。<span class="rr-keypoint">Trait 本身不是类型，而是比类型高一层的「筛选类型的 Trait 约束」。</span>
 
-既然 `Summary` 不是类型，就不能直接填在冒号后面的类型槽位里。编译期静态分发下的做法是用它去筛选泛型参数，写成 **`fn notify<T: Summary>(item: &T)`**：真正充当参数类型的是引用 `&T`（编译期按调用点分别单态化为 `&Article` 与 `&Metric`），`: Summary` 则是挂在 `T` 上的 Trait 约束。（若确需像 `interface` 引用那样在运行期擦除具体类型，必须显式使用动态构造器拼成 16 字节胖指针 `&dyn Summary`，将在[`dyn Trait` 与 `vtable`](/abstraction/dyn-trait-and-vtable/)展开。）
+既然 `Summary` 不是类型，就不能直接填在冒号后面的类型槽位里。编译期静态分发下的做法是用它去筛选泛型参数，写成 **`fn notify<T: Summary>(item: &T)`**：真正充当参数类型的是引用 `&T`（编译期按调用点分别单态化为 `&Article` 与 `&Metric`），`: Summary` 则是挂在 `T` 上的 Trait 约束。（若确需像 `interface` 引用那样在运行期擦除具体类型，必须显式使用动态构造器拼成 16 字节胖指针 `&dyn Summary`，将在[`dyn Trait` 与 `vtable`](/guide/abstraction/dyn-trait-and-vtable/)展开。）
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/trait-not-type.rs</code></small>
 <Code code={traitNotType} lang="rust" collapse={10} />
@@ -121,6 +121,6 @@ Rust 则将数据结构的内存定义（`struct` / `enum`）与 Trait 的实现
 HELLO!
 ```
 
-为了防止多个第三方包对同一个外部类型写出冲突的实现，跨包事后挂载并非毫无限制，其编译单元边界将在[孤儿规则与全局一致性](/abstraction/orphan-rule-and-coherence/)中厘清（与传统 `class` 组织方式的对照也可参阅附录「[没有 `class` 的对象感](/appendix/comparisons/oop/)」）。
+为了防止多个第三方包对同一个外部类型写出冲突的实现，跨包事后挂载并非毫无限制，其编译单元边界将在[孤儿规则与全局一致性](/guide/abstraction/orphan-rule-and-coherence/)中厘清（与传统 `class` 组织方式的对照也可参阅附录「[没有 `class` 的对象感](/guide/appendix/comparisons/oop/)」）。
 
 本节定义的 `Summary` 与 `Shout` 中，所有方法的参数和返回类型都是固定的。但回看开篇提到的 `Add` Trait（或每次调用产出元素的 `Iterator` Trait），Trait 本身还需要引入待定类型——例如「与哪种类型相加」以及「相加后产出什么结果类型」。为什么标准库有时把待定类型写在尖括号里（`trait From<T>`），有时却写在花括号内部（`type Output;`）？下一节拆解这对设计分工。

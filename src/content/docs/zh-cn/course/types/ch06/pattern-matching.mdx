@@ -42,7 +42,7 @@ import matchMoveAndBorrow from '../../../../../../../examples/types/pattern-owne
 
 在此之上，编译器对 `match` 强制执行两条静态检查：
 
-1. **各分支产出同一类型**：与[元组、函数与表达式](/types/functions-and-expressions/)中的 `if / else` 一致，`match` 作为表达式要求所有分支返回相同类型（此处均为 `u64`），否则报 `E0308`；
+1. **各分支产出同一类型**：与[元组、函数与表达式](/guide/types/functions-and-expressions/)中的 `if / else` 一致，`match` 作为表达式要求所有分支返回相同类型（此处均为 `u64`），否则报 `E0308`；
 2. **穷尽性检查（Exhaustiveness Check，`E0004`）**：`match` 必须覆盖目标类型的**所有可能取值**，而不只是把变体名字写全。首先，若漏掉整个变体——例如注释掉第 12 行的 `Role::Admin` 分支——编译立即失败：
 
 <small class="code-source">编译器输出摘要（注释掉 match-role.rs 第 12 行后）</small>
@@ -67,10 +67,10 @@ error[E0004]: non-exhaustive patterns: `&Role::Admin { .. }` not covered
 ## 从 `let` 解构到 `if let` 与 `let else`
 
 <Aside type="note" title="模式匹配并非 enum 与 match 的专属机制">
-不少入门资料把 `enum` 与 `match` 绑在一起讲，常让人以为模式匹配只用于枚举。实际上，模式是 Rust 通用的解构与比对语法：除了枚举，也能拆元组、结构体、切片或匹配字面量区间；除了 `match`，普通 `let` 绑定、函数形参（如 `fn move_to((x, y): (i32, i32))`）和 `for` 循环头使用的也是同一套语法（速查见附录「[模式匹配全景](/appendix/basics/pattern-matching/)」，范式取舍见附录「[从「数据 × 操作」矩阵看面向对象、函数式与 Rust 的取舍](/appendix/comparisons/oop-and-fp/)」）。
+不少入门资料把 `enum` 与 `match` 绑在一起讲，常让人以为模式匹配只用于枚举。实际上，模式是 Rust 通用的解构与比对语法：除了枚举，也能拆元组、结构体、切片或匹配字面量区间；除了 `match`，普通 `let` 绑定、函数形参（如 `fn move_to((x, y): (i32, i32))`）和 `for` 循环头使用的也是同一套语法（速查见附录「[模式匹配全景](/guide/appendix/basics/pattern-matching/)」，范式取舍见附录「[从「数据 × 操作」矩阵看面向对象、函数式与 Rust 的取舍](/guide/appendix/comparisons/oop-and-fp/)」）。
 </Aside>
 
-既然普通 `let` 语句的完整语法原本就是 `let 模式 = 表达式;`（在[声明与绑定](/memory/bindings/)中写 `let x = 5;` 时，`x` 只是接住整个值的最简模式），面对元组与结构体时，便可以直接用单行 `let` 拆出内部字段。
+既然普通 `let` 语句的完整语法原本就是 `let 模式 = 表达式;`（在[声明与绑定](/guide/memory/bindings/)中写 `let x = 5;` 时，`x` 只是接住整个值的最简模式），面对元组与结构体时，便可以直接用单行 `let` 拆出内部字段。
 
 那么，当某处代码**只关心 `Role::Member` 这一个变体**时，能不能省掉 `match`，也直接写一行 `let Role::Member(points) = role;`？
 
@@ -154,8 +154,8 @@ error[E0382]: borrow of partially moved value: `task`
 
 对照源码中的四次 `match`，把两层规则拆开核对：
 
-1. **匹配枚举引用时自动穿透绑定借用**：前两处被匹配的目标是 `&Task` 与 `&mut Task`，分支模式却依然写成值形状的 `Task::Run(name)`。与[方法接收者三件套与自动解引用](/types/methods/)中点号 `.` 自动补借用类似，用值形状模式匹配枚举引用时，编译器会自动穿过外层引用核对变体，并将内部载荷绑定为 `&String` 或 `&mut String`；
-2. **按值匹配时，只有建立变量绑定才触发移动**：不能只看 `match` 右侧有没有 `&`——第 3 处 `match task` 虽然直接匹配枚举值本身，但模式写的是通配符 `Task::Run(_)`，未将载荷绑定给任何变量，因此内部 `String` 留在原地、`task` 继续有效（注意 `_name` 仍是真实绑定，会照常触发移动，对比见附录「[模式匹配全景](/appendix/basics/pattern-matching/)」）；直到第 4 处按值匹配并写出绑定 `Task::Run(name)`，内部 `String` 才被移入 `name`。
+1. **匹配枚举引用时自动穿透绑定借用**：前两处被匹配的目标是 `&Task` 与 `&mut Task`，分支模式却依然写成值形状的 `Task::Run(name)`。与[方法接收者三件套与自动解引用](/guide/types/methods/)中点号 `.` 自动补借用类似，用值形状模式匹配枚举引用时，编译器会自动穿过外层引用核对变体，并将内部载荷绑定为 `&String` 或 `&mut String`；
+2. **按值匹配时，只有建立变量绑定才触发移动**：不能只看 `match` 右侧有没有 `&`——第 3 处 `match task` 虽然直接匹配枚举值本身，但模式写的是通配符 `Task::Run(_)`，未将载荷绑定给任何变量，因此内部 `String` 留在原地、`task` 继续有效（注意 `_name` 仍是真实绑定，会照常触发移动，对比见附录「[模式匹配全景](/guide/appendix/basics/pattern-matching/)」）；直到第 4 处按值匹配并写出绑定 `Task::Run(name)`，内部 `String` 才被移入 `name`。
 
 限定在带变量绑定的模式 `Task::Run(name)` 下，三种匹配目标与所有权三件套一一对位：
 

@@ -93,7 +93,7 @@ struct DefaultRustPacket {
   title="加上 #[repr(C)] 后，字段偏移与 C 语言结构体声明 100% 字节级一致"
 />
 
-*(回顾呼应：我们在[第 16 章 `Newtype` 模式](/architecture/newtype-and-parse/)中提过的 `#[repr(transparent)]`，也是这组内存布局指令中的一员——专门用于单字段包装结构体，保证包装后的 `struct UserId(u64)` 在跨 FFI 传递时的寄存器与栈布局与内部的裸 `u64` 完全透明一致。)*
+*(回顾呼应：我们在[第 16 章 `Newtype` 模式](/guide/architecture/newtype-and-parse/)中提过的 `#[repr(transparent)]`，也是这组内存布局指令中的一员——专门用于单字段包装结构体，保证包装后的 `struct UserId(u64)` 在跨 FFI 传递时的寄存器与栈布局与内部的裸 `u64` 完全透明一致。)*
 
 ---
 

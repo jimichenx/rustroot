@@ -15,7 +15,7 @@ import { Aside, Code } from '@astrojs/starlight/components';
 import paradigmSynthesis from '../../../../../../examples/appendix/oop-and-fp/src/bin/paradigm-synthesis.rs?raw';
 
 <Aside type="note" title="阅读时机">
-关联主线：[模式匹配与穷尽性检查](/types/pattern-matching/)、[没有 class 和 extends，如何组织代码与选型多态？](/abstraction/polymorphism-choice/)、[迭代器适配器链、组合子与零成本抽象](/abstraction/adapters-and-zero-cost/)。按需选读。
+关联主线：[模式匹配与穷尽性检查](/guide/types/pattern-matching/)、[没有 class 和 extends，如何组织代码与选型多态？](/guide/abstraction/polymorphism-choice/)、[迭代器适配器链、组合子与零成本抽象](/guide/abstraction/adapters-and-zero-cost/)。按需选读。
 </Aside>
 
 接触 Rust 时常会观察到两组并存的特征：一方面，代数数据类型（`struct` / `enum`）、穷尽模式匹配、`Option` / `Result` 与迭代器链带着鲜明的函数式语言印记，许多技术资料也习惯把「函数式编程」与「模式匹配」绑在一起介绍；另一方面，Rust 代码里随处可见 `let mut`、`&mut` 原地修改缓冲区与 `for` / `while` 循环，没有垃圾回收器（GC），也从不标榜自己是纯函数式语言。
@@ -52,7 +52,7 @@ import paradigmSynthesis from '../../../../../../examples/appendix/oop-and-fp/sr
 
 - **扩展方向权衡**：**加一列轻量**（新增 `perimeter(shape)` 只需在外部多写一个 `match` 函数，不碰原类型定义）；**加一行受控**（给 `enum` 新增第 4 个变体时，编译器通过 `E0004` 找出全项目每一处漏改的 `match`）。
 
-看清这张矩阵，就能直接连通主线[没有 class 和 extends，如何组织代码与选型多态？](/abstraction/polymorphism-choice/)中的架构选型判据：Rust 没有在两个门派之间二选一，而是把**按列切分的闭合 `enum` + `match`** 与**按行切分的开放 `Trait`** 同时交给了开发者——变体集合固定时选 `enum` 换取栈内联与穷尽检查，需要向外部模块开放扩展时选 `Trait`。
+看清这张矩阵，就能直接连通主线[没有 class 和 extends，如何组织代码与选型多态？](/guide/abstraction/polymorphism-choice/)中的架构选型判据：Rust 没有在两个门派之间二选一，而是把**按列切分的闭合 `enum` + `match`** 与**按行切分的开放 `Trait`** 同时交给了开发者——变体集合固定时选 `enum` 换取栈内联与穷尽检查，需要向外部模块开放扩展时选 `Trait`。
 
 ## 二、Rust 吸收了函数式的什么，又拒绝了什么
 

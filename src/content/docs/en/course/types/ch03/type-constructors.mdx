@@ -20,7 +20,7 @@ Before answering how `&User` enters the compile-time type table, lock down the p
 
 Programmers coming from C or C++ often read `User`, `&User`, and `&mut User` as a single underlying type `User` qualified with borrowing markers, much like `const` in C.
 
-Test that mental model against a minimal struct (`struct User { id: i32 }` defines a struct with one integer field accessed via `.`; full syntax is summarized in [Struct, enum, and match syntax](/appendix/basics/custom-types/)):
+Test that mental model against a minimal struct (`struct User { id: i32 }` defines a struct with one integer field accessed via `.`; full syntax is summarized in [Struct, enum, and match syntax](/guide/appendix/basics/custom-types/)):
 
 <small class="code-source">Source: <code>examples/types/representation-and-rules/src/bin/on-demand-type.rs</code></small>
 <Code code={onDemand} lang="rust" />
@@ -84,7 +84,7 @@ Because `[i32; 3]` and `[i32; 4]` supply different length constants, they genera
 
 ### 3. Lifetime parameters (unnamed valid spans vs. parameter names `'a`)
 
-Recall the scope trap from [Dangling references](/memory/lifetimes/): outer `r_outer` and inner-block `r_inner` are both annotated `: &String`, yet assigning the inner borrow to the outer variable fails to compile.
+Recall the scope trap from [Dangling references](/guide/memory/lifetimes/): outer `r_outer` and inner-block `r_inner` are both annotated `: &String`, yet assigning the inner borrow to the outer variable fails to compile.
 
 Comparing `&` against `Vec<T>` and `[T; N]` reveals what fills `&`'s span slot: while `T` takes a type like `String` and `N` takes a number like `3`, **the span slot of `&` takes an unnamed valid-span value computed by the compiler—and a tick-prefixed identifier like `'a` in `&'a String` is merely a parameter name used when multiple positions need to refer to that same span.**
 
@@ -95,7 +95,7 @@ Unlike `String` or `3`, source code has no literal syntax for "lines 4 through 9
 Beginners often assume omitting `'a` hides a secret default name, and try writing `let r: &'a String = &s;` on a local variable. Treating `'a` as a parameter name clarifies when it belongs in code and when it does not: **you name a span only when two or more places in a signature must refer to the exact same span**.
 
 - **No cross-referencing means no name to declare**: a local variable's valid span applies to that single binding alone, so `rustc` holds the unnamed span directly. Writing `let r: &'a String = &s;` without an enclosing declaration fails with `error[E0261]: use of undeclared lifetime name 'a`.
-- **Declaring an unused lifetime name is an error or warning**: `<'a>` is declared on a function or struct header to tie multiple reference positions together. Leaving a declared `<'a>` unused triggers a compiler error (`E0392` on structs) or lint warning. Exactly when function and struct headers require `<'a>` is derived in [Where lifetimes come from](/pointers/lifetime-origin/).
+- **Declaring an unused lifetime name is an error or warning**: `<'a>` is declared on a function or struct header to tie multiple reference positions together. Leaving a declared `<'a>` unused triggers a compiler error (`E0392` on structs) or lint warning. Exactly when function and struct headers require `<'a>` is derived in [Where lifetimes come from](/guide/pointers/lifetime-origin/).
 
 ## A map of Rust's core type constructors
 

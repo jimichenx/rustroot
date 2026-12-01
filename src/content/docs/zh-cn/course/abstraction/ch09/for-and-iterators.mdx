@@ -37,7 +37,7 @@ pub trait IntoIterator {
 
 逐项对照前序章节建立的规则：
 
-- **`Iterator`（推进游标的状态机）**：关联类型 `type Item`（见[泛型 Trait 与关联类型](/abstraction/associated-types/)）唯一锁定每次产出的元素类型；`next(&mut self)` 要求独占可变借用，因为每取走一个元素都要向前推进内部游标；返回值 `Option<Self::Item>` 将 Java 的 `hasNext()` 与 `next()` 合二为一——有元素返回 `Some(v)`，到末尾返回 `None`；
+- **`Iterator`（推进游标的状态机）**：关联类型 `type Item`（见[泛型 Trait 与关联类型](/guide/abstraction/associated-types/)）唯一锁定每次产出的元素类型；`next(&mut self)` 要求独占可变借用，因为每取走一个元素都要向前推进内部游标；返回值 `Option<Self::Item>` 将 Java 的 `hasNext()` 与 `next()` 合二为一——有元素返回 `Some(v)`，到末尾返回 `None`；
 - **`IntoIterator`（把容器转为游标的入口）**：`into_iter(self)` 按值接手当前目标，产出一个实现了 `Iterator` 的游标实例 `Self::IntoIter`。
 
 <Aside type="note" title="为什么不直接让 Vec<T> 实现 Iterator？">
@@ -57,7 +57,7 @@ pub trait IntoIterator {
 }
 ```
 
-其中 `while let` 是 `if let`（见[模式匹配与穷尽性检查](/types/pattern-matching/)）的循环形式：命中 `Some(x)` 则绑定 `x` 执行循环体，遇到 `None` 则退出。单看这 4 行展开，第 1 个与第 3 个疑问便直接解开：
+其中 `while let` 是 `if let`（见[模式匹配与穷尽性检查](/guide/types/pattern-matching/)）的循环形式：命中 `Some(x)` 则绑定 `x` 执行循环体，遇到 `None` 则退出。单看这 4 行展开，第 1 个与第 3 个疑问便直接解开：
 
 1. **为什么 `for s in names` 会移走整个集合**：展开首行 `IntoIterator::into_iter(names)` 是按值传参——在第 1 轮循环开始前，`names` 的所有权就已经整体移交给了 `into_iter`；
 2. **为什么循环变量 `x` 不用加 `mut`**：循环期间不断推进状态的是隐藏游标 **`let mut iter`**；而 `x` 是每轮进入 `while let Some(x)` 时全新声明的局部绑定，上一轮的 `x` 已随单轮块结束销毁。
@@ -66,7 +66,7 @@ pub trait IntoIterator {
 
 再来核对第 2 个核心疑问：既然 `into_iter(self)` 写死了按值接收 `self`，写 `for s in &names` 时为什么没移走 `names`，左边的 `s` 又自动变成了 `&String`？
 
-回扣[类型构造器](/types/type-constructors/)的判断：**`Vec<T>`、`&Vec<T>` 与 `&mut Vec<T>` 是三个互不隶属的独立类型**。标准库直接在库代码中为这三个具体类型分别编写了三份独立的 `impl IntoIterator`：
+回扣[类型构造器](/guide/types/type-constructors/)的判断：**`Vec<T>`、`&Vec<T>` 与 `&mut Vec<T>` 是三个互不隶属的独立类型**。标准库直接在库代码中为这三个具体类型分别编写了三份独立的 `impl IntoIterator`：
 
 ```rust
 impl<T> IntoIterator for Vec<T> {
@@ -143,6 +143,6 @@ error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immuta
    |         ^^^^^^^^^^ mutable borrow occurs here
 ```
 
-<span class="rr-keypoint">还原为 4 行展开后即可看清：游标 `iter` 在每轮 `while let Some(x) = iter.next()` 条件判断中持续存活，共享借用横跨整个循环周期；在循环体内调用需要 `&mut v` 的 `push`（可能扩容释放旧堆导致游标悬垂）无需像 Java 那样靠运行时 `ConcurrentModificationException` 兜底，在编译期即被直接拦截。</span>（消耗型游标 `IntoIter` 的底层细节见附录「[`for` 的展开](/appendix/mechanisms/for-loop/)」。）
+<span class="rr-keypoint">还原为 4 行展开后即可看清：游标 `iter` 在每轮 `while let Some(x) = iter.next()` 条件判断中持续存活，共享借用横跨整个循环周期；在循环体内调用需要 `&mut v` 的 `push`（可能扩容释放旧堆导致游标悬垂）无需像 Java 那样靠运行时 `ConcurrentModificationException` 兜底，在编译期即被直接拦截。</span>（消耗型游标 `IntoIter` 的底层细节见附录「[`for` 的展开](/guide/appendix/mechanisms/for-loop/)」。）
 
 拆开 `Iterator` 后，标准库迭代器上另一半核心能力是接收 `|x| ...` 闭包的适配器方法。下一节用同样的视角剥开闭包的语法糖外壳。

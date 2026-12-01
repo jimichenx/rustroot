@@ -26,7 +26,7 @@ import MethodCallRewriteDiagram from '../../../../../../components/diagrams/Meth
 
 在 Java 中，`class` 把字段和全部方法锁死在同一个花括号与同一个文件里，业务一多就会长成数千行的巨型类。Rust 将数据与行为拆开后，类型与 `impl` 块变成了 **`1:N`（含 `0`）**关系：纯数据结构体可以不写 `impl`；复杂类型则可以按职责拆成多个独立的 `impl TextBuffer` 块，甚至分散在当前包的不同模块文件中，编译时统一合并到同一类型名下。
 
-这种多块组织不仅避免了单文件膨胀，也为后续按不同泛型条件或 Trait 分块挂载行为留出了空间。传统 `class` 的职责捆绑与 Rust 的拆分细节，见附录「[没有 `class` 的对象感](/appendix/comparisons/oop/)」。
+这种多块组织不仅避免了单文件膨胀，也为后续按不同泛型条件或 Trait 分块挂载行为留出了空间。传统 `class` 的职责捆绑与 Rust 的拆分细节，见附录「[没有 `class` 的对象感](/guide/appendix/comparisons/oop/)」。
 
 在 `impl` 块内部，定义的所有函数统称**关联函数（Associated Functions）**——字面意思就是「与当前类型关联的函数」。按首个参数是否为 `self`，它们在日常称呼与调用方式上分为两类：
 
@@ -42,7 +42,7 @@ import MethodCallRewriteDiagram from '../../../../../../components/diagrams/Meth
 此外，Rust 没有 `new` 构造函数关键字，工程上约定用名为 `new`（或 `with_capacity`、`from_...`）的关联函数构造新实例。
 
 <Aside type="note" title="大写 Self 与小写 self，以及成本命名惯例">
-在 `impl TextBuffer` 内部，首字母大写的 **`Self`** 是当前目标类型 `TextBuffer` 的内置别名（写 `-> Self` 与 `Self { ... }` 等同于写 `TextBuffer`）；全小写的 **`self`** 则是方法首个参数的名字，指代调用该方法的实例。此外，社区约定将所有权成本写进方法名前缀（只读视图用 `as_`、复制新数据用 `to_`、消费所有权转换用 `into_`，读取字段不加 `get_` 前缀），完整对照见附录「[Rust 命名约定与工程惯例速查](/appendix/basics/conventions/)」。
+在 `impl TextBuffer` 内部，首字母大写的 **`Self`** 是当前目标类型 `TextBuffer` 的内置别名（写 `-> Self` 与 `Self { ... }` 等同于写 `TextBuffer`）；全小写的 **`self`** 则是方法首个参数的名字，指代调用该方法的实例。此外，社区约定将所有权成本写进方法名前缀（只读视图用 `as_`、复制新数据用 `to_`、消费所有权转换用 `into_`，读取字段不加 `get_` 前缀），完整对照见附录「[Rust 命名约定与工程惯例速查](/guide/appendix/basics/conventions/)」。
 </Aside>
 
 ### 方法：接收者 `&self`、`&mut self` 与 `self`
@@ -51,7 +51,7 @@ import MethodCallRewriteDiagram from '../../../../../../components/diagrams/Meth
 
 在物理本质上，<span class="rr-keypoint">固有方法并不是「长在对象内存里的特殊构件」，它只是把目标类型实例作为第 1 个参数的普通关联函数。</span>编译器在编译期直接把 `buf.append("ok")` 静态解析为函数调用 `TextBuffer::append(&mut buf, "ok")`——直接跳转到固定机器码地址，既不需要对象头，也没有运行时查表开销。
 
-在 Java 中，隐式的 `this` 始终具备读写权限，仅看一行方法签名无法判断调用它是否会改动状态。Rust 则把首个参数（称为**接收者 Receiver**）变成编译期的权限声明，直接对应[类型构造器](/types/type-constructors/)与[引用与可变引用](/types/reference-constructors/)确立的三个独立类型：
+在 Java 中，隐式的 `this` 始终具备读写权限，仅看一行方法签名无法判断调用它是否会改动状态。Rust 则把首个参数（称为**接收者 Receiver**）变成编译期的权限声明，直接对应[类型构造器](/guide/types/type-constructors/)与[引用与可变引用](/guide/types/reference-constructors/)确立的三个独立类型：
 
 <small class="code-source">源文件：<code>examples/types/methods/src/bin/method-receivers.rs</code>（节选）</small>
 <Code code={methodReceivers} lang="rust" anchor="three_receivers" />
@@ -69,7 +69,7 @@ import MethodCallRewriteDiagram from '../../../../../../components/diagrams/Meth
 把所有权转移放进接收者位置，直接解锁了两项编译期能力：
 
 1. **零堆复制移交内部资源**：观察上面的 `into_string(self) -> String`。如果接收者写成 `&self`，由于不能从借用背后移走字段，就只能调用 `self.content.clone()` 在堆上重新分配并复制一份字符串；而写成按值接收的 **`self`**，`buf` 的所有权直接移入方法内部，`self.content` 可以原封不动地移交出去——只移动栈上 24 字节控制头，堆缓冲区一字节不抄。标准库的 `String::into_bytes(self) -> Vec<u8>` 能在零内存分配下把字符串直接拆成字节数组，靠的正是这一机制。
-2. **编译期封死「终结后误用（Use-After-Close）」**：网络连接、文件写入器或事务句柄在调用 `close(self)`、`commit(self)` 终结使命时，按值接手 `self` 会让原变量在调用行之后立即失效；任何后续误调都会在编译期被直接拦截，无需在每个方法开头手写 `if (this.isClosed)` 运行时检查（后续在[`Typestate` 模式](/architecture/typestate-pattern/)中还会将它扩展为编译期状态机）。
+2. **编译期封死「终结后误用（Use-After-Close）」**：网络连接、文件写入器或事务句柄在调用 `close(self)`、`commit(self)` 终结使命时，按值接手 `self` 会让原变量在调用行之后立即失效；任何后续误调都会在编译期被直接拦截，无需在每个方法开头手写 `if (this.isClosed)` 运行时检查（后续在[`Typestate` 模式](/guide/architecture/typestate-pattern/)中还会将它扩展为编译期状态机）。
 
 运行完整的 `method-receivers.rs`，核对三种接收者的调用流转：
 
@@ -112,7 +112,7 @@ vec: [1, 2, 3, 4, 5, 6]
 
 ### 不可变绑定借不出 `&mut self`
 
-回到[可变与重新赋值](/memory/reassignment/)留下的问题：为什么 `let v: Vec<i32> = Vec::new();` 不加 `mut` 时，连修改内部数据的 `v.push(1)` 都不能调用？
+回到[可变与重新赋值](/guide/memory/reassignment/)留下的问题：为什么 `let v: Vec<i32> = Vec::new();` 不加 `mut` 时，连修改内部数据的 `v.push(1)` 都不能调用？
 
 <small class="code-source">源文件：<code>examples/types/methods/src/bin/missing-mut.rs</code></small>
 <Code code={missingMut} lang="rust" />
@@ -128,7 +128,7 @@ error[E0596]: cannot borrow `v` as mutable, as it is not declared as mutable
   |     ^ cannot borrow as mutable
 ```
 
-将调用还原后原因很直接：`v.len()` 展开为 `Vec::len(&v)`（只需只读借用 `&self`），而 `v.push(1)` 展开为 **`Vec::push(&mut v, 1)`**——`v` 未声明为 `let mut`，编译器拒绝从不可变绑定借出 `&mut v`。同理，在[动态数组 `Vec<T>`](/types/vectors/)中持有元素借用 `let first = &v[0];` 期间调用 `v.push(4)`，也是因为展开后的 `Vec::push(&mut v, 4)` 与活跃的只读借用 `first` 冲突而触发 `E0502`。
+将调用还原后原因很直接：`v.len()` 展开为 `Vec::len(&v)`（只需只读借用 `&self`），而 `v.push(1)` 展开为 **`Vec::push(&mut v, 1)`**——`v` 未声明为 `let mut`，编译器拒绝从不可变绑定借出 `&mut v`。同理，在[动态数组 `Vec<T>`](/guide/types/vectors/)中持有元素借用 `let first = &v[0];` 期间调用 `v.push(4)`，也是因为展开后的 `Vec::push(&mut v, 4)` 与活跃的只读借用 `first` 冲突而触发 `E0502`。
 
 ### 引用背后调不了消费型 `self`
 

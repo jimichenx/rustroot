@@ -14,7 +14,7 @@ import apiDesignSource from '../../../../../../../examples/architecture/type-dri
 1. **禁止同名函数重载（No Function Overloading）**：在同一个作用域或同一个 `impl` 块里，绝不允许定义两个名字相同、但参数类型或参数个数不同的函数（报 `error[E0428]`）；
 2. **禁止函数默认参数（No Default Arguments）**：不能写 `fn connect(host: &str, port: u16 = 8080)`。
 
-本节先从编译器类型系统的底层机制出发，推演为什么在拥有双向类型推断的语言里引入同名函数重载会破坏整个泛型生态；随后结合[模块私有封装边界](/architecture/crates-and-modules/)、[`AsRef`、`AsMut` 与 `Borrow` Trait](/abstraction/asref-and-borrow/)及[`TryFrom`、`ToOwned` 与 `Default` Trait](/abstraction/ecosystem-traits/)，建立覆盖四大工程场景的灵活接口设计体系。
+本节先从编译器类型系统的底层机制出发，推演为什么在拥有双向类型推断的语言里引入同名函数重载会破坏整个泛型生态；随后结合[模块私有封装边界](/guide/architecture/crates-and-modules/)、[`AsRef`、`AsMut` 与 `Borrow` Trait](/guide/abstraction/asref-and-borrow/)及[`TryFrom`、`ToOwned` 与 `Default` Trait](/guide/abstraction/ecosystem-traits/)，建立覆盖四大工程场景的灵活接口设计体系。
 
 ---
 
@@ -62,7 +62,7 @@ process(42u16.into());
 1. **多个构造函数重载 → 具名关联函数（Named Constructors）**
    Java 与 C++ 强迫所有构造函数必须与类名相同，导致一个类常堆满五六个参数各异的 `new Client(...)`，调用点看到 `new Client("a", 80, 3000)` 时很难一眼分辨最后两个数字的含义。Rust 没有 `new` 关键字，直接把构造差异写进关联函数名（如 `Vec::new()` vs `Vec::with_capacity(10)`，或下例的 `RetryPolicy::with_retries(5)`），调用意图在字面上一目了然。
 2. **同义不同载体的参数重载 → 泛型 + `Into<T>` / `AsRef<T>`**
-   当函数希望同时接纳 `&str` 与 `String`（或 `&Path` 与 `PathBuf`）时，它们表达的是同一个业务含义，只是调用方手里的容器不同。按[`AsRef`、`AsMut` 与 `Borrow` Trait](/abstraction/asref-and-borrow/)准则：只读借用写 `fn ping_host<S: AsRef<str>>(target: S)`，消费所有权写 `fn new(host: impl Into<String>)`，一份函数体即可对所有载体开放。
+   当函数希望同时接纳 `&str` 与 `String`（或 `&Path` 与 `PathBuf`）时，它们表达的是同一个业务含义，只是调用方手里的容器不同。按[`AsRef`、`AsMut` 与 `Borrow` Trait](/guide/abstraction/asref-and-borrow/)准则：只读借用写 `fn ping_host<S: AsRef<str>>(target: S)`，消费所有权写 `fn new(host: impl Into<String>)`，一份函数体即可对所有载体开放。
 3. **同类型变长参数（如 `int... ports`）→ 切片引用 `&[T]`**
    需要一次接收任意数量的同类型元素时，直接将形参声明为只读切片 `ports: &[u16]`。调用方只需写 `allow_ports(&[80, 443, 8443])`，在栈上传递一个 16 字节胖指针，零堆内存分配。（若变长参数连类型都不相同，如 `println!("{}: {}", host, port)`，则属于第 17 章编译期宏的职责范围。）
 
@@ -76,7 +76,7 @@ process(42u16.into());
 
 ## 三、 多可选配置参数的工程分野：`..Default::default()` vs `Builder` 模式
 
-当一个配置结构体拥有五六个带默认值的可选项时，没有默认参数的 Rust 有两种标准解法。**选哪一种，完全取决于你在[模块封装边界](/architecture/crates-and-modules/)中是否需要隐藏内部字段**：
+当一个配置结构体拥有五六个带默认值的可选项时，没有默认参数的 Rust 有两种标准解法。**选哪一种，完全取决于你在[模块封装边界](/guide/architecture/crates-and-modules/)中是否需要隐藏内部字段**：
 
 ### 1. 内部或纯透明配置：公开字段 + `..Default::default()`
 
@@ -153,4 +153,4 @@ server = 0.0.0.0:9443 (max_conn=1024, tls=true)
 
 解决了单个对象创建时的灵活传参之后，下一节我们将面对更深一层的架构挑战：**当一个客户端对象具有严格的生命周期先后顺序（如「未连接 → 已连接 → 已认证 → 已关闭」）时，怎样利用泛型与 Move 语义，让乱序调用直接在编译期报方法不存在？**
 
-[继续：Typestate 模式 · 把业务状态流转编码进编译期 →](/architecture/typestate-pattern/)
+[继续：Typestate 模式 · 把业务状态流转编码进编译期 →](/guide/architecture/typestate-pattern/)

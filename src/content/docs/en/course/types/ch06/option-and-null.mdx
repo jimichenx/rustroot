@@ -12,7 +12,7 @@ import option from '../../../../../../../examples/types/enum-option-match/src/bi
 import optionRefSize from '../../../../../../../examples/types/enum-option-match/src/bin/option-ref-size.rs?raw';
 import asRefTake from '../../../../../../../examples/types/pattern-ownership/src/bin/as-ref-take.rs?raw';
 
-Consider looking up a user profile with `find_user(name)`. Two mutually exclusive outcomes exist: a valid `User` is found, **or** no such user exists—by [From constant enums to algebraic data types (ADTs)](/types/enums-and-adt/), a sum type `User | Absent`.
+Consider looking up a user profile with `find_user(name)`. Two mutually exclusive outcomes exist: a valid `User` is found, **or** no such user exists—by [From constant enums to algebraic data types (ADTs)](/guide/types/enums-and-adt/), a sum type `User | Absent`.
 
 ## Why implicit `null` is a type-system flaw
 
@@ -23,7 +23,7 @@ User u = findUser("Ferris");
 System.out.println(u.name);
 ```
 
-Evaluated against [The two sides of a type](/types/representation-and-constraints/), those two lines fail in two places:
+Evaluated against [The two sides of a type](/guide/types/representation-and-constraints/), those two lines fail in two places:
 
 1. **The signature disguises a sum type as a single type**: the return type claims `User`, while runtime execution actually yields `User | null`.
 2. **Exhaustiveness checking becomes impossible**: because *every* `User` reference might be `null`, the compiler cannot distinguish an unchecked `u.name` from one already guarded by `if (u != null)`, letting missing checks ship straight to production crashes (what Tony Hoare famously called his "billion-dollar mistake").
@@ -46,11 +46,11 @@ enum Option<T> {
 }
 ```
 
-Because `Option` appears everywhere, the standard prelude imports `Option`, **`Some`**, and **`None`** into every module automatically—write `Some(7)` and `None` directly without an `Option::` prefix (see [Modules, visibility (pub), and the prelude](/appendix/basics/modules/)).
+Because `Option` appears everywhere, the standard prelude imports `Option`, **`Some`**, and **`None`** into every module automatically—write `Some(7)` and `None` directly without an `Option::` prefix (see [Modules, visibility (pub), and the prelude](/guide/appendix/basics/modules/)).
 
 ### `T` and `Option<T>` are distinct types
 
-Applying [Type constructors](/types/type-constructors/), **`Option<u32>`** and **`u32`** are two incompatible concrete types:
+Applying [Type constructors](/guide/types/type-constructors/), **`Option<u32>`** and **`u32`** are two incompatible concrete types:
 
 <small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/option.rs</code></small>
 <Code code={option} lang="rust" />
@@ -78,7 +78,7 @@ error[E0369]: cannot add `{integer}` to `Option<u32>`
 
 ## Niche optimization: why `Option<&T>` is the same size as `&T`
 
-From the tagged-union model in [From constant enums to algebraic data types (ADTs)](/types/enums-and-adt/), wrapping a type in `Option` looks as if it ought to add a discriminant tag. Measure `u32`, `&i32`, and `String` alongside their `Option` counterparts on a 64-bit target:
+From the tagged-union model in [From constant enums to algebraic data types (ADTs)](/guide/types/enums-and-adt/), wrapping a type in `Option` looks as if it ought to add a discriminant tag. Measure `u32`, `&i32`, and `String` alongside their `Option` counterparts on a 64-bit target:
 
 <small class="code-source">Source: <code>examples/types/enum-option-match/src/bin/option-ref-size.rs</code></small>
 <Code code={optionRefSize} lang="rust" />
@@ -95,9 +95,9 @@ String: 24B -> Option<String>: 24B
 The difference comes down to whether the inner type has **invalid bit patterns (niches)** that a valid value can never occupy:
 
 1. **`u32` has no niche**: all \(2^{32}\) bit patterns across 4 bytes represent valid integers (`0` through `4,294,967,295`), requiring an external discriminant slot.
-2. **`&T` has a guaranteed niche, and composite types expose internal niches**: as established in [References](/memory/references/), a valid reference can never hold the zero address. Keep two guarantees distinct: first, for *any* `T` (both 8-byte `&i32` and 16-byte `&[i32]`), the standard library **guarantees that `Option<&T>`, `Option<&mut T>`, and `Option<Box<T>>` have the exact same size and alignment as the inner pointer**; second, **representing `None` specifically as all-zero bits** is guaranteed for sized targets (`T: Sized`), not for fat pointers. That `Option<String>` also measures `24B` reflects `rustc` exploiting a non-null niche inside `String`'s internal buffer pointer automatically (without promising which internal field carries it).
+2. **`&T` has a guaranteed niche, and composite types expose internal niches**: as established in [References](/guide/memory/references/), a valid reference can never hold the zero address. Keep two guarantees distinct: first, for *any* `T` (both 8-byte `&i32` and 16-byte `&[i32]`), the standard library **guarantees that `Option<&T>`, `Option<&mut T>`, and `Option<Box<T>>` have the exact same size and alignment as the inner pointer**; second, **representing `None` specifically as all-zero bits** is guaranteed for sized targets (`T: Sized`), not for fat pointers. That `Option<String>` also measures `24B` reflects `rustc` exploiting a non-null niche inside `String`'s internal buffer pointer automatically (without promising which internal field carries it).
 
-Rust calls this layout compression **niche optimization**. <span class="rr-keypoint">In memory, `Option<&T>` takes the exact same 8 bytes as a nullable C pointer; at compile time, `rustc` forbids dereferencing it until `None` is handled, while preserving `Some` vs. `None` semantics at runtime.</span> (Nesting `Option<Option<&i32>>` consumes the lone zero niche on the inner `None`, expanding the outer `Option` to 16 bytes; full ABI and niche rules are detailed in [Niche optimization in depth](/appendix/mechanisms/niche/).)
+Rust calls this layout compression **niche optimization**. <span class="rr-keypoint">In memory, `Option<&T>` takes the exact same 8 bytes as a nullable C pointer; at compile time, `rustc` forbids dereferencing it until `None` is handled, while preserving `Some` vs. `None` semantics at runtime.</span> (Nesting `Option<Option<&i32>>` consumes the lone zero niche on the inner `None`, expanding the outer `Option` to 16 bytes; full ABI and niche rules are detailed in [Niche optimization in depth](/guide/appendix/mechanisms/niche/).)
 
 ## Does eliminating `null` drown code in unwrapping boilerplate?
 
@@ -132,7 +132,7 @@ claimed = Some("founder"), remaining = None
 1. **Guard early with `let else` (or side-effect with `if let`)**: line 23 writes **`let Some(host) = raw_host else { return; };`**, bailing out on `None` and binding `host: &str` flat in the outer scope.
 2. **Fall back to a default (`unwrap_or`)**: line 24's **`profile.port.unwrap_or(8080)`** extracts `p` from `Some(p)` or substitutes `8080` on `None`.
 3. **Borrow inside a struct field without moving (`as_ref`)**: `unwrap_or(self, ...)` consumes `self` by value, so calling `profile.badge.unwrap_or(...)` directly on `Option<String>` would partially move `profile`. Line 28 calls **`profile.badge.as_ref()`** first, borrowing `&Option<String>` into **`Option<&String>`** (`.as_mut()` for mutable borrows) so `.unwrap_or(&fallback)` reads the string while leaving `profile.badge` untouched.
-4. **Extract ownership behind `&mut` while leaving `None` behind (`take`)**: inside `claim_badge(&mut self)`, moving `self.badge` directly out of `&mut Profile` would hit `E0507` ([Place expressions and value expressions](/types/places-and-values/)). Calling **`self.badge.take()`** swaps `None` into `self.badge` and hands out the previous `Some("founder")` by value (`.replace(new_val)` swaps in a replacement `Some`).
+4. **Extract ownership behind `&mut` while leaving `None` behind (`take`)**: inside `claim_badge(&mut self)`, moving `self.badge` directly out of `&mut Profile` would hit `E0507` ([Place expressions and value expressions](/guide/types/places-and-values/)). Calling **`self.badge.take()`** swaps `None` into `self.badge` and hands out the previous `Some("founder")` by value (`.replace(new_val)` swaps in a replacement `Some`).
 
 | Starting value | Goal | Idiom |
 | --- | --- | --- |

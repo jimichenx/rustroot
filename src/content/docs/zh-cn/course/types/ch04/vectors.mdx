@@ -41,7 +41,7 @@ first: 10, len: 3, empty len: 0
 <small class="code-source">源文件：<code>examples/types/slices/src/bin/vec-safety-rules.rs</code>（节选）</small>
 <Code code={vecSafetyRules} lang="rust" anchor="push_while_borrowed" />
 
-一旦取消第 14 行 `// names.push(String::from("Carol"));` 的注释，编译器会在 `push` 处报出与[引用与可变引用](/types/reference-constructors/)同源的读写冲突：
+一旦取消第 14 行 `// names.push(String::from("Carol"));` 的注释，编译器会在 `push` 处报出与[引用与可变引用](/guide/types/reference-constructors/)同源的读写冲突：
 
 <small class="code-source">编译器输出摘要（取消 vec-safety-rules.rs 第 14 行注释后）</small>
 ```text
@@ -56,7 +56,7 @@ error[E0502]: cannot borrow `names` as mutable because it is also borrowed as im
    |                        ------ immutable borrow later used here
 ```
 
-往列表末尾追加第 2 号元素，为什么会威胁到第 0 号元素的只读引用？这正是[引用与可变引用](/types/reference-constructors/)预告过的**内部元素地址悬垂现场**，根源在于 `Vec<T>` 的控制头与扩容机制。
+往列表末尾追加第 2 号元素，为什么会威胁到第 0 号元素的只读引用？这正是[引用与可变引用](/guide/types/reference-constructors/)预告过的**内部元素地址悬垂现场**，根源在于 `Vec<T>` 的控制头与扩容机制。
 
 ### 24 字节控制头与扩容
 
@@ -102,7 +102,7 @@ grown: len = 3, cap = 4, heap ptr = 0x95f037700
 
 ## 为什么不能按下标移走元素
 
-在 Java 中写 `String first = names.get(0);` 只会复制一份对象引用；但在 Rust 中，下标 **`names[0]`** 指代的是堆缓冲区第 0 格里的 **`String` 元素槽位本身**，类型是 `String` 而非 `&String`（底层对元素地址自动补了一层 `*` 解引用，这类指明内存槽位的语法将在[位置表达式与值表达式](/types/places-and-values/)中统一梳理）。
+在 Java 中写 `String first = names.get(0);` 只会复制一份对象引用；但在 Rust 中，下标 **`names[0]`** 指代的是堆缓冲区第 0 格里的 **`String` 元素槽位本身**，类型是 `String` 而非 `&String`（底层对元素地址自动补了一层 `*` 解引用，这类指明内存槽位的语法将在[位置表达式与值表达式](/guide/types/places-and-values/)中统一梳理）。
 
 把 `names[0]` 放在等号右侧时，语义是从该槽位取出一个值：开篇的 `scores[0]` 类型为实现了 `Copy` 的 `i32`，取值只是按位复制 4 字节；而 `names[0]` 类型为未实现 `Copy` 的 `String`，写下 `let first = names[0];` 等同于将第 0 格的 `String` **移动**给 `first`：
 
@@ -125,13 +125,13 @@ help: consider borrowing here
    |                 +
 ```
 
-拦截的物理原因与[数组](/types/arrays/)中的 `E0508` 一致：`Vec<T>` 必须保证堆缓冲区 `0..len` 范围内的每一个槽位都处于有效初始化状态，以便 `names` 离开作用域时按 `len` 逐一释放；单独移走第 0 格会在连续有效区间内部留下一格已失效的空位。
+拦截的物理原因与[数组](/guide/types/arrays/)中的 `E0508` 一致：`Vec<T>` 必须保证堆缓冲区 `0..len` 范围内的每一个槽位都处于有效初始化状态，以便 `names` 离开作用域时按 `len` 逐一释放；单独移走第 0 格会在连续有效区间内部留下一格已失效的空位。
 
 对照上面代码中的类型标注，访问或取出 `Vec<T>` 中的非 `Copy` 元素时，须区分「只借用引用」与「移走所有权并填平空位」两类操作：
 
 1. **只读借用（不接手所有权，原元素留在 `Vec` 内）**：
    - **`&names[i]`**：在下标前显式加上 `&`，取出槽位的只读引用 `&String`（若 `i >= len` 会在运行时触发 `panic` 终止）；
-   - **`names.get(i)`**：处理可能越界的下标时优先使用。它不像 `[]` 那样自动补 `*` 解引用，返回的具体类型是 **`Option<&T>`**（本例中为 `Option<&String>`）。Rust 没有 `null`，未越界时返回 **`Some(&names[i])`**——包裹在 `Some` 里的只是 8 字节只读引用，原 `String` 仍留在缓冲区中，因此不会触发移动；越界时安全返回 `None`（`Option` 的枚举结构将在[消灭空指针：`Option<T>` 与空位优化](/types/option-and-null/)中拆解）。
+   - **`names.get(i)`**：处理可能越界的下标时优先使用。它不像 `[]` 那样自动补 `*` 解引用，返回的具体类型是 **`Option<&T>`**（本例中为 `Option<&String>`）。Rust 没有 `null`，未越界时返回 **`Some(&names[i])`**——包裹在 `Some` 里的只是 8 字节只读引用，原 `String` 仍留在缓冲区中，因此不会触发移动；越界时安全返回 `None`（`Option` 的枚举结构将在[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)中拆解）。
 2. **移出所有权（同步缩减 `len` 消除空位）**：
    - **`names.pop()`**：移出末尾元素并返回 **`Option<T>`**（本例中为 `Option<String>`），同时将 `len` 减 `1`（空表返回 `None`，时间复杂度 `O(1)`）。留意下方运行输出：`second`（`Option<&String>`）与 `popped`（`Option<String>`）经 `{:?}` 打印出来外观同为 `Some("Bob")`，但前者只是借用读取，后者则真正移走了末尾元素的所有权（之后 `names` 只剩 `["Alice"]`）；
    - **`names.remove(i)`**：移出第 `i` 格元素 `T`，并将后方所有元素向前平移一格填补空位（`O(N)`）；

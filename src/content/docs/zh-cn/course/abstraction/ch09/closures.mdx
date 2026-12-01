@@ -26,7 +26,7 @@ println!("{}", add_base(5));
 
 顺着栈与堆模型追问：普通不捕获环境的函数指针 `fn(i32) -> i32` 只是 8 字节机器码地址；而在没有垃圾回收器暗中分配堆环境对象的 Rust 里，被 `add_base` 捕获的 `base` 存放在哪里？
 
-答案直接复用[结构体（`struct`）](/types/structs/)与[方法接收者三件套与自动解引用](/types/methods/)：**每写下一个闭包表达式，编译器就在编译期当场合成一个独一无二的匿名 `struct` 类型，把捕获的外部变量存为结构体字段，再将闭包体生成为该结构体上的调用方法：**
+答案直接复用[结构体（`struct`）](/guide/types/structs/)与[方法接收者三件套与自动解引用](/guide/types/methods/)：**每写下一个闭包表达式，编译器就在编译期当场合成一个独一无二的匿名 `struct` 类型，把捕获的外部变量存为结构体字段，再将闭包体生成为该结构体上的调用方法：**
 
 ```rust
 struct __Closure_1<'a> {
@@ -49,7 +49,7 @@ let add_base = __Closure_1 { base: &base };
 
 ## 接收者三件套投射：`Fn`、`FnMut` 与 `FnOnce`
 
-既然调用闭包 `f(args)` 就是调用匿名结构体上的方法，方法接收者便只有[方法接收者三件套与自动解引用](/types/methods/)确立的三种形态——`&self`、`&mut self` 与 `self`。标准库的三个闭包 `Trait` 正是这三种接收者的 1:1 映射（经 `#[lang]` 钩子与调用语法 `f(...)` 绑定）：
+既然调用闭包 `f(args)` 就是调用匿名结构体上的方法，方法接收者便只有[方法接收者三件套与自动解引用](/guide/types/methods/)确立的三种形态——`&self`、`&mut self` 与 `self`。标准库的三个闭包 `Trait` 正是这三种接收者的 1:1 映射（经 `#[lang]` 钩子与调用语法 `f(...)` 绑定）：
 
 ```rust
 pub trait FnOnce<Args> {

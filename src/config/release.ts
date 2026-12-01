@@ -43,7 +43,14 @@ function walk(dir: string, rel = ''): string[] {
 }
 
 function frame(slug: string): boolean {
-	return slug === 'index' || slug === '404' || slug === 'about' || slug.startsWith('about/');
+	return (
+		slug === 'index' ||
+		slug === '404' ||
+		slug === 'about' ||
+		slug.startsWith('about/') ||
+		slug === 'guide/about' ||
+		slug.startsWith('guide/about/')
+	);
 }
 
 function holdChapter(chapter: ChapterNode, held: Set<string>, listed: string[]): boolean {

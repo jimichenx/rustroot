@@ -9,7 +9,7 @@ sidebar:
 import { Aside, Code } from '@astrojs/starlight/components';
 import langItemTraits from '../../../../../../examples/types/traits/src/bin/lang-item-traits.rs?raw';
 
-在[章末视野：Rust 语言到底有多小？](/abstraction/kernel-and-library/)中我们看到，Rust 编译器内核不能硬编码依赖标准库的具体模块路径，也不能假设 `std` 一定存在（如嵌入式 `#![no_std]` 裸机环境）。
+在[章末视野：Rust 语言到底有多小？](/guide/abstraction/kernel-and-library/)中我们看到，Rust 编译器内核不能硬编码依赖标准库的具体模块路径，也不能假设 `std` 一定存在（如嵌入式 `#![no_std]` 裸机环境）。
 
 为了实现编译器内核与标准库的彻底解耦，Rust 建立了一套**基于字符串字面量的协议绑定机制——语言项（Lang Items）**。编译器内部只维护一张认识 `"add"`、`"copy"`、`"deref"` 等固定字符串名字的清单；而在标准库（`core`）源码中，对应的 Trait 定义上方则标有 `#[lang = "名称"]` 属性向编译器报名认领。例如 `Add` Trait 的真实源码结构如下：
 
@@ -38,7 +38,7 @@ pub trait Add<Rhs = Self> {
 | **`a == b`** / **`a != b`** | `std::cmp::{PartialEq, Eq}` | `fn eq(&self, other: &Rhs) -> bool` | 第 7 章 |
 | **`a < b`** / **`a > b`** | `std::cmp::{PartialOrd, Ord}` | `fn partial_cmp(&self, other: &Rhs) -> Option<Ordering>` | 第 7 章 |
 | **`col[i]`**（下标读取與修改） | `std::ops::{Index, IndexMut}` | `fn index(&self, idx: Idx) -> &Self::Output` | 第 4 章 |
-| **`for x in col`**（循环遍历） | `std::iter::{IntoIterator, Iterator}` | `fn into_iter(self) -> Self::IntoIter` | 第 9 章、[附录 B.3](/appendix/mechanisms/for-loop/) |
+| **`for x in col`**（循环遍历） | `std::iter::{IntoIterator, Iterator}` | `fn into_iter(self) -> Self::IntoIter` | 第 9 章、[附录 B.3](/guide/appendix/mechanisms/for-loop/) |
 | **`f(arg)`**（函数与闭包调用） | `std::ops::{Fn, FnMut, FnOnce}` | 分别以 `&self`、`&mut self`、`self` 调用 | 第 9 章 |
 | **`*ptr`**（解引用与自动脱壳） | `std::ops::{Deref, DerefMut}` | `fn deref(&self) -> &Self::Target` | 第 10 章 |
 | **离开作用域 `}` 自动清理** | `std::ops::Drop` | `fn drop(&mut self)`（编译器在作用域末尾自动插入） | 第 10 章 |

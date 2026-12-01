@@ -56,7 +56,7 @@ The bottleneck is that reading data and taking cleanup responsibility are bundle
 
 ## Passing an address—and why C raw pointers break the model
 
-Looking back at the layout in [The stack and the heap](/memory/stack-and-heap/), hardware already offers a natural mechanism: **instead of passing the three-word header inside `s`, take the eight-byte stack address of `s` and pass that address to the function.**
+Looking back at the layout in [The stack and the heap](/guide/memory/stack-and-heap/), hardware already offers a natural mechanism: **instead of passing the three-word header inside `s`, take the eight-byte stack address of `s` and pass that address to the function.**
 
 At the machine level, any value storing another memory address is, in the broad sense, a **pointer**. Given those eight bytes, the function follows the address to `s` on the stack, then follows `ptr` inside `s` to read `"hello"` on the heap, while the original variable `s` stays put.
 
@@ -113,7 +113,7 @@ fn print_it(msg) {     // ← receives a reference; takes on no cleanup duty
 ```
 
 <Aside type="note" title="Why allow only read access here?">
-The references designed in this section allow **reading** through an address, not mutating. Any number of readers can inspect the same bytes concurrently without conflict; allowing mutation through a reference—for instance, appending text to a string and triggering a heap reallocation that invalidates the old heap address—introduces read-write hazards. What exclusivity rules mutable references require is derived later in [References and mutable references](/types/reference-constructors/).
+The references designed in this section allow **reading** through an address, not mutating. Any number of readers can inspect the same bytes concurrently without conflict; allowing mutation through a reference—for instance, appending text to a string and triggering a heap reallocation that invalidates the old heap address—introduces read-write hazards. What exclusivity rules mutable references require is derived later in [References and mutable references](/guide/types/reference-constructors/).
 </Aside>
 
 ## The remaining hazard: physically, it is still an address

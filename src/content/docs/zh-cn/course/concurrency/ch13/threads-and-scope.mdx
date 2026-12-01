@@ -207,7 +207,7 @@ let worker = thread::spawn(|| {
 - 普通 `thread::spawn` 的签名写死了 **`F: 'static`**，所以任何携带局部借用的闭包都会被编译器拒之门外；
 - 而 `thread::scope` 引入了代表外部变量存活范围的生命周期参数 **`'env`**（如 `shared_logs` 的范围），并把内部 `s.spawn` 的签名约束写成了 **`F: 'env`**（只要闭包借用的变量活得比本次 `scope` 调用长即可）。
 
-至于底层实现，标准库在 `thread::scope` 函数体的最后一行用循环强制 `.join()` 阻塞等待所有子线程结束；正因为有了这条跑不掉的运行时汇合保证，标准库才敢在内部用极小范围的 `unsafe` 跨越操作系统线程接口，并对外暴露这个带着 `'env` 生命周期约束的安全签名。想深入了解其双生命周期签名源码与 2015 年 Rust 1.0 前夕著名的「内存泄漏危机（Leakpocalypse）」历史故事，请参阅[附录：`thread::scope` 底层揭秘](/appendix/mechanisms/scoped-threads/)。
+至于底层实现，标准库在 `thread::scope` 函数体的最后一行用循环强制 `.join()` 阻塞等待所有子线程结束；正因为有了这条跑不掉的运行时汇合保证，标准库才敢在内部用极小范围的 `unsafe` 跨越操作系统线程接口，并对外暴露这个带着 `'env` 生命周期约束的安全签名。想深入了解其双生命周期签名源码与 2015 年 Rust 1.0 前夕著名的「内存泄漏危机（Leakpocalypse）」历史故事，请参阅[附录：`thread::scope` 底层揭秘](/guide/appendix/mechanisms/scoped-threads/)。
 </Aside>
 
 ### 工程裁决：审查 AI 生成的冗余并发代码

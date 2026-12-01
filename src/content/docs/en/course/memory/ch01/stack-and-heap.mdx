@@ -74,7 +74,7 @@ Languages like Python, Java, and JavaScript hide the boundary between stack and 
 
 Distill this layout into the three physical facts our chapter model builds upon:
 
-1. **Values stored directly in local stack slots must have sizes known at compile time; data allocated or grown dynamically at runtime normally places its payload on the heap.** (Later, in [Strings](/types/strings/), we will also meet string literals baked into the executable's read-only data segment and slice views that own no heap allocation.)
+1. **Values stored directly in local stack slots must have sizes known at compile time; data allocated or grown dynamically at runtime normally places its payload on the heap.** (Later, in [Strings](/guide/types/strings/), we will also meet string literals baked into the executable's read-only data segment and slice views that own no heap allocation.)
 2. **In this chapter's local-variable model, heap data is accessed and managed through a fixed-size control header in the stack frame holding the heap block's starting address.**
 3. **Stack frames are reclaimed automatically on return; memory reclamation is fundamentally the problem of who returns dynamically allocated heap blocks and when.**
 

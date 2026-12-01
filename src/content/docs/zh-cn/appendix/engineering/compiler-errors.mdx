@@ -53,16 +53,16 @@ error[E0382]: borrow of moved value: `tag`
 
 | 错误码 | 典型报错摘要 | 触发的底层约束 | 关联主线章节 |
 | --- | --- | --- | --- |
-| **`E0382`** | `use / borrow of moved value` | 非 `Copy` 值转移释放责任后，原变量在编译期状态表中已标记失效 | [复制与移动](/memory/minimal-model/) |
-| **`E0507`** | `cannot move out of ... which is behind a shared reference` | 引用不承担释放责任，禁止通过 `&T` / `&mut T` 把内部非 `Copy` 字段移走掏空 | [引用](/memory/references/)、[位置表达式与值表达式](/types/places-and-values/) |
-| **`E0502`** / **`E0499`** | `cannot borrow as mutable because it is also borrowed as immutable`（或 `more than once`） | 同一有效区间内，共享只读引用 `&T` 与独占可变引用 `&mut T` 互斥（且 `&mut T` 不可并存） | [引用类型构造器](/types/reference-constructors/)、[借用疑难排障](/pointers/borrowing-puzzles/) |
-| **`E0596`** | `cannot borrow ... as mutable, as it is not declared as mutable` | 变量绑定未声明 `let mut`，或试图穿透只读引用 `&T` 获取内部字段的 `&mut` | [变量绑定与可变性](/memory/bindings/) |
-| **`E0597`** | `... does not live long enough` | 被借用数据的存活作用域短于引用本身的有效使用区间，放行会产生悬垂引用 | [悬垂引用](/memory/lifetimes/) |
-| **`E0515`** / **`E0106`** | `cannot return value referencing local variable` / `missing lifetime specifier` | 禁止向函数外返回当前栈帧局部变量的引用（`E0515`）；多输入或无输入返回引用时需显式关联生命周期（`E0106`） | [跨函数签名的生命周期](/pointers/lifetime-functions/) |
-| **`E0308`** | `mismatched types` | 静态类型不匹配（高频诱因：函数末尾多写分号变成单元类型 `()`，或混淆 `String` 与 `&str`） | [函数、语句与表达式](/appendix/basics/functions/)、[字符串](/types/strings/) |
-| **`E0277`** | `the trait bound ... is not satisfied`（含 `cannot be sent between threads safely`） | 类型未实现目标函数要求的 Trait（如缺 `Debug` / `From`，或跨线程/`async` 持有未实现 `Send` 的 `Rc` / `MutexGuard`） | [Trait 与泛型约束](/abstraction/traits-and-bounds/)、[Send 与 Sync](/concurrency/send-and-sync/) |
-| **`E0038`** | `the trait ... is not dyn compatible`（旧版称 `cannot be made into an object`） | Trait 含有泛型方法、无 `&self` 关联函数或返回 `Self`，编译器无法生成固定布局的虚表 `vtable` | [dyn Trait 与虚表](/abstraction/dyn-trait-and-vtable/) |
-| **`E0117`** | `only traits defined in the current crate can be implemented for external types` | 违反孤儿规则：禁止在当前 `crate` 为外部类型实现外部 Trait，防止多包链接与容器不变量冲突 | [孤儿规则与全局一致性](/abstraction/orphan-rule-and-coherence/)、[Newtype 模式](/architecture/newtype-and-parse/) |
+| **`E0382`** | `use / borrow of moved value` | 非 `Copy` 值转移释放责任后，原变量在编译期状态表中已标记失效 | [复制与移动](/guide/memory/minimal-model/) |
+| **`E0507`** | `cannot move out of ... which is behind a shared reference` | 引用不承担释放责任，禁止通过 `&T` / `&mut T` 把内部非 `Copy` 字段移走掏空 | [引用](/guide/memory/references/)、[位置表达式与值表达式](/guide/types/places-and-values/) |
+| **`E0502`** / **`E0499`** | `cannot borrow as mutable because it is also borrowed as immutable`（或 `more than once`） | 同一有效区间内，共享只读引用 `&T` 与独占可变引用 `&mut T` 互斥（且 `&mut T` 不可并存） | [引用类型构造器](/guide/types/reference-constructors/)、[借用疑难排障](/guide/pointers/borrowing-puzzles/) |
+| **`E0596`** | `cannot borrow ... as mutable, as it is not declared as mutable` | 变量绑定未声明 `let mut`，或试图穿透只读引用 `&T` 获取内部字段的 `&mut` | [变量绑定与可变性](/guide/memory/bindings/) |
+| **`E0597`** | `... does not live long enough` | 被借用数据的存活作用域短于引用本身的有效使用区间，放行会产生悬垂引用 | [悬垂引用](/guide/memory/lifetimes/) |
+| **`E0515`** / **`E0106`** | `cannot return value referencing local variable` / `missing lifetime specifier` | 禁止向函数外返回当前栈帧局部变量的引用（`E0515`）；多输入或无输入返回引用时需显式关联生命周期（`E0106`） | [跨函数签名的生命周期](/guide/pointers/lifetime-functions/) |
+| **`E0308`** | `mismatched types` | 静态类型不匹配（高频诱因：函数末尾多写分号变成单元类型 `()`，或混淆 `String` 与 `&str`） | [函数、语句与表达式](/guide/appendix/basics/functions/)、[字符串](/guide/types/strings/) |
+| **`E0277`** | `the trait bound ... is not satisfied`（含 `cannot be sent between threads safely`） | 类型未实现目标函数要求的 Trait（如缺 `Debug` / `From`，或跨线程/`async` 持有未实现 `Send` 的 `Rc` / `MutexGuard`） | [Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)、[Send 与 Sync](/guide/concurrency/send-and-sync/) |
+| **`E0038`** | `the trait ... is not dyn compatible`（旧版称 `cannot be made into an object`） | Trait 含有泛型方法、无 `&self` 关联函数或返回 `Self`，编译器无法生成固定布局的虚表 `vtable` | [dyn Trait 与虚表](/guide/abstraction/dyn-trait-and-vtable/) |
+| **`E0117`** | `only traits defined in the current crate can be implemented for external types` | 违反孤儿规则：禁止在当前 `crate` 为外部类型实现外部 Trait，防止多包链接与容器不变量冲突 | [孤儿规则与全局一致性](/guide/abstraction/orphan-rule-and-coherence/)、[Newtype 模式](/guide/architecture/newtype-and-parse/) |
 
 ---
 
@@ -101,11 +101,11 @@ fn domain_of(account: &Account) -> Option<&str> {
 
 ### 2. 借用与可变性排他组：`E0502` / `E0499`
 
-当你已经持有一个集合或结构体的共享借用（如 `let first = &scores[0];`），在最后一次读取 `first` **之前**又尝试调用 `scores.push(40)`（需要 `&mut scores`），编译器就会报 `E0502`。正如我们在[向量 `Vec<T>`](/types/vectors/)中推导过的，`push` 一旦触发堆缓冲区扩容搬迁，原地址失效，后面再读 `first` 就会读到已释放的内存。
+当你已经持有一个集合或结构体的共享借用（如 `let first = &scores[0];`），在最后一次读取 `first` **之前**又尝试调用 `scores.push(40)`（需要 `&mut scores`），编译器就会报 `E0502`。正如我们在[向量 `Vec<T>`](/guide/types/vectors/)中推导过的，`push` 一旦触发堆缓冲区扩容搬迁，原地址失效，后面再读 `first` 就会读到已释放的内存。
 
 遇到 `E0502` / `E0499` 时，按以下三步依次排查：
 1. **调整读写语句顺序（利用 NLL 非词法生命周期）**：借用检查器按引用的**最后一次实际使用位置**结算借用区间，而不是死板地算到花括号 `}` 末尾。只要把读取 `first` 的操作挪到 `scores.push(40)` 之前，共享借用当场结束，后续可变借用自然放行；
-2. **拆分结构体独立字段借用**：如果是在同一个结构体上同时读字段 `a`、写字段 `b`，不要写一个锁死整个 `&mut self` 的辅助方法，而是直接拆开访问 `self.a` 与 `&mut self.b`（详见[借用检查器疑难排障](/pointers/borrowing-puzzles/)）；
+2. **拆分结构体独立字段借用**：如果是在同一个结构体上同时读字段 `a`、写字段 `b`，不要写一个锁死整个 `&mut self` 的辅助方法，而是直接拆开访问 `self.a` 与 `&mut self.b`（详见[借用检查器疑难排障](/guide/pointers/borrowing-puzzles/)）；
 3. **同一切片的不重叠可变切分**：需要同时修改同一数组的前半段和后半段时，调用标准库安全抽象 `.split_at_mut(mid)`，而不是两次写 `&mut slice[..]`。
 
 <small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/e0382-and-e0502.rs</code></small>
@@ -121,7 +121,7 @@ fn domain_of(account: &Account) -> Option<&str> {
 #### 绝对不要用 `'static` 掩盖 `E0597` / `E0515`
 当你在内部代码块创建了一个临时 `String`，试图把它的引用赋给外层变量（报 `E0597: does not live long enough`），或者试图在函数里拼接出新字符串后返回 `&str`（报 `E0515: cannot return value referencing local variable`）时，**最常见的误修就是听信局部报错提示，把返回类型改成 `&'static str`**。
 
-回想[`'static` 的真相与生命周期型变](/pointers/lifetime-variance-and-static/)中的结论：`'static` 引用意味着数据必须存放在二进制只读数据段（如硬编码字符串字面量 `"hello"`）或者通过内存泄漏驻留整个进程运行期。函数内部新算出来的数据存活在当前栈帧或局部堆所有者名下，栈帧退场时所有者必然释放——**没有任何生命周期标注语法能延长一个局部变量的实际存活时间**。
+回想[`'static` 的真相与生命周期型变](/guide/pointers/lifetime-variance-and-static/)中的结论：`'static` 引用意味着数据必须存放在二进制只读数据段（如硬编码字符串字面量 `"hello"`）或者通过内存泄漏驻留整个进程运行期。函数内部新算出来的数据存活在当前栈帧或局部堆所有者名下，栈帧退场时所有者必然释放——**没有任何生命周期标注语法能延长一个局部变量的实际存活时间**。
 
 - **解决 `E0515`（函数返回新造数据）**：直接把返回值签名从 `&str` / `&[T]` 改为拥有所有权的 **`String` / `Vec<T>`**。按值返回只会复制栈上 24 字节控制头，堆上数据原地不动，释放责任干净地移交给调用方；
 - **解决 `E0597`（局部所有者退场过早）**：把数据所有者的 `let` 声明提到外层作用域，确保所有者的声明排在引用之前（局部变量按声明逆序释放，先声明的活得更长）：
@@ -137,7 +137,7 @@ fn domain_of(account: &Account) -> Option<&str> {
 ### 4. 类型、Trait 与并发安全组：`E0308` 与 `E0277`
 
 #### `E0308`（多写一个分号引发的 `expected T, found ()`）
-如果编译器报出 `expected i32, found ()`，第一时间检查函数体或 `if / else` 分支的**最后一行末尾是不是多加了一个分号 `;`**。在 Rust 中，表达式末尾一旦加上分号就变成了不产出有效值的语句，整个代码块求值为零字节的单元类型 `()`（详见[函数、语句与表达式](/appendix/basics/functions/)）。
+如果编译器报出 `expected i32, found ()`，第一时间检查函数体或 `if / else` 分支的**最后一行末尾是不是多加了一个分号 `;`**。在 Rust 中，表达式末尾一旦加上分号就变成了不产出有效值的语句，整个代码块求值为零字节的单元类型 `()`（详见[函数、语句与表达式](/guide/appendix/basics/functions/)）。
 
 #### `E0277` 的并发与异步变体：未满足 `Send` 约束
 普通业务里的 `E0277` 往往只是打印自定义结构体时忘了加 `#[derive(Debug)]`，或者 `?` 错误早退时缺少对应的 `From` 转换实现。但在多线程（`thread::spawn`）与异步运行时（`tokio::spawn`）中，`E0277` 会呈现为并发安全约束报错：
@@ -151,7 +151,7 @@ error[E0277]: `Rc<String>` cannot be sent between threads safely
 
 这类并发 `E0277` 集中在两个高频现场：
 1. **跨线程传递单线程容器**：`Rc<T>` 与 `RefCell<T>` 使用普通非原子整数维护计数，多线程并发读写计数会产生数据竞争，因此标准库显式移除了它们的 `Send` 实现。跨线程共享只读数据换用原子引用计数 **`Arc<T>`**，需要内部修改再配合 `Mutex<T>` 或 `RwLock<T>`；
-2. **`async fn` 中跨 `.await` 持有了同步锁守卫 `MutexGuard`**：在多线程异步调度器中，任务在 `.await` 挂起恢复后可能被调度到另一个工作线程继续执行，因此跨 `.await` 存活的所有局部变量都必须满足 `Send`；而标准库的 `std::sync::MutexGuard` 未实现 `Send`。**正确改法通常不是盲目替换成开销更高的异步锁**，而是用一对花括号 `{ let mut guard = state.lock().unwrap(); ... }` 把锁的读取与修改限制在同步块内，保证在到达 `.await` 之前提前释放 `MutexGuard`（详见[async/await 实战与并发陷阱](/concurrency/async-await-in-practice/)）。
+2. **`async fn` 中跨 `.await` 持有了同步锁守卫 `MutexGuard`**：在多线程异步调度器中，任务在 `.await` 挂起恢复后可能被调度到另一个工作线程继续执行，因此跨 `.await` 存活的所有局部变量都必须满足 `Send`；而标准库的 `std::sync::MutexGuard` 未实现 `Send`。**正确改法通常不是盲目替换成开销更高的异步锁**，而是用一对花括号 `{ let mut guard = state.lock().unwrap(); ... }` 把锁的读取与修改限制在同步块内，保证在到达 `.await` 之前提前释放 `MutexGuard`（详见[async/await 实战与并发陷阱](/guide/concurrency/async-await-in-practice/)）。
 
 <small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/e0277-send-across-threads.rs</code></small>
 <Code

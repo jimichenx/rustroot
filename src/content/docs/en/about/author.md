@@ -24,6 +24,6 @@ The text and figures on this site are licensed under [CC BY-NC-ND 4.0](https://c
 
 For non-commercial sharing or citation, credit the author and link to this page or [rustroot.dev](https://rustroot.dev):
 
-> jimichen, Rust Root, https://rustroot.dev/about/author/
+> jimichen, Rust Root, https://rustroot.dev/guide/about/author/
 
 Commercial use, paid training, and adaptations require prior written permission.

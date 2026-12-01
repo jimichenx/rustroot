@@ -40,7 +40,7 @@ import modulesPub from '../../../../../../examples/appendix/basic-syntax/src/bin
 
 ## 二、为什么 `String` 和 `Option` 不用写 `use`？（Prelude 机制）
 
-在写 Rust 代码时，如果你要用哈希表，必须在文件开头写一行 `use std::collections::HashMap;`；[标量那一节](/appendix/basics/scalars-and-tuples/)测类型大小时，也写了 `use std::mem::size_of;`。
+在写 Rust 代码时，如果你要用哈希表，必须在文件开头写一行 `use std::collections::HashMap;`；[标量那一节](/guide/appendix/basics/scalars-and-tuples/)测类型大小时，也写了 `use std::mem::size_of;`。
 
 但你可能会奇怪：**像 `String`、`Vec<T>`、`Box<T>`、`Option<T>`（以及它的变体 `Some` / `None`）、`Result<T, E>`（以及 `Ok` / `Err`），还有 `Copy`、`Clone`、`Drop` 这些天天在用的东西，它们明明也全都是标准库里定义的类型和 Trait，并不是语言关键字，为什么我们从来不需要写 `use` 就能直接用？**
 

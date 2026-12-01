@@ -87,7 +87,7 @@ Opting into implicit copying is therefore an explicit authorial commitment via `
 
 What happens when a struct mixes a non-`Copy` `String` field with a `Copy` `u32` field, and you move only the `String` field into a new variable?
 
-In [Arrays](/types/arrays/) and [Vectors](/types/vectors/), `let s = names[0];` was rejected because an index `i` can be computed at runtime, leaving the compiler unable to track which element slot was vacated. **Struct field names like `user.name`, by contrast, are fixed statically in source code.** Run the experiment below (`#[derive(Debug)]` enables `{:?}` formatting):
+In [Arrays](/guide/types/arrays/) and [Vectors](/guide/types/vectors/), `let s = names[0];` was rejected because an index `i` can be computed at runtime, leaving the compiler unable to track which element slot was vacated. **Struct field names like `user.name`, by contrast, are fixed statically in source code.** Run the experiment below (`#[derive(Debug)]` enables `{:?}` formatting):
 
 <small class="code-source">Source: <code>examples/types/structs/src/bin/partial-move.rs</code></small>
 <Code code={partialMove} lang="rust" />

@@ -7,7 +7,7 @@ id: variables
 
 In most mainstream languages, declaring and assigning variables barely calls for discussion: you define a variable, store a value with `=`, and read or replace it whenever you want. Early in Rust, however, the very first lines of code trigger a stream of compiler rejections—why an original variable becomes unusable right after assignment, or why a newly declared variable forbids mutating its contents by default.
 
-[From automatic reclamation to ownership](/memory/ownership/) established the underlying reason: in garbage-collected (GC) languages, `=` copies a value or an object reference while the runtime handles reclamation behind the scenes; in Rust, every `let` and `=` transfers or triggers **cleanup responsibility** at compile time.
+[From automatic reclamation to ownership](/guide/memory/ownership/) established the underlying reason: in garbage-collected (GC) languages, `=` copies a value or an object reference while the runtime handles reclamation behind the scenes; in Rust, every `let` and `=` transfers or triggers **cleanup responsibility** at compile time.
 
 This chapter opens the compiler. Starting from your first runnable Rust program, we follow the three variable operations that appear throughout everyday code: defining a new variable with `let x = ...` across copy, move, and borrowing; reassigning an existing variable with `x = ...` to inspect mutability permissions and where the old value goes; and repeating `let x = ...` to declare a new variable of the same name while tracing scope and drop timing.
 
