@@ -9,7 +9,7 @@ sidebar:
 import { Aside, Code } from '@astrojs/starlight/components';
 import langItemTraits from '../../../../../../examples/types/traits/src/bin/lang-item-traits.rs?raw';
 
-在[章末视野：Rust 语言到底有多小？](/guide/abstraction/kernel-and-library/)中我们看到，Rust 编译器内核不能硬编码依赖标准库的具体模块路径，也不能假设 `std` 一定存在（如嵌入式 `#![no_std]` 裸机环境）。
+在[标准库 Trait 全景](/guide/abstraction/trait-landscape/)与[章末视野：Rust 语言到底有多小？](/guide/abstraction/kernel-and-library/)中我们看到，Rust 编译器内核不能硬编码依赖标准库的具体模块路径，也不能假设 `std` 一定存在（如嵌入式 `#![no_std]` 裸机环境）。
 
 为了实现编译器内核与标准库的彻底解耦，Rust 建立了一套**基于字符串字面量的协议绑定机制——语言项（Lang Items）**。编译器内部只维护一张认识 `"add"`、`"copy"`、`"deref"` 等固定字符串名字的清单；而在标准库（`core`）源码中，对应的 Trait 定义上方则标有 `#[lang = "名称"]` 属性向编译器报名认领。例如 `Add` Trait 的真实源码结构如下：
 
@@ -67,7 +67,7 @@ pub trait Add<Rhs = Self> {
 
 ## 三、 完全限定语法（`<Type as Trait>::method`）与同名方法消歧
 
-在本文开头，我们看到编译器把 `a + b` 降级为了 **`<TypeA as Add>::add(a, b)`**；在第 7 章 7.4 节中，我们也见过 `?` 运算符调用 **`<AppError as From<ParseIntError>>::from(e)`**。
+在本文开头，我们看到编译器把 `a + b` 降级为了 **`<TypeA as Add>::add(a, b)`**；在[`From` / `Into` Trait 与一揽子实现](/guide/abstraction/conversions-and-from/)中，我们也见过 `?` 运算符调用 **`<AppError as From<ParseIntError>>::from(e)`**。
 
 这种 **`<具体类型 as Trait名>::方法名(参数...)`** 的写法，在 Rust 中称为**完全限定语法（Fully Qualified Syntax）**。
 

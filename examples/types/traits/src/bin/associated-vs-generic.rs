@@ -19,6 +19,13 @@ impl MyFrom<&str> for Packet {
         Packet { len: text.len() }
     }
 }
+
+fn into_packet<T>(src: T) -> Packet
+where
+    Packet: MyFrom<T>,
+{
+    Packet::my_from(src)
+}
 // ANCHOR_END: generic_trait
 
 struct Counter {
@@ -81,8 +88,8 @@ where
 // ANCHOR_END: assoc_type
 
 fn main() {
-    let p1 = Packet::my_from(64usize);
-    let p2 = Packet::my_from("hello");
+    let p1 = into_packet(64usize);
+    let p2 = into_packet("hello");
     println!("packets: {}, {}", p1.len, p2.len);
 
     let mut c = Counter { current: 0 };

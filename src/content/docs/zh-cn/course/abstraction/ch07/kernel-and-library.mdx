@@ -1,10 +1,14 @@
 ---
 title: "Rust 语言到底有多小：内核机制、语言项与库策略"
-description: 从「机制与策略分离」原则出发，总结为什么几行签名的 Trait 能撑起全语言的行为扩展，并通过 #[lang] 钩子与生态公共约定把其他语言的内置特性下放给库实现。
+description: 从「机制与策略分离」原则出发，总结为什么几行签名的 Trait 能撑起全语言的行为扩展，以及极小内核如何与 core、alloc、std 三层标准库分工协作。
 share: "内核只管基础检查与单态化。Trait 凭借零开销展开与事后扩展挑起库策略，`#![no_std]` 即可剥离系统依赖。"
+draft: true
 sidebar:
   label: 语言有多小：内核与库
-  order: 8
+  order: 9
+  badge:
+    text: 草稿
+    variant: caution
 ---
 
 回看迄今接触的核心机制，可以发现一个贯穿全语言的结构特征：在 C++、Java、Python 或 Go 中由编译器硬编码处理的内置特性，在 Rust 中大多只是写在标准库甚至第三方库里的普通类型与 Trait：
@@ -44,46 +48,14 @@ Rust 将这两层明确拆开：
 
 <span class="rr-keypoint">编译期单态化消除了调用成本，事后实现与孤儿规则打通了跨包扩展，关联类型与一揽子实现补齐了类型推导——三者合流，才让语法极简的 Trait 足以替代其他语言里成套的内置特性。</span>
 
-## 标准库 Trait 的两大阵营
-
-既然运算符和堆容器都不写死在编译器里，极小内核如何与库协同工作？按**与编译器的关系**，本章学过的标准库 Trait 分为两大阵营。
-
-### 系统钩子 Trait（语言项 `#[lang]`）
-
-写下 `a + b`、`a == b` 或 `b = a`（按位复制）时，编译器在语法降级（Desugar）阶段会将它们翻译为特定 Trait 方法调用，例如把 `a + b` 降级为 `Add::add(a, b)`。
-
-为了不让编译器反向硬编码依赖 `std::ops::Add` 模块路径（裸机环境下甚至不存在 `std`），Rust 采用**字符串标识绑定（语言项 Lang Items）**：
-
-```rust
-#[lang = "add"]
-pub trait Add<Rhs = Self> {
-    type Output;
-    fn add(self, rhs: Rhs) -> Self::Output;
-}
-
-#[lang = "copy"]
-pub trait Copy: Clone {}
-```
-
-编译器内部只认 `"add"`、`"copy"`、`"eq"` 等固定字符串标识，官方 `core` 库在对应 Trait 上标注 `#[lang = "..."]` 认领标识。自定义类型只需加上 `#[derive(Debug, Clone, Copy, PartialEq, Eq)]` 或手写 `impl Add`，即可接入原生运算符语法；完整清单可查阅附录「[编译器钩子 Trait 速查](/guide/appendix/mechanisms/lang-item-traits/)」。
-
-### 生态公共约定 Trait
-
-另一批高频 Trait——**`From` / `Into`、`AsRef`、`Borrow`、`ToOwned`、`TryFrom`、`Default`、`Display`**——并无对应的运算符语法，也不在编译器的 `#[lang]` 清单中。
-
-<span class="rr-keypoint">标准库统一定义这批编译器不感知的 Trait，是为了给全生态提供统一的公共协作约定。</span>若无官方统一的 `AsRef`、`Borrow` 与 `From`，第三方库各自发明互不兼容的转换接口，跨库边界便会堆满胶水代码；有了标准库 Trait 与孤儿规则保障唯一性，所有库围绕同一套约束定义签名，业务类型实现一次即可接入全生态。
-
-| 阵营 | 与编译器关系 | 代表 Trait | 架构作用 |
-| --- | --- | --- | --- |
-| **系统钩子 Trait** | 经 `#[lang = "..."]` 与运算符及控制流语法绑定 | `Copy`、`Add`、`PartialEq` | 解耦编译器与标准库路径，向自定义类型开放原生语法 |
-| **生态约定 Trait** | 编译器不感知，纯库级定义 | `From` / `Into`、`AsRef`、`Borrow`、`ToOwned`、`TryFrom`、`Default` | 充当核心库、第三方包与业务代码的公共通信约定 |
+回扣[标准库 Trait 全景](/guide/abstraction/trait-landscape/)确立的两大阵营分工，极小内核与标准库的协同边界非常清晰：编译器内核只认 `#[lang = "..."]` 绑定的少数系统钩子标识，把原生运算符与拷贝标记开放给自定义类型；至于 `From`、`AsRef`、`Borrow` 与 `TryFrom` 等公共约定，编译器则完全不感知，纯粹交由标准库与第三方包围绕同一套 Trait 协作。
 
 ## 直接证据：`#![no_std]` 与标准库三层拆分
 
 内核与库解耦的直接体现，是官方标准库按环境依赖拆分为三个递进的独立 `crate`：
 
-1. **`core`（零操作系统、零堆分配）**：不依赖操作系统 API 与堆分配器。`Option<T>`、`Result<T, E>`、切片操作以及 `Copy`、`Add`、`From`、`TryFrom`、`AsRef`、`Borrow` 等核心 Trait 全部位于 `core` 中；
-2. **`alloc`（接入堆分配器即可使用）**：在无操作系统但提供堆分配器的硬件上，引入 `alloc` 即可获得 `Vec<T>`、`String`、`ToOwned` 以及各类堆智能指针；
+1. **`core`（零操作系统、零堆分配）**：不依赖操作系统 API 与堆分配器。`Option<T>`、`Result<T, E>`、切片操作以及 `Copy`、`Add`、`From`、`TryFrom`、`AsRef`、`Borrow`、`Default` 等核心 Trait 全部位于 `core` 中；
+2. **`alloc`（接入堆分配器即可使用）**：在无操作系统但提供堆分配器的硬件上，引入 `alloc` 即可获得 `Vec<T>`、`String`、需要将切片复制上堆的 `ToOwned` 以及各类堆智能指针；
 3. **`std`（依赖操作系统服务）**：桌面与服务端默认启用，封装文件（`std::fs`）、网络（`std::net`）、线程（`std::thread`）等系统调用。这套极小内核取舍的横向对比可参阅附录「[Rust 的三条设计取舍](/guide/appendix/comparisons/design-philosophy/)」。
 
 开发操作系统内核、单片机固件或精简 WebAssembly 模块时，只需在入口写一行 `#![no_std]` 卸下 `std`，所有权检查、模式匹配、泛型单态化与 `core` 中的全部 Trait 依然原样工作。

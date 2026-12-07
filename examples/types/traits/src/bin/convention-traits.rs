@@ -1,17 +1,20 @@
 use std::mem;
 
 // ANCHOR: port_try_from
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 struct Port(u16);
 
+#[derive(Debug)]
+struct InvalidPort;
+
 impl TryFrom<u32> for Port {
-    type Error = &'static str;
+    type Error = InvalidPort;
 
     fn try_from(raw: u32) -> Result<Self, Self::Error> {
         if (1..=65535).contains(&raw) {
             Ok(Port(raw as u16))
         } else {
-            Err("port out of 1..=65535 range")
+            Err(InvalidPort)
         }
     }
 }

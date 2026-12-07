@@ -2,9 +2,13 @@
 title: "AsRef、AsMut 与 Borrow Trait：借用视图与只读 API 设计"
 description: "从标准库 `AsRef`、`AsMut` 与 `Borrow` Trait 的定义与 `?Sized` 约束出发，掌握多载体只读接口、自定义缓冲区读写视图接入与 `HashMap` 语义等价查询边界。"
 share: "`AsRef` 与 `AsMut` 零分配借出跨载体视图。`Borrow` 额外保证哈希与相等性一致。"
+draft: true
 sidebar:
   label: AsRef、AsMut 与 Borrow
-  order: 5
+  order: 6
+  badge:
+    text: 草稿
+    variant: caution
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
@@ -12,9 +16,9 @@ import asrefAndBorrow from '../../../../../../../examples/types/traits/src/bin/a
 
 上一节的 `From` 与 `Into` 处理的是**按值转换**：函数接管数据的所有权，往往伴随原变量失效或新的堆内存分配。但在日常开发中，更多函数不需要持有数据，只想**临时借用数据做只读检查或原地修改**。
 
-以检查文件路径为例，调用方手里的路径可能是字符串字面量、堆上字符串，或是专门的路径类型。若按值转成拥有所有权的类型，每次只读调用都要额外分配堆内存或移走原变量；若把参数写死成某一种引用，拿着其他载体的调用方又得每次手动转换。要在**零堆分配、不移走原变量**的前提下让不同载体借出同一种引用视图，标准库提供了 **`AsRef`**、**`AsMut`** 与 **`Borrow`** Trait。
+以检查文件路径为例，调用方手里的路径可能是字符串字面量、堆字符串，或是专门的路径类型。若每次只读检查都要转成拥有所有权的类型，就会平白付出堆分配或移走原变量的代价；要在**零堆分配、不移走原变量**的前提下兼容多种载体，标准库提供了 **`AsRef`**、**`AsMut`** 与 **`Borrow`** Trait。
 
-## 标准库的 `AsRef<T>` 与 `AsMut<T>`：零分配读写视图
+## 标准库的 `AsRef<T>` 与 `AsMut<T>`：零分配视图与 `?Sized`
 
 `core::convert` 中这两个借用视图 Trait 的定义成对出现：
 
@@ -28,36 +32,39 @@ pub trait AsMut<T: ?Sized> {
 }
 ```
 
-对照上一节的 `From` / `Into`，这里有两处底层机制变化：
+这两个方法不移走所有权，也不申请堆内存。`as_ref(&self) -> &T` 与 `as_mut(&mut self) -> &mut T` 只从原数据提取一层只读引用或独占可变引用（8 字节瘦指针或 16 字节胖指针），原变量在调用后保持完全有效。
 
-1. **借出引用而非转移所有权**：`as_ref(&self) -> &T` 与 `as_mut(&mut self) -> &mut T` 只从原数据提取一层共享引用或独占引用（8 字节瘦指针或 16 字节胖指针），不申请堆内存，也不消耗原变量。
-2. **用 `T: ?Sized` 放开动态大小目标**：Rust 泛型参数 `<T>` 默认隐含编译期定长约束 `T: Sized`。而借用视图最核心的目标恰恰是 `str`、`[u8]` 或系统路径 `Path` 这类动态大小类型；加上 `?Sized` 解除定长限制后，`&T` 才能合法落地为指向切片数据的胖指针。标准库已为字符串与系统路径（切片 `Path` 及其堆所有者 `PathBuf`）统一实现了 `AsRef<Path>`，这正是 `std::fs::File::open<P: AsRef<Path>>(path: P)` 能同时接纳 `"Cargo.toml"` 与 `&PathBuf` 的原因。
+留意签名尖括号里的 **`T: ?Sized`**。回扣[泛型与单态化](/guide/abstraction/generics-and-monomorphization/)，Rust 的泛型参数 `<T>` 默认隐含编译期定长约束 `T: Sized`；但借用视图最核心的目标恰恰是 `str`、`[u8]` 或系统路径 `Path` 这类动态大小类型（DST）。
 
-## 消费与供给：函数多载体入参与业务类型接入
+在 `AsRef<T>` 中，`T` 从未按值裸露出现，只挂在引用 `&T` 后面——如[切片与胖指针：`[T]` 与 `&[T]`](/guide/types/slices/)所示，指向动态大小类型的 `&str` 与 `&[u8]` 本身是大小固定为 16 字节的胖指针。加上语言唯一的放宽约束 `?Sized`（「编译期大小未必固定」）后，`T` 才能合法填入 `str`、`[u8]` 与 `Path`，这也是 `std::fs::File::open<P: AsRef<Path>>(path: P)` 能同时接纳 `"Cargo.toml"` 与 `&PathBuf` 的前提。
 
-在工程开发中，`AsRef` 与 `AsMut` 同时覆盖「设计通用函数入口」与「让自定义业务类型接入生态」两端。
+## 消费与供给：多载体函数入参与业务缓冲区接入
 
-### 用 `AsRef` 设计单参与切片入口的三条边界
+在工程代码中，`AsRef` 与 `AsMut` 同时服务于「编写通用的函数入口」与「让自定义业务结构接入生态」两端。
 
-下面的示例展示了 `AsRef` 在函数参数上的两种高频写法。第一处是单参入口 `has_toml_ext`，它接收任意能借出 `&Path` 的载体并检查文件扩展名。第二处是切片入口 `join_hosts`：若参数写死为 `&[&str]`，调用方的 `Vec<String>` 无法直接传入（24 字节 `String` 与 16 字节 `&str` 在连续内存中的元素布局不同）；改写为泛型切片 `hosts: &[S]`（`S: AsRef<str>`）后，`&[&str]` 与 `&Vec<String>` 就能零分配共用同一入口：
+### 用 `AsRef` 设计多载体入口的三条工程边界
+
+下面的示例展示了 `AsRef` 在函数参数上的两种高频用法：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/asref-and-borrow.rs</code>（节选）</small>
 <Code code={asrefAndBorrow} lang="rust" anchor="path_and_slice" />
 
-编写或调用这类泛型接口时，需守住三条边界：
+第一处是单参入口 `has_toml_ext`，接收任意能借出 `&Path` 的载体检查扩展名。第二处是切片入口 `join_hosts`：因为连续内存中 24 字节的 `String` 与 16 字节的 `&str` 元素步长不同，`&Vec<String>` 无法直接传给 `&[&str]`；把参数写成泛型切片 `hosts: &[S]`（`S: AsRef<str>`）后，`&[&str]` 与 `&Vec<String>` 就能零堆分配共用同一入口。
 
-1. **后续仍需使用的所有者传参要加 `&`**：`has_toml_ext<P: AsRef<Path>>(path: P)` 按值声明了形参 `P`。得益于标准库内置的引用桥接一揽子实现 `impl<T: ?Sized, U: ?Sized> AsRef<U> for &T where T: AsRef<U>`，传 `&owned_path` 时 `P` 推导为可复制的 `&PathBuf`，原变量继续有效；**一旦漏写 `&` 写成 `has_toml_ext(owned_path)`，`P` 就会推导为 `PathBuf`，原变量被按值移入函数并在返回时当场释放**（再用报 `E0382`）。
-2. **用「泛型薄壳 + 非泛型内层」消除单态化膨胀**：若 `has_toml_ext` 内含数十行解析逻辑，直接写在泛型体内会随 `&str`、`String`、`&Path`、`PathBuf` 四种调用重复生成四份机器码。标准库惯用法是让公开泛型外壳只留一行 `has_toml_ext_inner(path.as_ref())`（编译优化直接内联），核心逻辑集中在非泛型的 `has_toml_ext_inner(path: &Path)` 中，全程序只保留一份机器码。
-3. **普通单字符串参数直接写 `&str`**：若函数只需单个字符串切片，按[字符串：`str`、`&str` 与 `String`](/guide/types/strings/)的选型准则直接写 `fn parse(s: &str)` 即可——传入 `&String` 时编译器会自动转为 `&str`（底层规则见[`Deref Coercion` 与接口设计边界](/guide/pointers/deref-coercion/)），仅在跨无包含关系类型（如转 `&Path`、`&[u8]`）或切片元素兼容（`&[S]`）时才动用 `AsRef`。
+编写或调用这类泛型入口时，需守住三条边界：
+
+1. **后续仍需使用的所有者传参要加 `&`**：`has_toml_ext<P: AsRef<Path>>(path: P)` 按值声明了形参 `P`，方便字面量 `"Cargo.toml"` 直接传入。得益于标准库内置的引用桥接 `Blanket Implementation`（`impl<T: ?Sized, U: ?Sized> AsRef<U> for &T where T: AsRef<U>`），传 `&owned_path` 时 `P` 推导为可复制的 `&PathBuf`，原变量继续有效；**一旦漏写 `&` 写成 `has_toml_ext(owned_path)`，`P` 会推导为 `PathBuf` 按值移入并在函数返回时当场释放**（再用报 `E0382`）。
+2. **用「泛型薄壳 + 非泛型内层」消除单态化膨胀**：承接上一节留下的膨胀隐患，若 `has_toml_ext` 内含数十行路径解析逻辑，随 `&str`、`String`、`&Path`、`PathBuf` 四种实参会重复编译四份机器码。标准库惯用法是让公开泛型外壳只留一行 `has_toml_ext_inner(path.as_ref())`（编译优化直接内联），核心逻辑集中在非泛型的 `has_toml_ext_inner(path: &Path)`，全程序只保留单份机器码。
+3. **克制边界：普通单字符串入参直接写 `&str`**：若函数只需单个字符串切片，按[字符串：`str`、`&str` 与 `String`](/guide/types/strings/)的选型准则直接写 `fn parse(s: &str)` 即可——传入 `&String` 时编译器会自动转为 `&str`（底层规则见[`Deref Coercion` 与接口设计边界](/guide/pointers/deref-coercion/)），零泛型且不折损推断。仅在跨无包含关系类型（如转 `&Path`、`&[u8]`）或兼容切片元素（`&[S]`）时再动用 `AsRef`。
 
 ### 为业务缓冲区实现 `AsRef` 与 `AsMut`
 
-反过来，当你在业务模块中封装了私有字节容器（如网络协议帧 `struct FrameBuf(Vec<u8>)`），无需对外暴露内部 `Vec<u8>` 字段，只需实现 `AsRef<[u8]>` 与 `AsMut<[u8]>`，就能让该业务类型直接接入通用的校验、加密或原地掩码函数，与栈上定长数组 `&mut [u8; N]` 共享同一套处理逻辑：
+反过来，当你在业务模块中封装了私有字节容器（如网络协议帧 `struct FrameBuf(Vec<u8>)`）时，无需对外暴露内部 `Vec<u8>` 字段。只需实现 `AsRef<[u8]>` 与 `AsMut<[u8]>`（标准库同样内置了 `&mut T` 桥接实现），该类型就能直接接入通用掩码函数 `xor_mask`，与栈上定长数组 `[u8; 2]` 共用同一套原地读写逻辑：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/asref-and-borrow.rs</code>（节选）</small>
 <Code code={asrefAndBorrow} lang="rust" anchor="frame_buf" />
 
-## 标准库的 `Borrow<T>`：语义等价借用与容器查询
+## 标准库的 `Borrow<T>`：语义等价承诺与自反取舍
 
 `core::borrow::Borrow` 的定义与 `AsRef` 在方法签名上几乎一致：
 
@@ -67,15 +74,21 @@ pub trait Borrow<Borrowed: ?Sized> {
 }
 ```
 
-既然签名相同，标准库为何还要单独设立 `Borrow`？两者的分野不在内存布局，而在**语义一致性承诺**：
+既然签名相同，标准库为何还要单独设立 `Borrow`？两者的差异体现在两条设计抉择上。
+
+第一条是**哈希与相等性等价承诺**。`AsRef` 只负责物理视图提取（`String` 可同时实现 `AsRef<str>`、`AsRef<[u8]>`、`AsRef<Path>`）；而 `Borrow` 额外要求<span class="rr-keypoint">借出的 `&Borrowed` 计算出的 `Hash`、`Eq`、`Ord` 必须与原类型一致</span>。
+
+第二条是**为什么 `Borrow` 有全局自反 `Blanket Implementation`，而 `AsRef` 没有**。在 `HashMap<K, V>::get<Q>(&self, k: &Q) where K: Borrow<Q>` 中，约束挂在**容器键类型 `K`** 上——既要支持用 `&str` 查 `HashMap<String, u16>`（走 `String: Borrow<str>`），也要支持用 `&u64` 查 `HashMap<u64, V>`（要求任意 `K` 天然满足 `K: Borrow<K>`），因此标准库必须内置自反 **`impl<T: ?Sized> Borrow<T> for T`**。
+
+反观 `AsRef` 已经选择了引用桥接 `impl<T: ?Sized, U: ?Sized> AsRef<U> for &T`。若再叠加全局自反 `impl<T> AsRef<T> for T`，当 `T` 取为 `&U` 时两份 `Blanket Implementation` 都会匹配到 `&U` 上而触发 `E0119` 实现冲突，因此 `AsRef` 放弃全局自反，转为在 `str`、`Path`、`[T]` 等具体类型上按需补充自身实现。
 
 | 对比维度 | `AsRef<T>`（物理视图提取） | `Borrow<T>`（语义等价借用） |
 | --- | --- | --- |
-| **哈希与相等性承诺** | **无额外承诺**（`String` 可同时实现 `AsRef<str>`、`AsRef<[u8]>`、`AsRef<Path>`） | **严格一致**：<span class="rr-keypoint">借出的 `&Borrowed` 计算出的 `Hash`、`Eq`、`Ord` 必须与原类型一致</span> |
-| **自反一揽子实现** | 无 `impl<T> AsRef<T> for T`（仅提供 `&T` / `&mut T` 桥接实现） | **内置 `impl<T: ?Sized> Borrow<T> for T`**（任意类型可借用为自身） |
+| **哈希与相等性承诺** | **无额外承诺**（可同时指向多种无关视图） | **严格一致**（`Hash` / `Eq` / `Ord` 结果须相等） |
+| **全局通用实现策略** | 内置 `&T` / `&mut T` 桥接（无全局自反） | 内置 **`impl<T: ?Sized> Borrow<T> for T`**（全局自反） |
 | **典型工程用途** | 路径、字节片等多载体只读入参（`File::open`） | 关联容器的跨类型键值查询（`HashMap::get`）与 `ToOwned` |
 
-这就解开了[键值容器：`HashMap<K, V>`](/guide/types/hashmaps/)留下的现象：为什么 `HashMap<String, u16>` 查询时能直接写 `ports.get("gateway")` 传入 `&str`？改用 `K: Borrow<Q>` 约束后，既可传 `&String`（走自反实现），又可传 `"gateway"`（走 `String: Borrow<str>` 且保证哈希结果相等）：
+这就解开了[键值容器：`HashMap<K, V>`](/guide/types/hashmaps/)留下的现象：为什么 `HashMap<String, u16>` 查询时能直接传入 `"gateway"`（`&str`）？改用 `K: Borrow<Q>` 约束后，既可传 `&String`（命中自反实现），又可传 `"gateway"`（命中 `String: Borrow<str>` 且保证哈希结果相等）：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/asref-and-borrow.rs</code>（节选）</small>
 <Code code={asrefAndBorrow} lang="rust" anchor="borrow_lookup" />
