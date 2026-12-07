@@ -1,0 +1,87 @@
+---
+title: "标准库 Trait 全景：语言钩子、派生家族与生态约定"
+description: "在进入具体转换 Trait 前展开标准库全景地图，按编译器语言钩子、日常 #[derive] 派生家族与跨包公共约定归类定位，理清全书各章分工与本章主线。"
+share: "标准库 Trait 分属编译器语言钩子与纯库级公共约定两大阵营。"
+sidebar:
+  label: 标准库 Trait 全景地图
+  order: 4
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import TraitLandscapeDiagram from '../../../../../../components/diagrams/TraitLandscapeDiagram.astro';
+import traitLandscape from '../../../../../../../examples/types/traits/src/bin/trait-landscape.rs?raw';
+
+前面三节里，我们已经陆续碰见过几个名字相近、脾气却截然不同的 Trait。`Summary` 与 `MyFrom` 只是普通的方法清单，`Add` 能让自定义结构体接上 `+` 号，而 `Copy` 一行方法都没写，却直接改写了 `=` 的赋值语义。
+
+翻开标准库文档，同类 Trait 还有几十个。在走进具体的标准库 Trait 森林之前，本节先展开一张全局地图：这些 Trait 各自在语言里扮演什么角色，为什么本章接下来三节只集中攻克「转换与借用视图」这一支？
+
+<TraitLandscapeDiagram />
+
+对照这张三层地图，可以把日常接触的标准库 Trait 按「谁在调用它、解决什么问题」清晰归位。
+
+## 语言机制钩子：编译器认识的 Trait
+
+写下 `a + b`、`a == b`、`v[i]` 或按位复制 `b = a` 时，编译器在语法降级阶段会把这些原生语法翻译成特定 Trait 的方法调用或静态检查——例如 `a + b` 会降级为 `Add::add(a, b)`。
+
+为了不让编译器反向硬编码依赖 `std::ops::Add` 这种模块路径，标准库在对应 Trait 定义上方标注了字符串标识 `#[lang = "..."]`，称为**语言项（Lang Items）**：
+
+```rust
+#[lang = "add"]
+pub trait Add<Rhs = Self> {
+    type Output;
+    fn add(self, rhs: Rhs) -> Self::Output;
+}
+
+#[lang = "copy"]
+pub trait Copy: Clone {}
+```
+
+编译器内核只认 `"add"`、`"copy"`、`"sized"` 等固定字符串标记，官方 `core` 库则通过属性认领这些标记。例如前面见过的默认约束 `T: Sized`、`=` 复制标记 `Copy`，以及运算符 `Add`、`PartialEq`、`Index`，都通过这套钩子与编译器直接配合；完整运算符与派生对照可查阅附录「[编译器钩子 Trait 速查](/guide/appendix/mechanisms/lang-item-traits/)」。
+
+<Aside type="note" title="其余核心钩子 Trait 在全书中的位置">
+支撑 `for` 遍历的 `IntoIterator`、支撑闭包的 `Fn` 家族、负责智能指针解引用与自动清理的 `Deref` / `Drop`，以及并发异步的 `Send` / `Sync` 与 `Future`，同样属于编译器语言钩子。它们分别绑定在迭代、指针与并发等具体运行机制上，将在后续对应章节随底层模型逐一拆解，本节不提前展开。
+</Aside>
+
+## 值的基础能力：日常 `#[derive]` 常驻家族
+
+回到日常业务代码，结构体与枚举头顶最常挂载的是一组表达「值基础能力」的标准库 Trait。它们大多支持 `#[derive(...)]` 自动派生，只要所有字段本身满足对应能力即可一行生效：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/trait-landscape.rs</code>（节选）</small>
+<Code code={traitLandscape} lang="rust" anchor="derive_kit" />
+
+下面这张简表汇总了这组常驻成员的职责与常见边界：
+
+| Trait 组合 | 解决什么问题 | 关键边界与说明 |
+| --- | --- | --- |
+| **`Debug`** | 使用 `{:?}` 输出开发调试信息 | 区别于面向终端用户展示的 `Display`（`Display` 须手写，不可派生） |
+| **`Clone` / `Copy`** | 显式 `.clone()` 复制与隐式按位复制 | `Copy` 为语言标记 Trait，全字段须先实现 `Copy` |
+| **`PartialEq` / `Eq`** | 相等比较 `==` 与 `!=` | `f64::NAN != f64::NAN` 不满足自反性 `x == x`，故浮点数只实现 `PartialEq` |
+| **`PartialOrd` / `Ord`** | 大小排序与 `<` / `>` 比较 | 按字段声明顺序逐个比较；`f64` 同理只实现 `PartialOrd` |
+| **`Hash`** | 将值喂给哈希计算器 | 自定义类型作 `HashMap` 键时须同时实现 `Eq + Hash` |
+
+<span class="rr-keypoint">`Eq` 与 `Hash` 是自定义类型进入 `HashMap` 充当键的准入门槛。</span>运行下面的示例可以看到，`EndpointId(u16)` 派生了这组基础能力后，既能调试打印、判等与按值复制，也能直接插入哈希表按 `&EndpointId(1)` 查询；而 `nan == nan` 则会实测返回 `false`：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/trait-landscape.rs</code></small>
+<Code code={traitLandscape} lang="rust" />
+
+<small class="code-source">运行输出</small>
+```text
+debug=EndpointId(1), same=true, route=Some("10.0.0.1:8080")
+nan_eq=false
+```
+
+## 跨类型协作约定：接下来三节的行军路线
+
+地图最右侧的一栏属于完全不同的阵营。`From` / `Into`、`AsRef` / `AsMut`、`Borrow`、`TryFrom`、`ToOwned` 与 `Default` 既没有专属的运算符，也不在编译器的语言项清单中（唯一交集是 `?` 早退时借用了 `From::from` 完成错误转换）。
+
+它们存在于标准库，是为了弥补 Rust 在类型转换上的主动克制：Rust 没有类继承，不做隐式类型强转，也不支持同名函数重载。
+
+<span class="rr-keypoint">标准库把这批编译器不感知的 Trait 定义在统一路径下，充当核心库、第三方包与业务代码之间的公共协作约定。</span>若没有统一的 `From`、`AsRef` 与 `Borrow`，每个库各自发明转换方法名，跨包边界便会堆满胶水代码；统一围绕这组 Trait 声明签名后，业务类型只需实现一次即可接入全生态。
+
+顺着「所有权流向 + 成败可能性」两个维度，接下来三节按顺序走完这张右栏路线图：
+
+1. **按值交接所有权、必定无损**：下一节进入 **`From<T>`** 与 **`Into<U>`**，拆解为什么只手写 `From` 就能自动调用 `.into()`，并串联 `?` 错误归并；
+2. **零分配借出引用或胖指针视图**：随后进入 **`AsRef<T>`**、**`AsMut<T>`** 与要求哈希一致的 **`Borrow<T>`**，解释 `?Sized` 与「泛型薄壳」惯用法；
+3. **受检窄化、切片升级与默认初值**：最后进入可能失败的 **`TryFrom<T>`**、将借用切片复制上堆的 **`ToOwned`** 与显式缺省 **`Default`**，并以 `as_` / `to_` / `into_` 成本命名法则收束整组生态约定。
+
+看清整片标准库 Trait 的坐标与分工后，现在先走进右栏第一站：按值无损转换 **`From<T>`** 与 **`Into<U>`**。
