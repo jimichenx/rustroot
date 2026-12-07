@@ -1,0 +1,84 @@
+---
+title: "Compiler-hook traits: operators, Copy, and lang items"
+description: Reference for standard-library lang items marked with #[lang = "..."] that hook compiler syntax into traits, covering operators, indexing, Copy/Clone, Drop, derive rules, and fully qualified syntax.
+sidebar:
+  label: Compiler-hook traits
+  order: 5
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import langItemTraits from '../../../../../../examples/types/traits/src/bin/lang-item-traits.rs?raw';
+
+As shown in [How small is Rust: kernel mechanisms and library policy](/guide/abstraction/kernel-and-library/), the compiler kernel cannot hardcode dependencies on `std` module paths or assume `std` even exists (such as on bare-metal `#![no_std]` targets).
+
+To keep the compiler kernel decoupled from the standard library, Rust connects surface syntax to library traits through **lang items**—a string-keyed registry. The compiler knows only fixed key names such as `"add"`, `"copy"`, and `"deref"`, while `core` attaches `#[lang = "..."]` attributes to the matching trait definitions. For example, `Add` in `core::ops::arith` looks like this:
+
+<small class="code-source">Standard-library structure (<code>core::ops::arith::Add</code>)</small>
+```rust
+#[lang = "add"]
+pub trait Add<Rhs = Self> {
+    type Output;
+    fn add(self, rhs: Rhs) -> Self::Output;
+}
+```
+
+When `rustc` sees `a + b` on custom types, it looks up the `"add"` lang item and desugars the expression to `<TypeA as Add>::add(a, b)`.
+
+The tables below summarize the compiler-hook traits you encounter most often.
+
+## Surface syntax and compiler-hook traits
+
+| Syntax or behavior | Compiler-mapped trait | Core method or mechanism | Where covered |
+| --- | --- | --- | --- |
+| **`b = a`** (bitwise copy without invalidation) | `std::marker::Copy` | No methods (compile-time marker requiring `Clone`) | [Copy and move](/guide/memory/minimal-model/), [Traits and generic bounds](/guide/abstraction/traits-and-bounds/) |
+| **`a + b` / `a - b` / `a * b`** | `std::ops::{Add, Sub, Mul}` | `fn add(self, rhs: Rhs) -> Self::Output` | [Traits and generic bounds](/guide/abstraction/traits-and-bounds/) |
+| **`a += b` / `a -= b`** | `std::ops::{AddAssign, SubAssign}` | `fn add_assign(&mut self, rhs: Rhs)` | [Traits and generic bounds](/guide/abstraction/traits-and-bounds/) |
+| **`a == b` / `a != b`** | `std::cmp::{PartialEq, Eq}` | `fn eq(&self, other: &Rhs) -> bool` | [Traits and generic bounds](/guide/abstraction/traits-and-bounds/) |
+| **`a < b` / `a > b`** | `std::cmp::{PartialOrd, Ord}` | `fn partial_cmp(&self, other: &Rhs) -> Option<Ordering>` | [Traits and generic bounds](/guide/abstraction/traits-and-bounds/) |
+| **`col[i]`** (indexing read and write) | `std::ops::{Index, IndexMut}` | `fn index(&self, idx: Idx) -> &Self::Output` | [Vectors](/guide/types/vectors/), [Temporaries and place expressions in depth](/guide/appendix/mechanisms/place-and-value/) |
+| **`for x in col`** (iteration) | `std::iter::{IntoIterator, Iterator}` | `fn into_iter(self) -> Self::IntoIter` | [for loops and iterators](/guide/abstraction/for-and-iterators/), [How for loops expand](/guide/appendix/mechanisms/for-loop/) |
+| **`f(arg)`** (calls and closures) | `std::ops::{Fn, FnMut, FnOnce}` | Invoked via `&self`, `&mut self`, or `self` | [Iterator adapter chains and zero-cost abstraction](/guide/abstraction/adapters-and-zero-cost/) |
+| **`*ptr`** (dereferencing and autoderef) | `std::ops::{Deref, DerefMut}` | `fn deref(&self) -> &Self::Target` | [Built-in \* and the Deref trait](/guide/pointers/deref-mechanism/) |
+| **Cleanup at `}` scope exit** | `std::ops::Drop` | `fn drop(&mut self)` (inserted automatically at scope exit) | [Drop, deterministic cleanup, and RAII guards](/guide/pointers/drop-and-raii/) |
+| **`expr?`** (error and `None` early return) | `std::ops::{Try, FromResidual}` | Unpacks branch and converts error via `From::from(e)` | [Errors as values](/guide/types/result-and-try/), [From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/) |
+
+<Aside type="note" title="Built-in operators that traits cannot overload">
+To keep control flow predictable, Rust forbids overloading short-circuit boolean operators (**`&&`** and **`||`**), assignment (**`=`**), and `if` condition evaluation.
+</Aside>
+
+## Automatically derived hook traits (`#[derive(...)]`)
+
+For structs and enums, the standard library ships built-in `#[derive(...)]` macros that generate implementations without manual boilerplate:
+
+1. **`#[derive(Clone, Copy)]`**:
+   - **`Clone`** calls `.clone()` field by field.
+   - **`Copy`** is a compile-time marker trait (`trait Copy: Clone`). **Hard boundary**: `Copy` can be derived only when *every* field already implements `Copy`; including `String`, `Vec<T>`, or `&mut T` rejects `#[derive(Copy)]` with **`error[E0204]`**.
+2. **`#[derive(PartialEq, Eq)]`**:
+   - Generates field-by-field equality so `==` and `!=` work.
+   - **Why two separate traits?** Floating-point types (`f32` / `f64`) satisfy `NaN != NaN` (breaking reflexivity `x == x`), so floats implement only `PartialEq`, not `Eq`. Types without floats normally derive both `PartialEq, Eq` together (`HashMap` keys require `Eq + Hash`).
+3. **`#[derive(PartialOrd, Ord)]`**:
+   - Generates lexicographical ordering in field (or variant) declaration order, enabling `<`, `<=`, `>`, `>=`, and `.sort()`.
+
+## Fully qualified syntax (`<Type as Trait>::method`) and disambiguation
+
+Earlier we saw `a + b` desugar to **`<TypeA as Add>::add(a, b)`**, and [From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/) shows `?` calling **`<AppError as From<ParseIntError>>::from(e)`**.
+
+Writing **`<ConcreteType as TraitName>::method(args...)`** is known as **fully qualified syntax**.
+
+Because a single type can define inherent methods (`impl Type`) alongside implementations of multiple traits, names can collide (for instance, both an inherent block and a trait defining `fn name(&self)`):
+
+- Calling `a.name()` **resolves to the type's inherent method first** (for example, `impl Vec2`).
+- Writing **`<Vec2 as Label>::name(&a)`** bypasses ambiguity and tells the compiler explicitly which trait implementation to invoke.
+
+## Runnable experiment
+
+The example below derives `Clone, Copy, PartialEq, Eq` on a custom `Vec2`, implements `Add` manually, and disambiguates colliding `name` methods with `<Vec2 as Label>::name(&a)`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/lang-item-traits.rs</code></small>
+<Code code={langItemTraits} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+sum = Vec2 { x: 2, y: 4 }, equal? true
+inherent = Vec2(inherent), trait = Vec2(Label)
+```

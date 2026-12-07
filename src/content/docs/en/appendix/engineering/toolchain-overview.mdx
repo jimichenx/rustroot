@@ -1,0 +1,155 @@
+---
+title: "The Rust toolchain map: rustup, rustc, and cargo"
+description: Map rustup, toolchains, rustc, cargo, and companion tools to their counterparts in Java, Node.js, Python, Go, and C++, and separate toolchain versions from language editions.
+sidebar:
+  label: The Rust toolchain map
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Installing Rust for the first time introduces a cluster of names at once: **`rustup`** runs the installer, **`rustc`** compiles code, **`cargo`** handles daily commands, **`rust-analyzer`** powers editor hints, toolchains carry labels such as **`stable-aarch64-apple-darwin`**, and `Cargo.toml` declares **`edition = "2024"`**.
+
+In older ecosystems, compilers, build runners, package managers, formatters, and version switchers accreted separately over decades. **Rust standardized and shipped the entire engineering toolchain as one integrated suite from the beginning.**
+
+This guide maps every piece to its counterpart in languages you already know, traces how `rustup` routes commands, and clarifies compiler versions vs. editions.
+
+## Cross-language tool map
+
+| Rust tool or concept | Core role | Java | Node.js / TS | Python | Go / C++ |
+| --- | --- | --- | --- | --- | --- |
+| **`rustup`** | **Toolchain manager and version router** (installs, updates, and switches Rust toolchains per project) | `SDKMAN!` / `jenv` | `nvm` / `fnm` | `pyenv` / `uv python` | `gvm` / system package manager |
+| **`rustc`** | **Compiler binary** (type-checks and compiles one crate to machine code or a library; rarely invoked directly) | `javac` | `tsc` + V8 | CPython interpreter | `clang` / `gcc` |
+| **`cargo`** | **Build orchestrator, package manager, and test runner** (resolves dependencies, invokes `rustc`, runs tests) | **`Maven` / `Gradle`** | `npm` / `pnpm` | `uv` / `Poetry` | `go` CLI / `CMake` + `vcpkg` |
+| **`crates.io`** | **Central open-source package registry** (`cargo add` pulls source crates from here) | Maven Central | `npmjs.com` | `PyPI` | `pkg.go.dev` |
+| **`clippy`** | **Official linter** (catches anti-patterns, redundant allocations, and safety issues) | SpotBugs + Checkstyle | `ESLint` | `Ruff` | `clang-tidy` / `go vet` |
+| **`rustfmt`** | **Official code formatter** (one community-wide style, ending formatting debates) | Google Java Format | `Prettier` | `Black` / `Ruff format` | `gofmt` / `clang-format` |
+| **`rustdoc`** | **API documentation and doctest generator** (renders `///` doc comments into static sites like `docs.rs`) | `Javadoc` | `TypeDoc` | `Sphinx` | `pkgsite` / `Doxygen` |
+| **`rust-analyzer`** | **Official language server (LSP)** (powers completions and jump-to-definition in VS Code, Cursor, RustRover, and Neovim) | Eclipse JDT LS | `tsserver` | `Pyright` | `gopls` / `clangd` |
+
+The practical takeaway appears immediately:
+
+- In Java projects, you rarely type `javac Main.java -cp ...` by hand; **`Maven` or `Gradle`** manages dependencies and drives `javac`.
+- In Rust, **99% of your daily workflow runs through `cargo`**, which computes flags and invokes `rustc` behind the scenes.
+
+## What a toolchain is and how `rustup` routes it
+
+Once `cargo` and `rustc` are clear, the next puzzle is why Rust asks you to install `rustup` first rather than downloading `cargo` standalone—and what a **toolchain** actually contains.
+
+### A toolchain is a version-matched bundle
+
+In a compiled systems language, the compiler (`rustc`), build tool (`cargo`), linter (`clippy`), and precompiled standard libraries (`core` and `std`) must **match exact versions and target CPU architectures**.
+
+That matched bundle is a **toolchain**. Running `rustup toolchain list` prints four-part names such as:
+
+```text
+stable-aarch64-apple-darwin (default)
+nightly-aarch64-apple-darwin
+1.84.0-aarch64-apple-darwin
+```
+
+Each name reads `<channel-or-version>-<cpu-arch>-<vendor>-<os-abi>`. The trailing three segments form the **target triple**—for example, `aarch64-apple-darwin` on Apple Silicon Macs, `x86_64-unknown-linux-gnu` on x86 Linux servers, and `x86_64-pc-windows-msvc` on Windows.
+
+### Three release channels: `stable`, `beta`, and `nightly`
+
+Rust ships on a six-week release train across three parallel channels:
+
+1. **`stable` (released every six weeks)**:
+   **The default channel for 99% of production services and open-source crates.** Once syntax or a standard-library API stabilizes, Rust commits to strict backward compatibility—stable code written today compiles cleanly years from now on newer compilers.
+2. **`beta`**:
+   The release candidate for the next stable version, used primarily by CI to catch ecosystem regressions early.
+3. **`nightly` (built daily)**:
+   Exposes unstable experimental features and powers advanced diagnostic tools that hook internal compiler APIs—such as `cargo expand` for inspecting macro expansions and **`cargo +nightly miri test`** for catching undefined behavior inside `unsafe` code.
+
+### Under the hood of `rustup`: proxy shims
+
+If your machine has `stable`, `nightly`, and an older pinned `1.80.0` installed side by side, how does typing `cargo build` pick the right `cargo` binary?
+
+The mechanism sits in **`~/.cargo/bin/`** on your `PATH`:
+
+- Every executable inside `~/.cargo/bin/` (`cargo`, `rustc`, `clippy-driver`) is a **lightweight forwarding shim placed by `rustup`**, while the real toolchains live separately under **`~/.rustup/toolchains/`**.
+- Each invocation routes through three precedence rules in order:
+  1. **Explicit `+toolchain` CLI flag (highest priority)**: `cargo +nightly miri test` sees `+nightly` and forwards straight to the `nightly` toolchain.
+  2. **Project override file (`rust-toolchain.toml`)**: `rustup` walks upward for a `rust-toolchain.toml` file (used by teams to pin compiler versions) and routes to that version automatically, downloading it if missing.
+  3. **Global default**: if neither is present, the shim delegates to your active default (usually `stable`).
+
+```text
+cargo build
+   │
+   ▼
+~/.cargo/bin/cargo  (rustup proxy shim)
+   ├── 1. explicit +nightly / +1.84.0 flag?
+   ├── 2. rust-toolchain.toml in project tree?
+   └── 3. global default (stable)
+         │
+         ▼
+~/.rustup/toolchains/<selected>/bin/cargo
+   │  reads Cargo.toml & Cargo.lock, resolves crate graph
+   ▼
+invokes rustc in topological order -> writes artifacts to target/
+```
+
+### Painless cross-compilation targets
+
+Because Rust compiles through LLVM, a toolchain installed on macOS or Linux can already emit machine code for other architectures—it lacks only **precompiled `std` libraries for the target platform**.
+
+Using `rustup target`, add the target's `std` into your current toolchain in one command:
+
+```sh
+# Install precompiled standard library for WebAssembly:
+rustup target add wasm32-unknown-unknown
+
+# Build a .wasm binary directly:
+cargo build --target wasm32-unknown-unknown --release
+```
+
+Four `rustup` commands cover nearly all day-to-day maintenance:
+
+- `rustup show`: inspect the active toolchain for the current directory and installed targets.
+- `rustup update`: update installed `stable` and `nightly` toolchains to the latest releases.
+- `rustup component add clippy rustfmt`: add the linter or formatter to the active toolchain.
+- `rustup doc --book` / `rustup doc --std`: open the offline Rust Book and standard-library docs in your browser with zero network access.
+
+## Compiler version (`1.85`) vs. language edition (`2024`)
+
+New `Cargo.toml` files often prompt an immediate question:
+"Running `rustc --version` prints `1.85.0` or newer, so why does `Cargo.toml` say `edition = "2021"` or `edition = "2024"`? Can a `2024` crate still depend on an open-source crate written for `2018`?"
+
+Compiler versions and editions control two completely separate axes—forming Rust's mechanism for **evolving syntax without splitting the ecosystem**:
+
+1. **Why backward compatibility creates a deadlock**:
+   In Rust 1.0 (`2015`), `async` was not yet a reserved keyword, so existing crates legally wrote bindings like `let async = true;`. Making `async` a global keyword everywhere in 2018 would have broken older crates overnight (the kind of ecosystem fracture Python 2 -> Python 3 suffered). Yet refusing new keywords forever would freeze the language.
+2. **Rust's solution: per-crate syntax dialects (Editions: `2015`, `2018`, `2021`, `2024`)**:
+   A single modern `rustc` (`1.85+`) **retains parsers for every historical edition simultaneously**:
+   - An older crate declaring `edition = "2015"` continues parsing `async` as an identifier, compiling untouched.
+   - Your new crate declaring `edition = "2024"` gets 2024 syntax rules and sharper defaults.
+   - **The unifying step**: once past parsing and syntax lowering, **every crate compiles to the exact same internal representation (MIR), interoperating seamlessly and linking into a single binary across editions**.
+
+<Aside type="tip" title="One-sentence rule for versions vs. editions">
+- **Compiler version (`rustc 1.85`)**: how recent your compiler binary and standard-library APIs are.
+- **`edition = "2024"`**: a per-crate front-end syntax tag that never isolates crates across eras (run `cargo fix --edition` whenever you want to migrate an older crate forward).
+</Aside>
+
+## What happens on disk when you run `cargo run`
+
+Create a minimal project with `cargo new hello` and run `cargo run`. Cargo builds and manages the layout below:
+
+```text
+hello/
+├── Cargo.toml      # Manifest (like pom.xml / package.json): crate name, edition, dependencies
+├── Cargo.lock      # Exact locked dependency versions (generated and updated by Cargo)
+├── src/
+│   └── main.rs     # Root module of a binary crate (or src/lib.rs for a library crate)
+└── target/         # Build cache and compiled outputs (gitignored by default)
+    ├── debug/      # Unoptimized fast dev builds from cargo build / cargo run
+    └── release/    # Heavily optimized builds from cargo build --release
+```
+
+Within a second or two of typing `cargo run`, four stages complete in sequence:
+
+1. **Shim dispatch**: `~/.cargo/bin/cargo` resolves the active toolchain (such as `stable`) and launches its real `cargo` binary.
+2. **Dependency resolution and source caching**: `cargo` reads `Cargo.toml` and `Cargo.lock`. Notice a key difference from Maven's precompiled `.jar` artifacts: **`crates.io` distributes pure source crates** (cached under `~/.cargo/registry/`), because generic monomorphization (see [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/)) and target CPU optimizations compile locally for your concrete types and hardware.
+3. **Topological scheduling of `rustc`**: `cargo` builds the dependency DAG, compiles independent upstream crates **in parallel** into `.rlib` intermediates inside `target/`, compiles `src/main.rs`, and invokes the system linker to emit the binary.
+4. **Execution**: `cargo` launches `target/debug/hello` (on subsequent edits, unchanged dependencies stay cached and only your modified crate recompiles).
+
+Once single-crate workflows feel clear, move to [Cargo workspaces, feature flags, and dependency management](/guide/architecture/cargo-and-features/) to structure multi-crate repositories and conditional features.

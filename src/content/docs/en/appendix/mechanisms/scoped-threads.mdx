@@ -1,0 +1,129 @@
+---
+title: "Under the hood of thread::scope: 'env / 'scope lifetimes and the Leakpocalypse"
+description: How std::thread::scope relaxes 'static without compiler special cases using dual lifetimes 'env and 'scope, and why the 2015 Rc cycle Leakpocalypse killed JoinGuard before Rust 1.0.
+sidebar:
+  label: thread::scope and the Leakpocalypse
+  order: 6
+---
+
+import { Code } from '@astrojs/starlight/components';
+import LeakGuardCycleDiagram from '../../../../../components/diagrams/LeakGuardCycleDiagram.astro';
+import scopedThreadsMechanism from '../../../../../../examples/concurrency/threads-and-concurrency/src/bin/scoped-threads-mechanism.rs?raw';
+
+In [Spawning threads and passing data](/guide/concurrency/threads-and-scope/), `std::thread::spawn` rejects borrowing local variables from the parent stack (demanding `'static`), whereas `std::thread::scope(|s| { s.spawn(|| ...); })` lets multiple child threads borrow `&shared_logs` directly with zero heap allocation.
+
+That contrast immediately raises two questions:
+
+1. **Why wrap work in a `thread::scope(|s| { ... })` callback instead of using an RAII `Drop` guard to join automatically?**
+2. **How does the compiler verify that threads spawned via `s.spawn` cannot outlive outer locals, and what does that signature look like?**
+
+The answer pulls together RAII guards, dual lifetimes, reference counting, thread safety, and `unsafe` boundaries—and traces back directly to the most famous soundness crisis in Rust's history: **the 2015 "Leakpocalypse" on the eve of Rust 1.0**.
+
+## Historical mystery: why Rust 1.0 killed `thread::scoped` at the last minute
+
+Cast back to early 2015, weeks before Rust 1.0 shipped.
+
+The standard library originally offered a scoped-thread API named **`thread::scoped`**. Instead of taking a closure, it relied on an **RAII guard** (the pattern covered in [Drop, deterministic cleanup, and RAII guards](/guide/pointers/drop-and-raii/)):
+
+```rust
+// Early 2015 (Rust 1.0 alpha) design sketch
+{
+    let local_data = vec![1, 2, 3];
+    // scoped returned a JoinGuard borrowing &local_data
+    let _guard: JoinGuard<'_> = thread::scoped(|| {
+        println!("{:?}", local_data);
+    });
+} // <- Design assumption: _guard leaves scope here, running Drop::drop(&mut self)
+  //    to block on join() before local_data is freed.
+```
+
+On paper, the logic looked airtight:
+
+1. `JoinGuard<'a>` carried the borrowed local's lifetime `'a`, preventing `_guard` from outliving `local_data`.
+2. When `_guard` hit `}`—before `local_data`, because locals drop in reverse declaration order (LIFO)—the compiler inserted **`Drop::drop`**.
+3. `Drop::drop` blocked on the child thread's handle, guaranteeing the thread finished before `local_data` was destroyed.
+
+### The fatal flaw: `Rc` reference cycles meet `JoinGuard`
+
+Right before release, community developers uncovered a fatal hole (dubbed **the Leakpocalypse**):
+**What happens if 100% safe Rust code (with zero `unsafe`) builds an `Rc` + `RefCell` cycle (see [Rc&lt;T&gt; and Weak&lt;T&gt;: single-threaded reference counting](/guide/concurrency/rc-and-weak/)) and moves `JoinGuard` inside the cycle?**
+
+Trace memory step by step:
+
+1. The parent function allocates `local_data` on its stack.
+2. It spawns a child thread borrowing `&local_data` and receives `guard`.
+3. Safe code constructs a mutual `Rc<RefCell<...>>` cycle containing `guard`.
+4. Control reaches the end of the function. The stack handles `a` and `b` drop, yet the cycle leaves `strong = 1`—**leaking the heap nodes so `guard`'s `Drop::drop` never executes**.
+5. Because `Drop` never runs, **the parent thread never calls `join()` and returns from the function immediately**.
+6. The parent stack frame pops and frees `local_data` while the child thread keeps running, dereferencing `&local_data` into dead stack memory—**triggering a cross-thread dangling reference and undefined behavior in pure safe Rust**.
+
+Look at how those steps unfold in memory: while `a` and `b` sit on the stack, both heap blocks hold `strong = 2`; once `a` and `b` leave, the cycle freezes `strong` at `1`, `guard`'s `Drop` is skipped, and `local_data` is freed underneath the running child.
+
+<LeakGuardCycleDiagram />
+
+### The iron rule: safe abstractions cannot rely on `Drop` always running
+
+No compiler can statically forbid every memory leak in a language that permits `Rc` cycles in safe code.
+
+The Rust team codified the Leakpocalypse ruling as a permanent soundness axiom:
+
+1. **Memory leaks—and skipping `Drop`—are safe in Rust** (shortly afterward, `std::mem::forget` was marked safe rather than `unsafe`).
+2. **Therefore, no abstraction whose soundness prevents dangling pointers or data races may depend on a guard's `Drop::drop` executing.**
+
+`thread::scoped` was stripped from the standard library right before Rust 1.0 shipped.
+
+## The modern solution: callbacks plus dual lifetimes `'scope` and `'env`
+
+If `join()` cannot safely live inside a `Drop` guard that a leak might skip, how can the parent function guarantee **100% unconditionally** that every child thread finishes before leaving the scope?
+
+Pioneered by `crossbeam` and stabilized in Rust 1.63 as **`std::thread::scope`**, the callback pattern gives a complete answer.
+
+### Enforcing `join` at the outer function's exit instead of in `Drop`
+
+Rather than handing a guard back to the caller, **`thread::scope(|s| { ... })`** takes the caller's code as a closure:
+
+- You can spawn scoped threads only inside `thread::scope` through the handle `s`.
+- Once your closure `{ ... }` returns—or unwinds from a `panic!`—control stays inside `thread::scope`, which **loops over every recorded thread handle and calls `.join()` unconditionally before `thread::scope` itself can return**.
+- Because callers never hold an ownership token controlling `join`, leaking an `Rc` cycle inside the closure still cannot bypass the mandatory `join` loop at `thread::scope`'s exit.
+
+### Bounding borrows with `'scope` and `'env`
+
+With runtime joining locked down, the compile-time signature must still distinguish safe outer borrows (like `local_nums`) from short-lived temporaries created inside `scope`. Standard-library `Scope<'scope, 'env>` achieves that without compiler special cases using **two lifetime parameters**:
+
+1. **`'env` (span of borrowed outer data)**: covers variables declared **before `thread::scope` starts and still alive after `thread::scope` returns** (such as `local_nums`).
+2. **`'scope` (span of the `thread::scope` invocation)**: spans from entering `|s| { ... }` until every spawned thread finishes joining. Outer `'env` must enclose `'scope`, written **`'env: 'scope`** (`'env` outlives `'scope`).
+
+With both parameters in place, `s.spawn` needs only:
+
+```rust
+impl<'scope, 'env> Scope<'scope, 'env> {
+    pub fn spawn<F, T>(&'scope self, f: F) -> ScopedJoinHandle<'scope, T>
+    where
+        F: FnOnce() -> T + Send + 'env, // replaces 'static with 'env
+}
+```
+
+The borrow checker validates this signature using the ordinary lifetime rules from [Lifetimes ('a) and borrowing boundaries](/guide/pointers/lifetimes-and-borrowing/):
+
+- Borrowing outer `&local_nums` gives span `'env`, satisfying `F: 'env`, so `rustc` **accepts** it.
+- Borrowing a local created *inside* the closure (`let temp = vec![1];`) yields a span shorter than `'scope`—unable to meet `'env`—so `rustc` **rejects** it with `E0597`.
+
+## Writing a minimal 40-line `mini_scope`
+
+To prove that `std::thread::scope` relies on zero compiler special cases, build a working 40-line prototype `mini_scope` directly from standard primitives:
+
+<small class="code-source">Source: <code>examples/concurrency/threads-and-concurrency/src/bin/scoped-threads-mechanism.rs</code></small>
+<Code
+  code={scopedThreadsMechanism.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
+  lang="rust"
+  title="Minimal mini_scope built with two lifetime parameters and a mandatory exit join"
+/>
+
+Program output:
+
+```text
+[mini_scope child] borrowed local sum = 100
+[main] mini_scope joined safely; local_nums intact: [10, 20, 30, 40]
+```
+
+This encapsulates Rust's core design balance: **the language kernel supplies ownership, generic lifetime parameters `'a`, and `unsafe` trust boundaries, while library type signatures express complex guarantees—even cross-thread stack borrowing—without altering the compiler.**

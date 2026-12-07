@@ -4,13 +4,13 @@ trait Summary {
 }
 
 struct Metric {
-    name: &'static str,
+    code: u32,
     value: u64,
 }
 
 impl Summary for Metric {
     fn summarize(&self) -> String {
-        format!("{} = {}", self.name, self.value)
+        format!("code #{} = {}", self.code, self.value)
     }
 }
 
@@ -25,7 +25,7 @@ fn notify<T: Summary>(item: &T) {
 }
 
 fn main() {
-    let m = Metric { name: "latency_ms", value: 12 };
+    let m = Metric { code: 200, value: 12 };
     notify(&m);
 
     let raw = Unregistered { id: 1 };

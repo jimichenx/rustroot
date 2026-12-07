@@ -1,0 +1,113 @@
+---
+title: "Temporaries and place expressions in depth: indexing, temporaries, and move-out exceptions"
+description: Unpack Index/IndexMut desugaring, temporary lifetime extension and E0716 fixes, and move-out rules across shared references, statics, and Box<T>.
+share: "Container indexing desugars through references to a place; borrowing a value expression creates a temporary."
+sidebar:
+  label: Temporaries and place expressions
+  order: 1
+---
+
+import { Code } from '@astrojs/starlight/components';
+
+import indexSugar from '../../../../../../examples/appendix/place-value-expressions/src/bin/index-sugar.rs?raw';
+import temporaryPlace from '../../../../../../examples/appendix/place-value-expressions/src/bin/temporary-place.rs?raw';
+import moveOutRef from '../../../../../../examples/appendix/place-value-expressions/src/bin/move-out-ref.rs?raw';
+import moveOutStatic from '../../../../../../examples/appendix/place-value-expressions/src/bin/move-out-static.rs?raw';
+import moveOutBox from '../../../../../../examples/appendix/place-value-expressions/src/bin/move-out-box.rs?raw';
+
+import TemporaryPlace from '../../../../../components/course/TemporaryPlace.astro';
+import MoveOutTriple from '../../../../../components/course/MoveOutTriple.astro';
+
+> **Related main track**: This reference extends [Place expressions and value expressions](/guide/types/places-and-values/) and [Built-in * and the Deref trait](/guide/pointers/deref-mechanism/). The main track covers the four everyday place forms (`x`, `*r`, `v[i]`, `p.f`) and their read, write, and move rules; this page unpacks container indexing desugaring, temporary lifetime extension (`E0716`), and move-out boundaries for `static` items and `Box<T>`.
+
+## How container indexing becomes a place: `Index` and `IndexMut`
+
+For a fixed-size stack array `[T; N]`, the compiler knows the contiguous base address and element stride directly. For standard-library structs such as `Vec<T>` or `HashMap<K, V>`, however, the compiler kernel knows nothing about their internal fields. Why does `values[1] = 99;` still work as a place expression on the left-hand side of `=`?
+
+Square-bracket indexing on library containers is syntactic sugar combining a **trait method call with built-in `*` dereferencing**:
+
+- In a read-only context, `values[0]` expands to **`*Index::index(&values, 0)`** (returning `&T`, which `*` locates as a place).
+- In a mutable context, `values[1] = 99;` expands to **`*IndexMut::index_mut(&mut values, 1) = 99;`** (returning `&mut T`, which `*` locates for writing).
+
+<small class="code-source">Source: <code>examples/appendix/place-value-expressions/src/bin/index-sugar.rs</code></small>
+<Code code={indexSugar} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+first = 10, values = [10, 99, 30]
+```
+
+That expansion connects two behaviors at once:
+
+1. **Why out-of-bounds panics happen at runtime**: bounds checking lives inside the bodies of `index` and `index_mut`. At compile time, `rustc` checks only that the index has type `usize` (or a slice range); runtime execution aborts if the index exceeds `len`.
+2. **Why `let first = names[0];` fails with `E0507`**: indexing `Vec<String>` expands to `*Index::index(&names, 0)`, which lands behind a shared reference `&String`. Moving a `String` out would violate contiguous buffer integrity and is forbidden behind `&self`.
+
+## Borrowing a value expression: temporary lifetime extension and `E0716`
+
+A value expression computes a fresh result and names no existing slot. Yet taking a reference directly to a computed result forces that value into an anonymous **temporary** slot inside the current stack frame.
+
+By default, **a temporary lives only until the semicolon `;` ending its statement**. The sole exception occurs when `&` (or a struct/tuple literal containing `&`) directly initializes a `let` binding: the compiler applies **temporary lifetime extension**, deferring cleanup of that anonymous slot until the enclosing block `}` exits:
+
+<small class="code-source">Source: <code>examples/appendix/place-value-expressions/src/bin/temporary-place.rs</code></small>
+<Code code={temporaryPlace} lang="rust" />
+
+- `existing` borrows the declared variable `text`, which lives for the entire block.
+- `extended` takes `&` directly on the return value of `String::from("temp")`, triggering extension so the anonymous slot stays alive until the block exits.
+
+<TemporaryPlace />
+
+Chaining a method onto the value expression—such as the commented `String::from("temp").as_str()` on line 6—looks to the compiler like an ordinary call `String::as_str(&temp)`, which **does not extend the temporary**. Uncommenting lines 6 and 8 frees the temporary `String` at the semicolon on line 6, leaving `bad` dangling and triggering `error[E0716]`:
+
+<small class="code-source">Compiler output (after uncommenting lines 6 and 8 in temporary-place.rs)</small>
+```text
+error[E0716]: temporary value dropped while borrowed
+ --> appendix/place-value-expressions/src/bin/temporary-place.rs:6:15
+  |
+6 |     let bad = String::from("temp").as_str();
+  |               ^^^^^^^^^^^^^^^^^^^^         - temporary value is freed at the end of this statement
+  |               |
+  |               creates a temporary value which is freed while still in use
+7 |     println!("{existing} {extended}");
+8 |     println!("{bad}");
+  |                --- borrow later used here
+```
+
+When `E0716` hits in production code, do not try to force lifetime annotations onto types. Follow the compiler's lead and hoist the intermediate owner into a named `let` binding (`let owned = String::from("temp"); let s = owned.as_str();`) so cleanup timing becomes explicit.
+
+## One action, three move-out outcomes: references, `static`, and `Box<T>`
+
+Beyond local variables, struct fields, indexing, and ordinary references covered in the main track, `static` items and `Box<T>` follow opposite rules when moving out a non-`Copy` value.
+
+### Dereferencing a shared reference (`*r`): move forbidden (`E0507`)
+
+<small class="code-source">Source: <code>examples/appendix/place-value-expressions/src/bin/move-out-ref.rs</code></small>
+<Code code={moveOutRef} lang="rust" />
+
+Uncommenting `// let s = *r;` on line 5 raises `error[E0507]: cannot move out of *r which is behind a shared reference`—`r` holds only a borrowed address and has no authority to vacate `text`.
+
+### Global `static` items: move forbidden (`E0507`)
+
+A `static` variable resides in static memory for the entire program run. Although any function can read it or take `&` references to it, **moving its value out is forbidden**:
+
+<small class="code-source">Source: <code>examples/appendix/place-value-expressions/src/bin/move-out-static.rs</code></small>
+<Code code={moveOutStatic} lang="rust" />
+
+Uncommenting `// let s = TEXT;` on line 5 triggers `error[E0507]: cannot move out of static item TEXT`. Because any function—even across concurrent threads—can read a `static`, letting one caller move the value out would leave subsequent readers touching uninitialized memory.
+
+### Built-in exception: `*boxed` allows direct move-out
+
+Dereferencing custom smart pointers, `Rc<T>`, or `Vec<T>` goes through `Deref::deref(&x)` and therefore prohibits moves. Standard-library **`Box<T>`** alone carries built-in compiler support for moving out through `*`:
+
+<small class="code-source">Source: <code>examples/appendix/place-value-expressions/src/bin/move-out-box.rs</code></small>
+<Code code={moveOutBox} lang="rust" />
+
+`Box<T>` guarantees sole ownership of its heap allocation. Evaluating `let s = *boxed;` copies the `String` control header bitwise out to `s`, immediately frees the empty heap shell left behind by `Box`, and marks `boxed` moved-from, preserving a single cleanup duty throughout.
+
+<MoveOutTriple />
+
+## Semantic steps vs. compiled offset folding
+
+Step-by-step evaluation along a place chain (such as `people[0].name`) models compile-time type and borrow checking, not necessarily multi-hop pointer chasing at runtime:
+
+- **Inline fields and constant indices fold into one offset**: struct fields and fixed arrays sit inline in contiguous memory, so the compiler adds the constant byte offset directly to `people`'s base address in a single instruction (or promotes locals into CPU registers).
+- **Runtime hops occur only across pointers and dynamic indices**: `*r` reads an address from memory, and `v[i]` reads a heap pointer and performs an `i < len` bounds check.

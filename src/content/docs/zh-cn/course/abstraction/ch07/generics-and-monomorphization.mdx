@@ -1,6 +1,6 @@
 ---
-title: "泛型与单态化：批量生产类型与代码的编译期机器"
-description: 从亲手定义类型构造器与运行时裸数据不含对象信息头的事实出发，推导为什么 Rust 泛型在编译期通过单态化拆分为多份独立机器码，并厘清裸泛型参数的能力边界。
+title: "泛型与单态化：编译期按需展开"
+description: 从自定义类型构造器与泛型函数的四个参数位置出发，顺着运行时裸数据不含对象头的事实推导出编译期单态化，并划清裸泛型参数的能力边界。
 share: "裸数据没有对象头。泛型在编译期按具体类型单态化，拆成各自独立的机器码。"
 sidebar:
   label: 泛型与单态化
@@ -8,60 +8,57 @@ sidebar:
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
+import MonomorphizationDiagram from '../../../../../../components/diagrams/MonomorphizationDiagram.astro';
+import pairConstructor from '../../../../../../../examples/types/generics/src/bin/pair-constructor.rs?raw';
 import monomorphizedAddresses from '../../../../../../../examples/types/generics/src/bin/monomorphized-addresses.rs?raw';
 import bareGenericLimit from '../../../../../../../examples/types/generics/src/bin/bare-generic-limit.rs?raw';
 
-前序章节已经使用过 `Vec<T>`、`Option<T>`、`Result<T, E>` 等标准库泛型构造器。本章切换到定义者视角，先解决一个底层执行问题：在[类型的两面](/guide/types/representation-and-constraints/)与[结构体（`struct`）](/guide/types/structs/)中确认过，Rust 的值在运行时内存里只是紧挨平铺的裸字节——`u8` 占 1 字节，`String` 占 24 字节，没有任何运行时对象头记录类型或大小。既然传入函数的只是裸字节，一段写成 `fn swap_tuple<T>(a: T, b: T) -> (T, T)` 的泛型代码，在运行时如何知道该搬运几个字节、又该如何释放内存？
+上一篇定义结构体与函数时，每个字段和参数位置都写死了具体类型。如果想把两个同类型的值打包成一对并交换顺序，为 `u8` 写完 `PairU8` 与交换函数，换到 `String` 又得把相同的结构与逻辑重抄一遍。
 
-## 从类型构造器到泛型函数
+其实在前序章节中，我们已经反复使用过解决这类重复的现成工具——`Vec<T>`、`Option<T>` 与 `Result<T, E>`。回看[类型构造器](/guide/types/type-constructors/)的生成公式（`类型构造器 + 编译期参数 → 具体类型`），**泛型（Generics）**就是从「使用标准库构造器」走到「亲手定义编译期类型参数 `<T>`」，把同一套按需生成的机制同时用在**数据结构**与**函数代码**上。
 
-**泛型（Generics）**是在定义数据结构或函数时，用尖括号 `<T>`（惯例用大写单字母表示，多个参数以逗号分隔，如 `<T, E>`）留出等待填入具体类型的编译期参数槽。它可出现在四个位置：
+## 定义泛型：`<T>` 的四个位置
 
-```rust
-struct Pair<T> {
-    first: T,
-    second: T,
-}
+定义泛型时，用尖括号 `<T>` 留出等待填入具体类型的编译期参数槽。惯例用单个大写字母命名，多个参数以逗号分隔，如 `<T, E>`。下面这段程序展示了 `<T>` 出现的四个位置，并分别填入 `u8` 与 `String` 构造和调用它们：
 
-enum Maybe<T> {
-    Nothing,
-    Just(T),
-}
+<small class="code-source">源文件：<code>examples/types/generics/src/bin/pair-constructor.rs</code></small>
+<Code code={pairConstructor} lang="rust" />
 
-fn first_item<T>(pair: Pair<T>) -> T {
-    pair.first
-}
-
-impl<T> Pair<T> {
-    fn into_swapped(self) -> Pair<T> {
-        Pair { first: self.second, second: self.first }
-    }
-}
+<small class="code-source">运行输出</small>
+```text
+Pair<u8>: 2B, Pair<String>: 48B
+texts.first = rust
 ```
 
-前两处 `struct Pair<T>` 与 `enum Maybe<T>` 正是[类型构造器](/guide/types/type-constructors/)中讲过的编译期模板：未填参的裸 `Pair` 不是具体类型（写 `let p: Pair = ...` 报 `E0107`）；只有当代码里实际写下 `Pair<u8>` 或 `Pair<String>` 时，编译器才按需生成对应的具体类型（分别占 2 字节和 48 字节），未用到的组合不会生成。
+按作用的阶段划分，这四处 `<T>` 各自分担两半工作：
 
-后两处将 `<T>` 带入了可执行代码。`fn first_item<T>` 在函数名后声明类型参数 `T`，随后才能在参数和返回类型里使用它。第 4 处 `impl<T> Pair<T>` 出现了两个 `<T>`：紧跟 `impl` 的第一个 `<T>` 负责声明「本实现块引入类型参数 `T`」，后面的 `Pair<T>` 则是把 `T` 填进构造器——若漏写第一个 `<T>` 而只写 `impl Pair<T>`，编译器会把 `T` 当作某个名叫 `T` 的未知具体类型而报错。
+- **自定义类型构造器（`struct Pair<T>` 与 `enum Maybe<T>`）**：把结构体与枚举变成接收类型参数的模板。未填参的裸 `Pair` 不是具体类型（取消末行注释报 `E0107`）；只有代码里实际用到时，编译器才按需合成占 2 字节的 `Pair<u8>` 与占 48 字节的 `Pair<String>`，未用到的组合不会生成。
+- **定义泛型函数与方法（`fn first_item<T>` 与 `impl<T> Pair<T>`）**：将 `<T>` 带入可执行代码。函数需先在函数名后写 `<T>` 声明类型参数，随后才能在参数和返回类型中使用。
 
-结构体和枚举靠调用点填入的具体类型按需生成内存布局；那么操作它们的泛型函数，在编译成机器码时又会发生什么？
+留意 `impl<T> Pair<T>` 中的两个 `<T>`：紧跟 `impl` 的第一个 `<T>` 负责**声明本实现块引入类型参数 `T`**，后面的 `Pair<T>` 则是把 `T` 填进构造器。如果漏写第一个 `<T>` 只写 `impl Pair<T>`，编译器会把 `T` 当作某个名叫 `T` 的未知类型而报错；反过来，若填入已知的具体类型写成 `impl Pair<u8>`，则无需声明 `<T>`，表示只为 `Pair<u8>` 这一种具体类型单独挂载方法。
 
-## 裸数据与编译期单态化
+再看 `main` 中的调用方式：构造 `Pair { first: 1u8, second: 2u8 }` 与调用 `first_item(bytes)` 时，编译器直接从实参推断出 `T = u8`，日常无需手写尖括号。只有当实参里不包含 `T`、单凭上下文也无法确定具体类型时，才需要用双冒号加尖括号 **`::<类型>`**（俗称涡轮鱼语法 Turbofish）显式指定类型参数——上面查询字节数的 `size_of::<Pair<u8>>()`，以及[Result 与 `?` 短路传播](/guide/types/result-and-try/)中的 `"42".parse::<u16>()` 均属此类。
 
-来看 `fn swap_tuple<T>(a: T, b: T) -> (T, T)` 的执行条件。要让 CPU 正确运行这段函数，必须明确三项类型元信息：参数 `a` 和 `b` 在栈帧上各占多少字节、参数 `b` 位于栈帧的哪个偏移处、函数返回前是否需要对不再使用的值执行释放（`drop`）。
+数据结构填入具体类型即可算出各自的内存布局；那么操作它们的泛型函数，编译成机器码后又是怎样执行的？
 
-在带运行时虚拟机的面向对象语言中，每个堆对象自带对象信息头，或栈上统一存放固定字长的对象引用，CPU 可以用同一份通用指令搬运引用。而在 Rust 中，栈上的参数是尺寸各异、不含对象头的裸字节。既然运行时数据本身不携带类型元信息，语言设计上要让一段逻辑服务多种不同类型，就只剩两条物理路径：
+## 单态化：按具体类型生成机器码
 
-1. **编译期静态展开（把类型信息固化进多份独立机器码）**：保持栈上按值传递裸字节；编译器扫描全程序调用点，发现函数被传入了哪几种具体类型，就在编译期按需生成对应份数的专用机器码；
-2. **运行期动态携表（把类型信息补进胖指针）**：若要求二进制中只保留单份通用机器码，就无法按值接收大小未知的裸数据，必须改由指针间接传参，并将大小、释放函数与方法地址打包成只读虚表（`vtable`），组成 **16 字节胖指针**传入——这条路径不走泛型 `<T>`，将在[`dyn Trait` 与 `vtable`](/guide/abstraction/dyn-trait-and-vtable/)展开。
+来看一个交换元素的泛型函数 `fn swap_tuple<T>(a: T, b: T) -> (T, T)`。
 
-编写泛型 `<T>` 时，Rust 始终走第一条路径。这个在编译期按实际用到的具体类型，将泛型代码按需展开为多份独立机器码的过程，称为**单态化（Monomorphization）**——与类型构造器的规则一致，若某个泛型函数全程序无人调用，编译器就生成 0 份机器码。
+在 Java 等带运行时虚拟机的面向对象语言中，泛型采用**类型擦除（Type Erasure）**。对象存放在堆上并自带对象头，栈上统一传递固定字长的对象引用，因此编译器只需生成**唯一一份**搬运引用的通用字节码，代价是基础数值往往需要装箱上堆。
 
-下面把 `swap_tuple` 填入三种具体类型后分别赋给函数指针变量，直接打印它们在内存代码段中的机器码地址。日常调用 `swap_tuple(1u8, 2u8)` 时，编译器能从实参自动推断出 `T` 是 `u8`；这里并没有直接传参调用，而是要取出特定版本的函数地址，因此使用 `::<类型>` 语法（社区俗称涡轮鱼语法 Turbofish）显式填入类型参数：
+而在[类型的两面](/guide/types/representation-and-constraints/)与[结构体（`struct`）](/guide/types/structs/)中我们已经确认，Rust 的值默认平铺在栈帧上，没有任何运行时对象头。`u8` 只占 1 字节且无需额外清理，`String` 则占 24 字节且离开作用域时必须释放堆内存。
+
+正因按值传参必须在编译期算定栈槽位大小，Rust 为所有泛型参数 `<T>` 默认附加了定长约束 **`T: Sized`**。像切片 `[u8]` 或 `str` 这类编译期大小未知的类型（见[切片与胖指针](/guide/types/slices/)），默认不能直接填入裸 `<T>`。
+
+既然栈上传入的是尺寸不一、不含对象头的裸字节，在不引入额外运行时开销的前提下，最直接的做法就是在编译期扫描全程序调用点，按实际用到的具体类型各自生成一份专用机器码。这个在编译期将单份泛型代码按需拆分为多份独立机器码的过程，称为**单态化（Monomorphization）**——与类型构造器的规则一致，若某个泛型函数全程序无人调用，编译器就生成 0 份机器码。
+
+下面这段程序先按日常方式对 `u8`、`u64` 与 `String` 调用 `swap_tuple`，再通过 `::<类型>` 将三个具体版本的入口赋给函数指针变量，打印它们在代码段中的内存地址。代码中 `#[inline(never)]` 用于阻止编译器把短函数直接内联进 `main`，以便保留独立的函数入口；`fn(u8, u8) -> (u8, u8)` 则是保存函数机器码地址的函数指针类型：
 
 <small class="code-source">源文件：<code>examples/types/generics/src/bin/monomorphized-addresses.rs</code></small>
 <Code code={monomorphizedAddresses} lang="rust" />
 
-<small class="code-source">运行输出（具体十六进制地址随加载位置变化，但彼此不同）</small>
+<small class="code-source">运行输出（具体十六进制地址随加载位置变化，但三者互不相同）</small>
 ```text
 u8     (1B) -> (2, 1), code addr = 0x102c79690
 u64    (8B) -> (20, 10), code addr = 0x102c796b0
@@ -69,15 +66,19 @@ String (24B) -> (b, a), code addr = 0x102c79668
 distinct addresses? true
 ```
 
-输出核对了单态化的产物：<span class="rr-keypoint">编译后的可执行文件里不存在通用的 `swap_tuple` 函数，只有位于三个不同代码段地址上的三份独立机器码。</span>日常开发中，只有当编译器仅凭实参推断不出 `T` 时（例如类型参数只出现在返回类型位置，像字符串解析 `"42".parse::<i32>()`），才需要手写 `::<...>`。
+输出核对了单态化的产物：<span class="rr-keypoint">编译后的可执行文件里不存在通用的 `swap_tuple` 函数，只有位于三个不同代码段地址上的三份独立机器码。</span>
+
+<MonomorphizationDiagram />
 
 <Aside type="note" title="用困难三角看单态化的取舍">
-单态化在运行时实现了零成本抽象：调用 `swap_tuple(1u8, 2u8)` 与手写专用函数 `swap_u8(a: u8, b: u8)` 的机器指令一致，无堆分配、无虚表跳转。相应的代价转移到了**编译耗时与二进制体积**上：对十几种具体类型调用同一个大型泛型函数，就会重复编译并生成十几份机器码。
+单态化在运行时实现了零成本抽象：调用 `swap_tuple(1u8, 2u8)` 生成的机器指令与手写专用函数 `swap_u8(a: u8, b: u8)` 一致，无装箱堆分配、无间接跳转。相应的代价转移到了**编译耗时与二进制体积**上：对十几种具体类型调用同一个大型泛型函数，就会重复编译并生成十几份机器码。
+
+如果某些场景确实需要在运行期才决定具体类型，或希望可执行文件里只保留一份代码，Rust 另有在运行时携带类型信息的动态分发机制，不走泛型 `<T>`（将在[从静态到动态：编译期单态化的运行时边界](/guide/abstraction/static-and-dynamic/)中展开）。
 </Aside>
 
-## 裸 `<T>` 的能力边界
+## 为什么裸 `<T>` 不能直接相加
 
-既然单态化终归会在编译期把 `T` 替换成具体类型，初学时很容易按「代码查找替换」去理解泛型，尝试直接写 `fn add_values<T>(a: T, b: T) -> T { a + b }`，并在 `main` 里只传入支持加法的整数。运行下面这段程序，对比裸 `<T>` 允许和禁止的操作：
+刚认识单态化时，常会把它当成「编译期的代码查找替换」，尝试直接写 `fn add_values<T>(a: T, b: T) -> T { a + b }`，心想只要调用时只传整数就能相加。运行下面这段程序，对比裸 `<T>` 允许和禁止的操作：
 
 <small class="code-source">源文件：<code>examples/types/generics/src/bin/bare-generic-limit.rs</code></small>
 <Code code={bareGenericLimit} lang="rust" />
@@ -97,8 +98,10 @@ error[E0369]: cannot add `T` to `T`
 help: consider restricting type parameter `T` with trait `Add`
 ```
 
-为什么编译器不等到调用点传入 `i32` 时再放行？回想[元组、函数与表达式](/guide/types/functions-and-expressions/)确立的原则：**函数签名是编译期的独立检查边界。** 如果不看签名限制、等到单态化代入具体类型时才去函数体内部碰运气，一旦调用方传入了不支持加法的 `Pair<u8>`，报错就会炸在库函数的内部实现行上；反过来，库作者调整一行函数体内部实现，也可能在不知情时破坏下游调用方的代码。
+为什么编译器不等到调用点传入 `i32` 时再放行？回想[元组、函数与表达式](/guide/types/functions-and-expressions/)确立的原则：**函数签名是编译期的独立检查边界。**
 
-因此，<span class="rr-keypoint">Rust 在单态化展开之前，只凭函数签名就对泛型函数体做完一次性类型与借用检查。</span>签名写下无约束的裸 `<T>`，等于向编译器承诺该函数对**任意具体类型**都成立。在不知道 `T` 具体是谁的前提下，所有类型共有的合法操作只有**移动、借用（`&T` / `&mut T`）与离开作用域释放**——这足以编写 `Pair<T>`、`Vec<T>` 等容器的存取与搬运外壳，但加法 `+`、相等比较 `==`、打印或业务方法调用均被拒绝。
+在 C++ 模板（`template`）中，编译器往往等到调用点代入具体类型后才进入模板体检查操作：一旦传入不支持加法的 `Pair<u8>`，报错会落在库函数内部实现行上；库作者调整一行内部代码，也可能在不知情时破坏下游调用方。
 
-要让泛型函数对 `T` 执行容器搬运之外的操作，同时守住「只看签名就能完成检查」的边界，我们就必须给 `<T>` 挂上一份不绑定具体内存大小、专门声明「该类型支持哪些行为」的编译期约束——**Trait**（如报错提示中的 `trait Add`）。下一节进入 **Trait 与泛型约束**。
+<span class="rr-keypoint">Rust 选择在单态化展开之前，只凭函数签名就对泛型函数体做完一次性类型与借用检查。</span>签名写下无约束的裸 `<T>`，等于向编译器承诺该函数对**任意定长具体类型**都成立。在不知道 `T` 具体是谁的前提下，所有定长类型共有的合法操作只有三项：**按值移动、取引用（`&T` / `&mut T`）与离开作用域自动释放**。这足以编写 `Pair<T>`、`Vec<T>` 等容器的存取与搬运外壳，但加法 `+`、相等比较 `==`、打印或业务方法调用均被拒绝。
+
+要让泛型函数对 `T` 执行搬运之外的操作，同时守住「只看签名就能完成检查」的边界，我们就必须给 `<T>` 挂上一份专门声明「该类型支持哪些行为」的编译期约束——**Trait**（如报错提示中的 `trait Add`）。下一节进入 **Trait 与泛型约束**。

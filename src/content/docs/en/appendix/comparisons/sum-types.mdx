@@ -1,0 +1,174 @@
+---
+title: "How different languages implement sum types: C unions, OOP subclasses, and Rust enums"
+description: Compare how C, Java/OOP, Go, C++, TypeScript, and Rust encode closed alternatives (sum types), balancing tag-payload safety, exhaustiveness checks, and stack memory layout.
+sidebar:
+  label: Sum types across languages
+  order: 13
+---
+
+import { Code } from '@astrojs/starlight/components';
+import roleSumType from '../../../../../../examples/appendix/sum-types/src/bin/role-sum-type.rs?raw';
+
+:::note[Reading guide]
+- **Related main track**: [From constant enums to algebraic data types (ADTs)](/guide/types/enums-and-adt/).
+- **When to read**: Any time after that section (optional reference). Examples live in `examples/appendix/sum-types/`, and byte counts reflect 64-bit targets.
+:::
+
+## Questions this comparison answers
+
+[From constant enums to algebraic data types (ADTs)](/guide/types/enums-and-adt/) establishes a unifying model: **whenever a type represents several mutually exclusive variants—each carrying its own payload—you are modeling a sum type**.
+
+Whether expressed as a superclass plus subclasses in OOP, an `enum` paired with a `union` in C, or a native `enum` in Rust, every language tries to express that same domain structure.
+
+Measure six languages against one concrete permission model—a `Role` type with exactly three valid variants:
+
+1. **`Guest`**: no extra payload.
+2. **`Member`**: carries `vip_points` (one 64-bit integer).
+3. **`Admin`**: carries `dept_id` and `security_key` (two 64-bit integers).
+
+An ideal sum-type mechanism satisfies three criteria simultaneously:
+
+- **Criterion 1 (Tag bound to payload)**: code can read a variant's fields only when the tag proves that variant is active, preventing cross-variant reads at compile time.
+- **Criterion 2 (Closed variant set)**: the compiler knows `Role` has exactly three possibilities and rejects any `switch`/`match` that omits a case (exhaustiveness checking).
+- **Criterion 3 (Single inline allocation)**: values sit inline in one fixed-size compile-time block instead of forcing per-variant heap allocations.
+
+Let's see how C, Java, Go, C++, TypeScript, and Rust fare against all three.
+
+## C: `enum` + `union`—compact memory, disconnected tag and payload
+
+C's built-in `enum` only defines integer constants (`0`, `1`, `2`) and cannot hold payloads. Instead, C provides **`union`**, letting multiple shapes share the same memory region sized to the largest member.
+
+Idiomatic C implements a sum type by packing an `enum` tag next to a `union` payload inside a `struct` (a manual tagged union):
+
+<small class="code-source">C comparison</small>
+```c
+enum RoleTag { GUEST, MEMBER, ADMIN };
+
+struct Role {
+    enum RoleTag tag; // records which variant is active
+    union {
+        uint64_t vip_points;
+        struct { uint64_t dept_id; uint64_t security_key; } admin;
+    } payload;        // shared 16-byte payload region
+};
+```
+
+- **What C achieves (Criterion 3)**: identical memory layout to Rust's `enum`. On 64-bit targets, `struct Role` occupies **24 bytes** inline on the stack (4-byte `tag` + 4-byte padding + 16-byte `union`), with zero heap allocation.
+- **What C lacks (Criteria 1 and 2)**: to the C compiler, `tag` and `payload` are unrelated struct fields. Setting `r.tag = GUEST` and reading `r.payload.admin.security_key` on the very next line—or switching `r.tag` to `MEMBER` without updating `payload`—compiles without a warning and reads garbage memory at runtime.
+
+## Traditional OOP (Java / C#): subclass hierarchies and the `sealed` fix
+
+Early Java dropped C's unsafe `union`, while Java's `enum` creates fixed instances of a class where every constant must share identical fields—preventing `Guest` from holding zero fields while `Admin` holds two.
+
+Java developers therefore model sum types via **subtyping**: an abstract base class or interface `Role` with three subclasses:
+
+<small class="code-source">Java comparison (traditional open inheritance)</small>
+```java
+abstract class Role {}
+class Guest extends Role {}
+class Member extends Role { long vipPoints; }
+class Admin extends Role { long deptId; long securityKey; }
+```
+
+- **What OOP achieves (Criterion 1)**: unlike a C `union`, each variant's fields stay isolated inside its own subclass; without an invalid cast, `Member` cannot accidentally expose `securityKey`.
+- **Why traditional subclasses fall short as sum types**:
+  1. **Breaks Criterion 2 (open hierarchy, no exhaustiveness)**: sum types depend on a closed set (`Role = Guest | Member | Admin`), yet OOP inheritance is open by design so future code can add new subclasses anywhere. Because the compiler never knows every subclass of `Role`, omitting `Admin` in an `if-else` or `switch` produces zero compile errors.
+  2. **Splits one type into four**: `Guest`, `Member`, and `Admin` become separate static types. Putting them in `Role[]` erases them back to `Role`, forcing runtime `instanceof` checks and downcasts to recover fields.
+  3. **Breaks Criterion 3 (heap allocation and headers)**: because a `Role` variable cannot know a subclass's size ahead of time, the stack holds an 8-byte reference pointing to separate heap instances—each carrying a 12-to-16-byte JVM object header.
+
+### Modern OOP's catch-up: `sealed class` closes the variant set
+
+To close the exhaustiveness gap, Scala, Kotlin, and **Java 17+** added **`sealed class` / `sealed interface`**, explicitly enumerating permitted subtypes:
+
+<small class="code-source">Java 17+ / 21+ comparison (sealed interface + pattern matching)</small>
+```java
+sealed interface Role permits Guest, Member, Admin {}
+record Guest() implements Role {}
+record Member(long vipPoints) implements Role {}
+record Admin(long deptId, long securityKey) implements Role {}
+```
+
+Combined with Java 21 pattern-matching `switch`, `sealed` gives the compiler the full list of permitted variants and restores **Criterion 2 (exhaustiveness checking)**.
+
+That evolution confirms the core point: **superclass-plus-subclasses was modeling a sum type all along, without closing the set**. Still, under the JVM's object model, `Guest`, `Member`, and `Admin` remain separate heap objects rather than a single contiguous stack layout.
+
+## Go: no `enum` or inheritance—interfaces plus runtime type assertions
+
+Go offers neither C unions, class inheritance, nor an `enum` keyword (relying on `iota` constants instead).
+
+To model `Role`, Go code typically declares an interface with an unexported marker method and implements it across three structs:
+
+<small class="code-source">Go comparison</small>
+```go
+type Role interface { isRole() }
+
+type Guest struct{}
+type Member struct { VipPoints uint64 }
+type Admin struct { DeptId, SecurityKey uint64 }
+
+func (Guest) isRole()  {}
+func (Member) isRole() {}
+func (Admin) isRole()  {}
+```
+
+Callers branch at runtime via `switch v := r.(type)`. Two gaps remain:
+
+- **No exhaustiveness checking (Criterion 2)**: even though the unexported `isRole()` method keeps external packages from adding new implementations, Go's compiler never warns if `case Admin:` is forgotten in a type switch.
+- **Interface boxing overhead (Criterion 3)**: a Go interface value is a 16-byte two-word fat pointer (type pointer + data pointer), typically triggering heap escape and pointer indirection when boxing concrete structs.
+
+## C++ and TypeScript: library templates and compile-time erasure
+
+Two other common approaches tackle sum types from opposite directions.
+
+### C++17 `std::variant`: a type-safe `union` in the standard library
+
+Combining C's inline layout with templates, C++17 added `std::variant<Guest, Member, Admin>`. It packs tag plus largest payload inline on the stack (satisfying Criterion 3), yet because it is a library template rather than native syntax, C++ lacks built-in `match` destructuring and requires `std::visit` with overloaded lambdas.
+
+### TypeScript discriminated unions: compile-time sum types erased at runtime
+
+TypeScript joins tagged object types directly with `|`:
+
+<small class="code-source">TypeScript comparison</small>
+```typescript
+type Role =
+  | { tag: "guest" }
+  | { tag: "member"; vipPoints: number }
+  | { tag: "admin"; deptId: number; securityKey: number };
+```
+
+TypeScript checks tags thoroughly at compile time—narrowing `r` inside `if (r.tag === "member")` before allowing `r.vipPoints`, and checking exhaustiveness via `never`. Once compiled to JavaScript, however, every type annotation disappears, leaving ordinary heap-allocated dynamic JS objects at runtime.
+
+## Rust `enum`: closed static guarantees meet fixed inline memory
+
+Rust did not invent a brand-new concept; it fused **C `union`'s compact inline layout** with **closed algebraic sum-type checking** directly into native `enum`:
+
+<small class="code-source">Source: <code>examples/appendix/sum-types/src/bin/role-sum-type.rs</code></small>
+<Code code={roleSumType} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+size_of::<Role>() = 24 bytes
+size_of::<[Role; 3]>() = 72 bytes
+value = 0
+value = 500
+value = 10000
+```
+
+Check all three criteria against those measured results:
+
+1. **Tag locked to payload in the language (Criterion 1)**: no code can read `vip_points` or `security_key` without going through `match` (or `if let`). Only inside an arm verified against the matching discriminant does `rustc` expose the shared payload bytes under that variant's fields.
+2. **One type, closed exhaustiveness checking (Criterion 2)**: `Guest`, `Member`, and `Admin` are variant constructors of the single type `Role`, not three detached subclasses. Dropping any arm from `describe`'s `match` fails compilation immediately with `error[E0004]: non-exhaustive patterns`.
+3. **Fixed inline stack layout (Criterion 3)**: a `Role` takes **24 bytes** (8-byte aligned tag + 16-byte shared payload); `[Role; 3]` packs all three variants tightly into `24 * 3 = 72` contiguous stack bytes with zero heap allocations, object headers, or pointer hops.
+
+## Six-language sum-type comparison table
+
+| Language & mechanism | Closed set (exhaustiveness check) | Prevents cross-variant reads | Physical layout (`Role` example) |
+| --- | --- | --- | --- |
+| **C** (`enum` + `union`) | No (missing `switch` cases not enforced) | **No** (`tag` and `union` decoupled) | **24 bytes inline on stack** (tag + shared bytes, zero heap) |
+| **Traditional Java / C++** (base + subclasses) | **No** (open hierarchy allows external subclasses) | Yes (encapsulated per subclass + runtime `instanceof` cast) | **8-byte stack ref -> separate heap objects** (headers / vptrs) |
+| **Java 17+ / Kotlin** (`sealed class`) | **Yes** (`permits` locks subtypes; `switch`/`when` checked) | Yes (compile-time pattern destructuring) | **8-byte stack ref -> separate heap objects** (JVM headers) |
+| **Go** (`interface` + type switch) | No (`switch r.(type)` not checked for exhaustiveness) | Yes (requires type assertion to unwrap struct) | **16-byte interface fat pointer -> heap struct** |
+| **TypeScript** (`\|` discriminated union) | **Yes** (`switch` + `never` exhaustiveness) | **Yes** (compile-time type narrowing) | **Erased to dynamic heap JS objects** at runtime |
+| **Rust** (native `enum`) | **Yes** (closed at definition; `E0004` on `match`) | **Yes** (tag bound to payload via pattern matching) | **24 bytes inline on stack** (tag + shared payload, zero heap) |
+
+With this comparison in view, OOP subclass hierarchies, C tagged unions, and TypeScript `|` unions all read as dialects of the same pattern: **each language approximating a sum type within its constraints—whereas Rust's `enum` delivers syntax, exhaustiveness checking, and inline stack layout in one native construct**.

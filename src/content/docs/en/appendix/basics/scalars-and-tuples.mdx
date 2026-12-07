@@ -1,0 +1,97 @@
+---
+title: Scalars, tuples, and the unit type
+description: "Reference for Rust's integer family and usize, 4-byte Unicode char values, tuple destructuring, and the zero-sized unit type ()."
+sidebar:
+  label: Scalars and tuples
+  order: 1
+---
+
+import { Code } from '@astrojs/starlight/components';
+import scalars from '../../../../../../examples/appendix/basic-syntax/src/bin/scalars.rs?raw';
+import tuples from '../../../../../../examples/appendix/basic-syntax/src/bin/tuples-and-unit.rs?raw';
+
+:::note[Reading guide]
+- **Role**: Quick syntax reference. Consult as needed rather than reading sequentially.
+- **Related main track**: [Variables and assignment](/guide/memory/variables/), [Types](/guide/types/), and [Arrays](/guide/types/arrays/)
+- **Key questions**: Why do array lengths and indices require `usize`? Why does `char` occupy 4 bytes on the stack? What is the `()` type in compiler errors?
+:::
+
+This section summarizes the built-in primitive types that appear most often in the main track. All of them share two properties: **their size is known at compile time so they live directly on the stack, and every one implements `Copy`** (assignment and argument passing copy bits without invalidating the source variable).
+
+## Scalar types: integers, `usize`, floats, booleans, and `char`
+
+Run the short program below to measure how many bytes several core scalars occupy on the stack:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/scalars.rs</code></small>
+<Code code={scalars} lang="rust" />
+
+Program output:
+
+```text
+3 true 中
+i32=4 char=4 bool=1
+```
+
+### The integer family and why indices use `usize`
+
+Rust names integer types explicitly by signedness (`i` for signed, `u` for unsigned) and bit width:
+
+| Bit width (byte size) | Signed | Unsigned | Notes |
+| --- | --- | --- | --- |
+| 8-bit (1 byte) | `i8` | `u8` | `u8` commonly represents raw bytes (network packets, UTF-8 byte streams) |
+| 16-bit (2 bytes) | `i16` | `u16` | Fixed-width short integer |
+| 32-bit (4 bytes) | `i32` | `u32` | Default inferred type for unannotated integer literals |
+| 64-bit (8 bytes) | `i64` | `u64` | Fixed-width long integer |
+| 128-bit (16 bytes) | `i128` | `u128` | Extended-range integer arithmetic |
+| **Pointer-sized** | `isize` | **`usize`** | **8 bytes on 64-bit targets** (4 bytes on 32-bit targets) |
+
+**Why does Rust require `usize` rather than `i32` for array lengths, collection capacities, and subscript indices (`arr[i]`)?**
+
+Indices and lengths represent memory address offsets: they cannot be negative, and they must span the target machine's entire address space. On a 64-bit target, `usize` is an 8-byte unsigned integer—the exact width of a memory address (one machine word). Rust forbids implicit conversions between integer widths, so converting requires an explicit `x as usize`.
+
+Integer literals accept underscores for readability (such as `1_000_000`) and optional type suffixes directly on the literal (such as `42u8` or `3usize`).
+
+### Floating-point numbers and booleans
+
+- **Floating-point types**: Rust provides only `f32` (4-byte single precision) and `f64` (8-byte double precision, the default inferred type for floating-point literals).
+- **Booleans (`bool`)**: `bool` has only two values, `true` and `false`, and occupies **1 byte** in memory. Conditionals such as `if` accept only `bool`—**Rust never coerces `0` or null pointers to `false` as C or Python do**.
+
+### Why `char` takes 4 bytes
+
+In C, `char` takes 1 byte (ASCII); in Java, `char` takes 2 bytes (a UTF-16 code unit).
+
+In Rust, single-quoted character literals (`'a'`, `'中'`, `'🦀'`) have type `char` and occupy a fixed **4 bytes** on the stack. Each `char` stores a full **Unicode scalar value**, representing any script character or emoji directly.
+
+Keep single quotes and double quotes distinct: `'a'` is a 4-byte `char`, while `"a"` is a UTF-8 encoded string slice (`&str`), unpacked in [Strings](/guide/types/strings/).
+
+## Tuples and the unit type `()`
+
+When you want to bundle several values of different types together—such as returning two results from a function without defining a dedicated `struct`—use a **tuple**.
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/tuples-and-unit.rs</code></small>
+<Code code={tuples} lang="rust" />
+
+Program output:
+
+```text
+42 true 42 () size_of_()=0
+```
+
+### Creating, destructuring, and indexing tuples
+
+- **Fixed compile-time type and length**: `let pair: (i32, bool) = (42, true);` packs a 4-byte integer and a 1-byte boolean into one composite type. Once declared, neither the tuple's length nor any element's type can change.
+- **Two ways to extract elements**:
+  1. **Pattern destructuring**: `let (num, ok) = pair;` binds each element to a separate variable in one statement.
+  2. **Dot index access**: `pair.0` extracts the first element (`42`), and `pair.1` extracts the second (`true`).
+- **Copy vs. move rules**: when every element type in a tuple implements `Copy` (such as `(i32, bool)`), the tuple implements `Copy` as well. If any element does not implement `Copy` (such as `(String, i32)`), assigning the tuple moves it as a whole.
+
+### The empty tuple: the unit type `()`
+
+A tuple containing **zero elements** is written as an empty pair of parentheses: **`()`**. Rust calls this the **unit type**, and its sole value is also written `()`.
+
+Two facts about `()` explain a large share of compiler diagnostics:
+
+1. **It replaces `void` from other languages**: in C or Java, a function that returns no meaningful result is marked `void`, which is not a real value type. Rust has no `void`—any function without an explicit `-> ReturnType` annotation, such as `fn log_message(msg: &str)`, **implicitly returns the unit type `-> ()`**.
+2. **It occupies 0 bytes in memory (a zero-sized type, ZST)**: as `size_of::<()>()` prints `0`, the unit type exists only for compile-time type checking. At runtime, it consumes zero stack bytes and emits no data-movement instructions.
+
+When the compiler reports `expected i32, found ()`, it expects an `i32` but received the empty value `()`, usually because an extra semicolon slipped onto the final line of a function. The next section unpacks that semicolon rule.

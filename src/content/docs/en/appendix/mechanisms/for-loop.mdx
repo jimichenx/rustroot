@@ -1,0 +1,198 @@
+---
+title: How for loops expand
+description: A for loop takes only one piece of syntax sugar—calling into_iter once and next on every iteration—while everything else lives in two trait tables and the three ownership modes.
+sidebar:
+  label: How for loops expand
+  order: 3
+---
+
+import { Code } from '@astrojs/starlight/components';
+
+import expansion from '../../../../../../examples/appendix/for-loop-expansion/src/bin/expansion.rs?raw';
+import movedExpr from '../../../../../../examples/appendix/for-loop-expansion/src/bin/moved-expr.rs?raw';
+import threeModes from '../../../../../../examples/appendix/for-loop-expansion/src/bin/three-modes.rs?raw';
+import blanket from '../../../../../../examples/appendix/for-loop-expansion/src/bin/blanket.rs?raw';
+import sizes from '../../../../../../examples/appendix/for-loop-expansion/src/bin/sizes.rs?raw';
+import intoIterDrop from '../../../../../../examples/appendix/for-loop-expansion/src/bin/into-iter-drop.rs?raw';
+import e0502 from '../../../../../../examples/appendix/for-loop-expansion/src/bin/e0502.rs?raw';
+
+:::note[Reading guide]
+- **Related main track**: [for loops and iterators](/guide/abstraction/for-and-iterators/), [Slices and fat pointers](/guide/types/slices/), [Method receivers and autoderef](/guide/types/methods/), and [References and mutable references](/guide/types/reference-constructors/).
+- **When to read**: Any time after reading [for loops and iterators](/guide/abstraction/for-and-iterators/); familiarity with fat pointers and the three receiver forms makes the iterator layouts click faster. Optional reference—examples live in `examples/appendix/for-loop-expansion`, and compiler diagnostics are measured outputs.
+:::
+
+## Questions this section answers
+
+`for` syntax looks familiar at a glance, yet discussions around it pack in iterators, adapter chains, lazy evaluation, the three forms (`v`, `&v`, `&mut v`), and errors when calling `push` mid-loop. Bundled together, they can make looping feel as if it carries hidden complexity.
+
+Splitting the compiler's work from the standard library makes the picture concrete: Rust gives `for` exactly one piece of syntactic sugar, and everything else lives in two trait definitions. The sugar sets the loop shape; the two traits govern what inputs enter the loop and who owns each yielded item.
+
+## One piece of sugar: `into_iter` once, `next` per iteration
+
+At the language level, `for` expands to the following shape (`expr` and `body` are placeholders, not runnable source):
+
+```rust
+for x in expr { body }
+
+// Semantically equivalent to:
+let mut it = IntoIterator::into_iter(expr); // converts once before the loop
+loop {
+    match it.next() { // pulls one item per iteration
+        Some(x) => body,
+        None => break,
+    }
+}
+```
+
+Only two names appear in the desugaring: `into_iter`, called once before iteration begins, and `next`, called once per iteration. Writing out the manual expansion produces identical output line for line:
+
+<Code code={expansion} lang="rust" />
+
+One crucial detail hides in that expansion: `IntoIterator::into_iter(expr)` passes `expr` **by value—moving it**. The move settles once before the first iteration, not one element at a time. That answers a frequent question right away:
+
+> Why can't you use `v` after `for x in v` finishes?
+
+Because `v` already moved into `into_iter` before iteration one; the loop then hands out items from the resulting iterator:
+
+<Code code={movedExpr} lang="rust" />
+
+Whether you write `v`, `&v`, or `&mut v` in the `expr` position decides everything that follows, as unpacked below.
+
+## Two trait tables: `Iterator` and `IntoIterator`
+
+Everything beyond the desugaring lives in two standard-library traits.
+
+### `IntoIterator`: the entry gate
+
+`IntoIterator` defines how a type turns into an iterator (standard-library definition for reference, not runnable source):
+
+```rust
+trait IntoIterator {
+    type Item;
+    type IntoIter: Iterator<Item = Self::Item>;
+    fn into_iter(self) -> Self::IntoIter;
+}
+```
+
+Before looping, `for` calls `into_iter` on whatever sits after `in`. That creates a single entry check: types implementing `IntoIterator` enter; everything else is rejected.
+
+The standard library also provides a blanket implementation for every `Iterator`: every iterator implements `IntoIterator` by returning itself unchanged. That lets `for` accept ranges (`0..5`) and adapter chains (`v.iter().map(f)`) as smoothly as collections. Integers implement neither trait and are turned away at the gate:
+
+<Code code={blanket} lang="rust" />
+
+Uncommenting the final line yields ``error[E0277]: `{integer}` is not an iterator``, followed by:
+
+```text
+= note: required for `{integer}` to implement `IntoIterator`
+```
+
+That note traces the blanket impl directly: to qualify as `IntoIterator` via the blanket impl, `{integer}` would first need to implement `Iterator`. Because integers implement neither, `for` rejects them.
+
+### `Iterator`: the engine
+
+`IntoIter` carries an `Iterator` bound—the socket guarantees that whatever `into_iter` produces can drive the loop. The entire `Iterator` contract rests on a single required method:
+
+```rust
+fn next(&mut self) -> Option<Self::Item>
+```
+
+Java's `Iterator` splits traversal into two methods: `hasNext()` to ask whether items remain, and `next()` to fetch the next one. That split leaves a seam where calling `next()` without checking throws `NoSuchElementException` at runtime. Rust's `Option` fuses both questions into one return value—whether an item exists and what that item is cannot drift apart, putting sum types from [From constant enums to algebraic data types (ADTs)](/guide/types/enums-and-adt/) straight to work in an API.
+
+`Iterator` provides more than fifty additional methods—`map`, `filter`, `sum`, `enumerate`, and others—all implemented as default methods atop `next`. Implementing `next` alone unlocks the entire catalog.
+
+## Three loop forms: the three ownership modes return
+
+One vector `v`, three ways to loop over it. Each `let _:` annotation in the example pins down the exact type `x` receives:
+
+<Code code={threeModes} lang="rust" />
+
+| Form | `x` receives | Fate of `v` | `IntoIterator` impl used | Iterator type |
+| :--- | :--- | :--- | :--- | :--- |
+| `for x in v` | `T` | Consumed (ownership moved) | `Vec<T>` | `IntoIter<T>` |
+| `for x in &v` | `&T` | Intact (shared borrow) | `&Vec<T>` | `Iter<'a, T>` |
+| `for x in &mut v` | `&mut T` | Intact (exclusive borrow for the loop) | `&mut Vec<T>` | `IterMut<'a, T>` |
+
+Own, shared borrow, exclusive borrow—the exact same trio as the three method receivers (`self`, `&self`, `&mut self`) in [Method receivers and autoderef](/guide/types/methods/). Receiver forms specify how a value passes to a method; loop forms specify how a collection passes to an iterator. Both reflect the same three ownership transfers.
+
+This table works because of one rule from [Types](/guide/types/): **`&Vec<T>` and `&mut Vec<T>` are distinct types**, so each implements `IntoIterator` independently. One `for` syntax dispatches to three separate implementations underneath.
+
+Java's enhanced `for` loop offers only one mode because everything in Java is a reference—handing over ownership does not exist. Rust makes all three modes explicit: you must pick one, and picking wrong shows up as a compiler error (for instance, reusing `v` after moving it triggers `error[E0382]`).
+
+### Why `.iter()`, `.iter_mut()`, and `.into_iter()` still exist
+
+`v.iter()`, `v.iter_mut()`, and `v.into_iter()` behave identically to the three `for` forms: `for` calls `into_iter` for you, and the reference implementations delegate straight to `iter()` and `iter_mut()`.
+
+Those explicit methods exist because **only `for` inserts `into_iter` automatically**. Anywhere else—`v.iter().zip(w.iter())` or `v.iter().map(f).collect()`—nothing calls `into_iter` on your behalf, so the three methods act as manual controls. They are a naming convention on collection types rather than a trait requirement: outside `for`, ask for the iterator mode explicitly.
+
+## Three machines: what the iterators look like in memory
+
+The three forms produce three distinct iterator types. Measuring them with `size_of` on a 64-bit target reveals their layout:
+
+<Code code={sizes} lang="rust" />
+
+Program output:
+
+```text
+Iter<i32>     16
+IterMut<i32>  16
+IntoIter<i32> 32
+&[i32]        16
+Vec<i32>      24
+```
+
+### `Iter`: a fat pointer with walking cursors
+
+In [Slices and fat pointers](/guide/types/slices/), `&[i32]` measures two machine words: `(ptr, len)`. `Iter` also takes two words, arranged as `(ptr, end)`—`end` stays pinned at the end of the slice while each `next()` advances `ptr` by one slot until `ptr == end`, returning `None`.
+
+Matching `&[i32]` at 16 bytes is no coincidence: a slice is a two-word borrowed view, and `Iter` is that same view walking forward. `IterMut` shares the exact same layout with a mutable pointer.
+
+### `IntoIter`: the iterator that takes over the heap allocation
+
+`Vec` occupies three machine words `(buf, cap, len)`. `IntoIter` occupies four `(buf, cap, ptr, end)`—replacing `len` with two cursor pointers, totaling 32 bytes.
+
+That extra word marks ownership transfer: **`IntoIter` owns `v`'s heap buffer and therefore implements `Drop`**. If the loop exits early via `break`, `IntoIter::drop` drops every remaining element still inside the iterator and frees the heap allocation. `Iter` has no `Drop` because it owns nothing; when the loop ends, it vanishes.
+
+Watch that cleanup happen in runnable code:
+
+<Code code={intoIterDrop} lang="rust" />
+
+Program output:
+
+```text
+dropped c
+dropped d
+loop done
+dropped a
+dropped b
+```
+
+`c` and `d` never left the iterator, so `IntoIter`'s `Drop` frees them right at `break`; `a` and `b` moved into `taken` and live until `taken` leaves scope. Whoever owns an element drops it—the rule applies identically to iterators.
+
+## Borrows last for the entire loop
+
+Exclusive write rules from [References](/guide/memory/references/) apply inside `for` as well, stretched from a single function call to the whole loop body:
+
+<Code code={e0502} lang="rust" />
+
+Calling `push` inside the loop fails with ``error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable``. `Iter<'a, T>` holds a shared borrow of `v` whose `'a` spans the entire loop, blocking `push`'s `&mut v`. Moving the same `push` after the loop—once the iterator borrow ends—compiles cleanly.
+
+Encoding borrow duration in the type separates Rust from Java. The equivalent Java code compiles and throws `ConcurrentModificationException` at runtime: Java collections track a hidden modification counter incremented on structural changes, and each `next()` verifies the counter at runtime because Java references carry no borrow-duration guarantee. Rust writes the duration `'a` straight into `Iter<'a, T>` and settles the check at compile time.
+
+## Only `for` plugs into traits
+
+`loop` and `while` are pure control flow and touch no traits; `loop` alone can yield a value via `break`. `while let` is syntactic sugar for a single-arm `match` evaluated per iteration—it connects to no traits either, so `while let Some(x) = it.next()` calls `next()` manually. `break`, `continue`, and labels work uniformly across all loop forms.
+
+Only `for` hooks into `IntoIterator` and `Iterator`. Use `while` and `loop` for general control flow, and use `for` when walking items yielded by an iterator—choosing `v`, `&v`, or `&mut v` to pick the ownership transfer.
+
+## Summary
+
+`for` borrows one piece of syntax sugar from the language—calling `into_iter` once and `next` per iteration—while everything else lives in `Iterator` and `IntoIterator`.
+
+The three loop forms echo the three ownership modes: `v` moves, `&v` borrows read-only, and `&mut v` borrows mutably. Keep the collection by borrowing, or surrender it by writing `v`. Mistakes surface at compile time: reusing a moved `v` gives `E0382`, and mutating a borrowed `v` mid-loop gives `E0502`.
+
+## Scope and implementation details
+
+- The expansion shown here captures the core semantics. The full reference desugaring also binds arbitrary patterns (such as `(i, x)` in `for (i, x) in v.iter().enumerate()`) and handles labeled `break` and `continue`, while keeping the same single `into_iter` and per-step `next` calls.
+- Adapter chains are **lazy**: `v.iter().map(f).filter(p)` constructs a composed iterator without computing elements until driven by a consumer such as `for`, `collect`, or `sum`. After monomorphization and inlining (covered in [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/)), compiled machine code typically matches a hand-written loop without altering any ownership rule above.
+- Measured sizes (`16`, `16`, `32`) reflect the current compiler on a 64-bit target rather than a language guarantee. Exact byte counts can vary across targets or versions, while the structural split between a two-word borrowed view and a four-word owning iterator remains stable.
+- This section uses `Vec` as its running example. Other collections define their own `IntoIterator` implementations—arrays follow their own edition history, and `String` iterates over scalar `char`s or raw `u8` bytes through explicit `.chars()` and `.bytes()` methods.

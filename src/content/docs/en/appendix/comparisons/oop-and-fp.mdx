@@ -1,0 +1,97 @@
+---
+title: "The expression problem: OOP, FP, and Rust"
+description: Explore the two-dimensional data-by-operation matrix behind the expression problem to see why algebraic data types and pattern matching arose in functional languages and how Rust combines declarative destructuring with zero-GC in-place mutation.
+share: "OOP groups by row, FP groups by column, and `&mut T` enables in-place mutation without GC."
+sidebar:
+  label: The expression problem
+  order: 14
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import paradigmSynthesis from '../../../../../../examples/appendix/oop-and-fp/src/bin/paradigm-synthesis.rs?raw';
+
+<Aside type="note" title="When to read">
+Related main track: [Pattern matching and exhaustiveness](/guide/types/pattern-matching/), [Choosing polymorphism without class inheritance](/guide/abstraction/polymorphism-choice/), and [Iterator adapter chains and zero-cost abstraction](/guide/abstraction/adapters-and-zero-cost/). Optional reference.
+</Aside>
+
+Learning Rust often reveals two traits living side by side. On one hand, algebraic data types (`struct` and `enum`), exhaustive `match`, `Option`/`Result`, and iterator chains look distinctly functional—and textbooks often introduce pattern matching alongside functional programming. On the other hand, everyday Rust code uses `let mut`, `&mut` in-place buffer mutation, and `for`/`while` loops with zero garbage collector, never claiming to be purely functional.
+
+Why did pattern matching originate in the functional tradition, and how does Rust draw its balance between object-oriented programming (OOP) and functional programming (FP)?
+
+## The two-dimensional matrix: why pattern matching grew out of FP
+
+Imagine a shapes module with three data variants (`Circle`, `Rect`, `Triangle`) and two operations (`area`, `describe`). Arrange **data variants along rows and operations along columns**, and you get the classic two-dimensional table known in programming-language theory as **the expression problem**:
+
+| Variant \ Operation | `area` | `describe` |
+| --- | --- | --- |
+| **`Circle(r)`** | Compute circle area | Format radius summary |
+| **`Rect(w, h)`** | Compute rectangle area | Format width and height |
+| **`Triangle(a, b, c)`** | Compute triangle area | Format three side lengths |
+
+OOP and FP cut this exact matrix in perpendicular directions.
+
+### OOP slices by row: hide internal layout, forbid external unpacking
+
+Traditional OOP organizes code around **data variants (rows)**: each subclass hides its fields as `private` inside its own braces and attaches the entire row of operations (`area()`, `describe()`) as virtual methods on the class. Callers invoke `shape.area()` without inspecting which variant stands behind it—checking concrete subclasses externally is treated as breaking encapsulation.
+
+Because external inspection was discouraged, mainstream imperative and OOP languages (C, C++, early Java, Go) offered only integer `switch` statements for decades, adding structural pattern matching (such as Java 21's `sealed interface` and `switch` patterns) much later.
+
+- **Extension trade-off**: **adding a row is cheap** (a new subclass touches zero existing classes); **adding a column is expensive** (adding `perimeter()` to the base interface forces edits across every subclass).
+
+### ML-style FP slices by column: transparent data, external functions that unpack shapes
+
+The 1970s ML family (Standard ML, OCaml, Haskell, F#) had no `class` keyword and sliced the table by **operations (columns)**: **data is transparent algebraic data types (product and closed sum types), while behavior lives outside in standalone pure functions**.
+
+Because `area(shape)` sits outside the type, computing a shape's area requires **unpacking `shape` by constructor shape to verify its variant and extract its payload**—giving rise directly to **exhaustive pattern matching**.
+
+FP also favors **evaluating expressions over mutating uninitialized locals**. Imperative `switch` is a statement that forces patterns like `double res;` before mutating inside each `case`, whereas `match` evaluates directly to a value. Combined with pure functional languages lacking loops and driving control flow through recursion plus pattern matching, the two concepts became tightly associated in textbooks.
+
+- **Extension trade-off**: **adding a column is cheap** (writing `perimeter(shape)` adds one `match` function without editing the type); **adding a row is compiler-guided** (adding a fourth `enum` variant flags every incomplete `match` via `E0004`).
+
+That matrix connects directly to [Choosing polymorphism without class inheritance](/guide/abstraction/polymorphism-choice/): rather than forcing one side, Rust gives you **column-sliced closed `enum` + `match`** alongside **row-sliced open `Trait`**. Pick `enum` when variants are closed to gain inline stack layout and exhaustiveness checks; pick `Trait` when external modules must add new variants without modifying your crate.
+
+## What Rust takes from FP—and what it leaves behind
+
+If FP's type modeling and expression composition are so disciplined, why were operating systems, databases, and game engines rarely written in pure functional languages? The barrier is **the cost of mutation and garbage collection**.
+
+### Pure FP's physical cost: banning in-place writes forces new allocations and GC
+
+To let variables share data freely without data races or side effects, pure functional languages like Haskell mandate **persistent immutability**: existing bytes can never be overwritten in place. Updating one element inside a tree or array allocates fresh heap nodes for a new version and leaves the old nodes for a runtime tracing **GC** to sweep later—trading extra allocations, pointer chasing, and GC pauses for concurrency safety.
+
+### Rust's insight: separate mutation from *shared* mutation
+
+Rust starts from physical reality and splits two concepts that pure FP bundled together: <span class="rr-keypoint">data races and iterator invalidation never come from mutating memory in place—they come from aliasing plus mutation (multiple handles reaching the same bytes while one writes).</span>
+
+- **Pure FP's choice**: keep free **aliasing**, eliminate **mutation**, and rely on GC to clean up old versions.
+- **Rust's choice**: enforce **read/write exclusivity** at compile time through the borrow checker. Whenever you hold an exclusive mutable reference **`&mut T`**, the compiler has proven statically that no other read or write alias exists anywhere in the program. With one sole entrance, overwriting the stack slot or heap buffer directly in place preserves memory safety while eliminating node allocations and GC pauses entirely.
+
+| Dimension | Traditional OOP (early Java / C#) | Pure FP (Haskell) | Rust |
+| --- | --- | --- | --- |
+| **Data & polymorphism** | Sliced by row in `class` hierarchies | Sliced by column: closed ADTs + external functions | **Both models**: closed `enum` + `match`, open `Trait` |
+| **Branching, null, & errors** | Statement-heavy, implicit `null` and exceptions | Expressions, `Maybe` / `Either` combinators | **Adopts FP**: expressions, `Option` / `Result`, zero-cost iterators |
+| **State updates & memory** | Shared mutable references + runtime GC | Shared immutable values + allocation + GC | **Exclusive `&mut T` in-place writes** + deterministic compile-time drops (no GC) |
+
+## Code check: declarative destructuring outside, in-place mutation inside
+
+In idiomatic Rust, declarative modeling and imperative in-place updates work together in the same function:
+
+<small class="code-source">Source: <code>examples/appendix/oop-and-fp/src/bin/paradigm-synthesis.rs</code> (excerpt)</small>
+<Code code={paradigmSynthesis} lang="rust" anchor="state_apply" />
+
+Look at the two layers inside `ConnState::apply`:
+
+1. **Outer boundary uses sum types and pattern matching**: `ConnState` permits only `Active` and `Closed`, making illegal combinations like "closed connection with a live buffer" unrepresentable; `match (self, cmd)` checks state and command exhaustively in one expression.
+2. **Inner mutation reuses the heap buffer via `&mut`**: inside the `Active` arm, `buf` has type `&mut String`, so `buf.push_str(chunk)` and `buf.clear()` read and write straight into the pre-allocated heap buffer with zero new allocations.
+
+Running the full binary confirms that the heap buffer address stays unchanged across state transitions:
+
+<small class="code-source">Source: <code>examples/appendix/oop-and-fp/src/bin/paradigm-synthesis.rs</code></small>
+<Code code={paradigmSynthesis} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+active: "PONG", ops = 3 (same heap buffer)
+closed after 3 ops
+```
+
+Returning to the opening question: this guide introduces pattern matching right beside `enum` memory layout in [Types](/guide/types/) rather than saving it for a later functional-programming unit because in Rust, pattern matching is first and foremost the safe accessor forced out by a discriminant tag plus a shared payload—whether you return pure computed values or advance a state machine in place through `&mut`.

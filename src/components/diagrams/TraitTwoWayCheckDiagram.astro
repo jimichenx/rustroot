@@ -1,0 +1,157 @@
+---
+/**
+ * 7.2「Trait 约束的双向独立检查边界」。
+ * 左栏：外部调用点，只核对实参是否实现 Summary（Metric 放行，Unregistered 报 E0277 拦截）。
+ * 中栏：函数签名边界 fn notify<T>(item: &T) where T: Summary，对内锁权限、对外查准入。
+ * 右栏：函数体内部，只允许调用 Summary 声明的方法（item.summarize() 放行，item.value 报 E0609 拦截）。
+ * 变量与签名对齐 examples/types/traits/src/bin/two-way-contract.rs。
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'单态化展开之前，泛型约束把检查拆成互不偷看的两侧：外部调用点只核对实参是否实现 Summary（未实现报 E0277），函数体内部只准调用 Summary 声明的方法（越界访问字段报 E0609）。',
+		title: '泛型约束在函数签名处完成双向独立静态检查',
+		desc: '图分三栏。中间面板是函数签名边界，标注单态化前独立核验，高亮框里写着 fn notify<T>(item: &T) where T: Summary，对内锁权限、对外查准入，底部说明调用方不翻看函数体、函数体不偷看调用方。左侧面板是外部调用点（只核对实参 Trait 实现）：上格 notify(&m)（m: Metric，已实现 Summary）通过实线箭头放行；下格虚线框 notify(&raw)（raw: Unregistered）触发 error[E0277] 被拦截。右侧面板是函数体内部（只认 Trait 声明的方法）：上格 item.summarize()（Summary 已声明该方法）通过实线箭头放行；下格虚线框 item.value（即便实参只有 Metric）触发 error[E0609] 被拦截。',
+		leftTitle: '外部调用点',
+		leftSub: '只核对实参 Trait 实现',
+		callOk: 'notify(&m)',
+		callOkMeta: 'm: Metric',
+		callOkRule: '已实现 Summary · 放行',
+		callErr: 'notify(&raw)',
+		callErrMeta: 'raw: Unregistered',
+		callErrCode: 'error[E0277]',
+		callErrRule: '未实现 Summary · 拦截',
+		midTitle: '函数签名边界',
+		midSub: '单态化前独立核验',
+		sig1: 'fn notify<T>(',
+		sig2: '  item: &T',
+		sig3: ') where',
+		sig4: '  T: Summary',
+		midRule1: '对内锁权限',
+		midRule2: '对外查准入',
+		midFoot1: '调用方不翻看函数体',
+		midFoot2: '函数体不偷看调用方',
+		rightTitle: '函数体内部',
+		rightSub: '只认 Trait 声明的方法',
+		bodyOk: 'item.summarize()',
+		bodyOkMeta: 'Summary 已声明该方法',
+		bodyOkRule: '编译放行',
+		bodyErr: 'item.value',
+		bodyErrMeta: '即便实参只有 Metric',
+		bodyErrCode: 'error[E0609]',
+		bodyErrRule: '不在 Trait 内 · 拦截',
+	},
+	en: {
+		caption:
+			'Before monomorphization, a Trait bound splits checking at the signature: call sites verify only that the argument implements Summary (E0277 if not), while the function body may use only methods declared on Summary (E0609 on direct field access).',
+		title: 'Trait bounds enforce two-way independent checking at the function signature',
+		desc: 'Three columns from left to right. The center panel is the signature boundary, checked before expansion, containing fn notify<T>(item: &T) where T: Summary, which locks body access and gates call arguments; notes below state callers ignore the body and the body ignores callers. The left panel shows call sites checking Trait impls only: notify(&m) with m: Metric passes via a solid arrow, while dashed notify(&raw) with raw: Unregistered fails with error[E0277]. The right panel shows the function body accessing Trait methods only: item.summarize() passes via a solid arrow, while dashed item.value fails with error[E0609] even if T is Metric.',
+		leftTitle: 'Call sites',
+		leftSub: 'checks Trait impls only',
+		callOk: 'notify(&m)',
+		callOkMeta: 'm: Metric',
+		callOkRule: 'impl Summary · passes',
+		callErr: 'notify(&raw)',
+		callErrMeta: 'raw: Unregistered',
+		callErrCode: 'error[E0277]',
+		callErrRule: 'no Summary impl · rejected',
+		midTitle: 'Signature boundary',
+		midSub: 'checked before expansion',
+		sig1: 'fn notify<T>(',
+		sig2: '  item: &T',
+		sig3: ') where',
+		sig4: '  T: Summary',
+		midRule1: 'locks body access',
+		midRule2: 'gates call arguments',
+		midFoot1: 'callers ignore the body',
+		midFoot2: 'body ignores callers',
+		rightTitle: 'Function body',
+		rightSub: 'Trait methods only',
+		bodyOk: 'item.summarize()',
+		bodyOkMeta: 'declared on Summary',
+		bodyOkRule: 'allowed',
+		bodyErr: 'item.value',
+		bodyErrMeta: 'even if T is Metric',
+		bodyErrCode: 'error[E0609]',
+		bodyErrRule: 'not on Summary · rejected',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 340" role="img" aria-labelledby="twc-title twc-desc">
+		<title id="twc-title">{t.title}</title>
+		<desc id="twc-desc">{t.desc}</desc>
+
+		{/* 先画所有矩形框 */}
+		<rect class="panel" x="10" y="12" width="196" height="316" rx="10"></rect>
+		<rect class="slot" x="22" y="76" width="172" height="92" rx="6"></rect>
+		<rect class="freed" x="22" y="192" width="172" height="118" rx="6"></rect>
+
+		<rect class="panel" x="230" y="12" width="180" height="316" rx="10"></rect>
+		<rect class="slot" x="242" y="84" width="156" height="172" rx="8"></rect>
+
+		<rect class="panel" x="434" y="12" width="196" height="316" rx="10"></rect>
+		<rect class="slot" x="446" y="76" width="172" height="92" rx="6"></rect>
+		<rect class="freed" x="446" y="192" width="172" height="118" rx="6"></rect>
+
+		{/* 再画箭头 */}
+		<path class="arrow" d="M 196 122 H 238" marker-end="url(#twc-head)"></path>
+		<path class="arrow danger" d="M 196 250 H 238" marker-end="url(#twc-head-muted)"></path>
+		<path class="arrow" d="M 400 122 H 442" marker-end="url(#twc-head)"></path>
+		<path class="arrow danger" d="M 400 250 H 442" marker-end="url(#twc-head-muted)"></path>
+
+		{/* 最后画文字 */}
+		<text class="edge-label" x="108" y="36" text-anchor="middle">{t.leftTitle}</text>
+		<text class="edge-sub" x="108" y="56" text-anchor="middle">{t.leftSub}</text>
+		<text class="code" x="108" y="106" text-anchor="middle">{t.callOk}</text>
+		<text class="edge-sub" x="108" y="128" text-anchor="middle">{t.callOkMeta}</text>
+		<text class="edge-sub" x="108" y="148" text-anchor="middle">{t.callOkRule}</text>
+		<text class="code" x="108" y="220" text-anchor="middle">{t.callErr}</text>
+		<text class="edge-sub" x="108" y="242" text-anchor="middle">{t.callErrMeta}</text>
+		<text class="code" x="108" y="266" text-anchor="middle">{t.callErrCode}</text>
+		<text class="edge-sub" x="108" y="288" text-anchor="middle">{t.callErrRule}</text>
+
+		<text class="edge-label" x="320" y="36" text-anchor="middle">{t.midTitle}</text>
+		<text class="edge-sub" x="320" y="56" text-anchor="middle">{t.midSub}</text>
+		<text class="code" x="320" y="118" text-anchor="middle">{t.sig1}</text>
+		<text class="code" x="320" y="140" text-anchor="middle">{t.sig2}</text>
+		<text class="code" x="320" y="162" text-anchor="middle">{t.sig3}</text>
+		<text class="code" x="320" y="184" text-anchor="middle">{t.sig4}</text>
+		<text class="edge-sub" x="320" y="218" text-anchor="middle">{t.midRule1}</text>
+		<text class="edge-sub" x="320" y="238" text-anchor="middle">{t.midRule2}</text>
+		<text class="edge-sub" x="320" y="286" text-anchor="middle">{t.midFoot1}</text>
+		<text class="edge-sub" x="320" y="306" text-anchor="middle">{t.midFoot2}</text>
+
+		<text class="edge-label" x="532" y="36" text-anchor="middle">{t.rightTitle}</text>
+		<text class="edge-sub" x="532" y="56" text-anchor="middle">{t.rightSub}</text>
+		<text class="code" x="532" y="106" text-anchor="middle">{t.bodyOk}</text>
+		<text class="edge-sub" x="532" y="128" text-anchor="middle">{t.bodyOkMeta}</text>
+		<text class="edge-sub" x="532" y="148" text-anchor="middle">{t.bodyOkRule}</text>
+		<text class="code" x="532" y="220" text-anchor="middle">{t.bodyErr}</text>
+		<text class="edge-sub" x="532" y="242" text-anchor="middle">{t.bodyErrMeta}</text>
+		<text class="code" x="532" y="266" text-anchor="middle">{t.bodyErrCode}</text>
+		<text class="edge-sub" x="532" y="288" text-anchor="middle">{t.bodyErrRule}</text>
+
+		<defs>
+			<marker id="twc-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="twc-head-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

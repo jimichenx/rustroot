@@ -1,0 +1,78 @@
+---
+title: "Functions, statements, and expressions: how semicolons decide return values"
+description: Reference for function signature annotations, expressions vs. statements, and why trailing semicolons turn return values into ().
+sidebar:
+  label: Functions and expressions
+  order: 2
+---
+
+import { Code } from '@astrojs/starlight/components';
+import fnSemicolon from '../../../../../../examples/appendix/basic-syntax/src/bin/fn-semicolon.rs?raw';
+import blockAndIf from '../../../../../../examples/appendix/basic-syntax/src/bin/block-and-if.rs?raw';
+
+:::note[Reading guide]
+- **Role**: Quick syntax reference. Consult as needed rather than reading sequentially.
+- **Related main track**: [References and mutable references](/guide/types/reference-constructors/) and [Functions and structs](/guide/types/custom-types/)
+- **Key questions**: Why does the last line of a function omit both `return` and a semicolon? Why does adding one `;` trigger `expected i32, found ()`? Why can `if / else` sit directly on the right-hand side of `let x = ...`?
+:::
+
+Inside a function body, the compiler infers local variable types such as `let n = 7;` automatically, as shown in [Declarations and bindings](/guide/memory/bindings/). At function boundaries and return sites, however, Rust enforces two rules that differ sharply from C, Java, and Go.
+
+## Function signatures and tail expressions
+
+Start with a minimal `add` function:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/fn-semicolon.rs</code></small>
+<Code code={fnSemicolon} lang="rust" />
+
+Running the unmodified file prints `7`. Two rules govern this snippet.
+
+### Parameter and return types in signatures are mandatory
+
+Inside `main`, `let sum = add(3, 4);` omits the type annotation on `sum`. On the **function signature** `fn add(a: i32, b: i32) -> i32`, by contrast, every parameter type (`a: i32, b: i32`) and the return type (`-> i32`) **must be written explicitly** (the only omission allowed is `-> ()`, which defaults the return type to the unit type `()`).
+
+This boundary is deliberate: once a signature locks down its input and output types, callers and the compiler check types and borrows from that single line alone, preventing body edits from silently altering the public interface.
+
+### Expressions vs. statements: the semicolon that changes the type
+
+Look at the body of `add`: it omits both `return` and a trailing semicolon, writing `a + b` by itself.
+
+If you comment out `a + b` and uncomment `a + b;` on line 4—adding a single semicolon—the compiler rejects the file:
+
+<small class="code-source">Compiler diagnostic (after adding a semicolon to a + b in fn-semicolon.rs)</small>
+```text
+error[E0308]: mismatched types
+ --> appendix/basic-syntax/src/bin/fn-semicolon.rs:2:27
+  |
+2 | fn add(a: i32, b: i32) -> i32 {
+  |    ---                    ^^^ expected `i32`, found `()`
+3 |     // a + b
+4 |     a + b;
+  |          - help: remove this semicolon to return this value
+```
+
+Why does one `;` turn an `i32` into `()`?
+
+Rust is an **expression-based** language that draws a strict line between two constructs:
+
+- **Expression**: **evaluates to a value and ends without a semicolon**. Examples include `3 + 4`, `a + b`, and a call `add(3, 4)`. When the last item in a block `{ ... }` is a tail expression with no semicolon, **its value becomes the return value of that block (or function)**.
+- **Statement**: **performs an action and yields no value (producing only `()`)**. Beyond `let` declarations, **appending `;` to any expression turns it into a statement**—the computed `a + b` is discarded, the block evaluates to `()`, and `-> i32` fails with `error[E0308]`.
+
+Rust still provides `return`, reserved by convention for **early returns** from the middle of a function (`return val;`); normal function exits use a trailing expression with no semicolon.
+
+## Blocks `{}`, `if / else`, and `loop` are expressions too
+
+Because any block's final expression becomes its value, control-flow constructs in Rust—**blocks `{}`, `if / else`, and `loop`**—all evaluate to values and can appear directly on the right-hand side of `let x = ...`:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/block-and-if.rs</code></small>
+<Code code={blockAndIf} lang="rust" />
+
+Program output: `pass 8`.
+
+1. **`if / else` as an expression (replacing `? :`)**:
+   Rust has no ternary `cond ? a : b` operator because `if / else` produces values natively. In `let level = if score >= 60 { "pass" } else { "fail" };`, `"pass"` and `"fail"` omit trailing semicolons so each branch yields its `&str` to `level` (the outer `;` terminates the `let` statement itself).
+   **Type rule**: when `if / else` yields a value, every branch **must produce the exact same type**, and the `else` branch cannot be omitted.
+2. **Returning values from `loop` via `break`**:
+   Rust has three loop forms: `for` (iterators), `while` (conditional loops), and `loop` (unconditional infinite loops). Inside `loop`, writing **`break expr;`** (such as `break n * 2;`) exits the loop and yields `expr` as the value of the entire `loop { ... }` expression, binding it to `doubled`.
+
+One rule eliminates semicolon errors: **to return a block's value, leave off the trailing semicolon; add a semicolon, and the value is discarded into `()`**.

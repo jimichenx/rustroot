@@ -1,0 +1,129 @@
+---
+title: "Pattern matching reference: where patterns appear and destructuring syntax"
+description: "Reference for all six pattern positions, irrefutable vs. refutable boundaries, literal/range/slice destructuring, and the wildcard _, match guards, and @ bindings."
+share: "Patterns unpack values by shape, and bare `_` checks shape without moving ownership."
+sidebar:
+  label: Pattern matching reference
+  order: 4
+---
+
+import { Code } from '@astrojs/starlight/components';
+import patternPlaces from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-places.rs?raw';
+import patternShapes from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-shapes.rs?raw';
+import patternModifiers from '../../../../../../examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs?raw';
+
+> **Related main track**: This reference pairs with [Pattern matching and exhaustiveness](/guide/types/pattern-matching/), which establishes the boundary between irrefutable and refutable patterns, exhaustiveness checking (`E0004`), and move vs. borrow bindings. This page catalogs the six syntactic positions where patterns appear, destructuring shapes, and modifiers such as `_`, match guards, and `@` bindings.
+
+## Six places patterns appear
+
+Every construct in Rust that unpacks a value and binds local variables uses the same pattern grammar. Grouped by whether the compiler requires the pattern to succeed unconditionally, those six positions fall into two categories:
+
+| Category | Position | Typical syntax | On mismatch |
+| --- | --- | --- | --- |
+| **Irrefutable**<br />(must always match) | `let` variable bindings | `let (x, y) = pair;` | Compile error `E0005` if refutable |
+| Irrefutable | Function and closure parameters | `fn rect_area((w, h): (u32, u32))` | Same (`E0005`) |
+| Irrefutable | `for` loop headers | `for (idx, item) in iter.enumerate()` | Same (`E0005`) |
+| **Refutable**<br />(may fail to match) | `match` arms | `match role { Role::Guest => ... }` | Must cover all cases (`E0004` otherwise) |
+| Refutable | `if let` / `while let` | `while let Some(step) = stack.pop()` | Skips block or exits loop |
+| Refutable | `let ... else` | `let Some(id) = input else { return; };` | Enters diverging `else` block |
+
+Beyond `let`, `match`, `if let`, and `let else` covered in the main track, the program below demonstrates **parameter destructuring**, **`for`-header destructuring**, and **`while let` loops**:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-places.rs</code></small>
+<Code code={patternPlaces} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+area = 20
+#0: 8080
+#1: 9090
+pop: codegen
+pop: check
+pop: parse
+```
+
+- **Function parameter destructuring**: `fn rect_area((w, h): (u32, u32))` unpacks `w` and `h` right in the signature, eliminating `.0` and `.1` inside the body (closure parameters allow `|(k, v)| ...` in the same way).
+- **`while let` loops**: as long as `stack.pop()` returns `Some(step)`, the loop binds `step` and runs the body; once the stack empties and returns `None`, the pattern fails to match and the loop terminates.
+
+## Target shapes a pattern can unpack
+
+Scalars, composite structs and enums, and contiguous slices can all be destructured in reverse of their construction syntax, nested to arbitrary depth.
+
+### Literals, alternatives (`|`), and inclusive ranges (`..=`)
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code> (excerpt)</small>
+<Code code={patternShapes} lang="rust" anchor="literal_and_range" />
+
+- **OR patterns (`|`)**: `200 | 204` enters the arm if either alternative matches. When alternatives bind variables (such as `Err(Io(e)) | Err(Net(e))`), every branch must bind the exact same variable names with identical types.
+- **Inclusive ranges (`..=`)**: supported for integer and `char` literals (such as `400..=499` or `'a'..='z'`), including both endpoints.
+
+### Tuples, structs, and nested destructuring
+
+When an enum variant wraps a struct or tuple, one nested pattern peels every layer without chaining multiple `match` blocks:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code> (excerpt)</small>
+<Code code={patternShapes} lang="rust" anchor="nested_struct" />
+
+- **Inline literal filtering and field renaming**: `Event::Click(Point { x: px, y: 0 })` checks three constraints at once—the variant is `Click`, `y` equals `0`, and `x` binds to a local variable named `px`.
+- **Ignoring remaining fields (`..`)**: `Point { y, .. }` binds `y` and discards all other fields explicitly.
+
+### Array and slice patterns
+
+Fixed-size arrays `[T; N]` and slices `&[T]` (see [Slices and fat pointers](/guide/types/slices/)) match directly by position and head/tail structure, making CLI argument and binary header parsing compact:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code> (excerpt)</small>
+<Code code={patternShapes} lang="rust" anchor="slice_pattern" />
+
+For a dynamically sized slice `&[&str]`, the compiler checks all possible lengths: `[]` matches an empty slice, `[only]` matches length one, and `[first, .., last]` matches **at least two elements** (the middle `..` matches zero or more elements and may appear at most once per slice pattern).
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-shapes.rs</code></small>
+<Code code={patternShapes} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+204 -> success, 404 -> client error
+on x-axis at 12
+off axis, y = 8
+quit
+no args
+help mode
+single: version
+span: build -> app
+```
+
+## Three modifiers: `_`, match guards, and `@` bindings
+
+In library code and generated macros, three modifiers control binding and conditional filtering.
+
+### Ownership difference between bare `_` and `_name`
+
+Both ignore a value, yet a lone underscore `_` and a prefixed identifier `_s` behave oppositely under ownership:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs</code> (excerpt)</small>
+<Code code={patternModifiers} lang="rust" anchor="underscore_move" />
+
+<span class="rr-keypoint">A bare `_` creates no variable binding at all, so matching `ticket` by value leaves its inner `String` unmoved; by contrast, `_s` is a real variable binding (silencing only the unused-variable warning) and moves ownership immediately.</span> Uncommenting `if let Some(_s) = ticket` triggers `error[E0382]` on the subsequent print because of a partial move.
+
+### Match guards (`if` conditions) and `@` bindings
+
+When structural shape alone cannot express a filter—or when you need both a range/subpattern test and the matched value itself—combine **match guards** and **`@` bindings**:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs</code> (excerpt)</small>
+<Code code={patternModifiers} lang="rust" anchor="guard_and_at" />
+
+- **`@` bindings (test a subpattern while binding the whole value)**: `(code @ 400..=499, _)` verifies that the status code falls within `400..=499` and binds that number to `code`; in `[b'P', rest @ ..]`, it checks the leading `'P'` byte while binding the trailing subslice `&[u8]` to `rest`.
+- **Match guards (an `if` condition after a pattern)**: `(200, body) if body.len() > 4` checks a runtime boolean expression after the structural pattern matches. Because the compiler cannot verify that an arbitrary `if` expression always holds, **guarded arms do not count toward exhaustiveness**—an unguarded fallback arm such as `(200, _)` is still required below it.
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/pattern-modifiers.rs</code></small>
+<Code code={patternModifiers} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+has ticket
+still valid: Some("T-1024")
+client err: 403
+large ok: 11B
+small ok
+code 100, payload = 3B
+other: 100
+```

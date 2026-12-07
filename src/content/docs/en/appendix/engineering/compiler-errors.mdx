@@ -1,0 +1,163 @@
+---
+title: Common compiler errors reference
+description: Learn to read rustc's three-part diagnostic chain and troubleshoot the ten most frequent compiler error codes across ownership, borrowing, lifetimes, and traits.
+sidebar:
+  label: Common compiler errors
+  order: 2
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import e0382AndE0502 from '../../../../../../examples/appendix/engineering/src/bin/e0382-and-e0502.rs?raw';
+import e0507MoveBehindRef from '../../../../../../examples/appendix/engineering/src/bin/e0507-move-behind-ref.rs?raw';
+import e0597BorrowedLifetime from '../../../../../../examples/appendix/engineering/src/bin/e0597-borrowed-lifetime.rs?raw';
+import e0277SendAcrossThreads from '../../../../../../examples/appendix/engineering/src/bin/e0277-send-across-threads.rs?raw';
+
+When learning Rust—or repairing AI-generated Rust code—the hardest friction rarely comes from forgetting a single rule. It comes from staring only at the final red line of a 15-line `rustc` diagnostic and slapping `.clone()` or `'static` onto the error until it compiles, leaking signature churn across an entire call chain.
+
+This reference first shows how to read `rustc`'s diagnostic structure from top to bottom, then groups the ten error codes covering over 90% of daily encounters along the four core axes of this guide.
+
+## Reading the diagnostic: `rustc`'s three-part causal chain
+
+Unlike compilers that report only a bare line number and type mismatch, `rustc` prints a complete **state-transition record**. Take a classic `error[E0382]`:
+
+```text
+error[E0382]: borrow of moved value: `tag`
+  --> src/main.rs:8:20
+   |
+6  |     let tag = String::from("release-v1");
+   |         --- move occurs because `tag` has type `String`, which does not implement the `Copy` trait
+7  |     let moved = tag;
+   |                 --- value moved here
+8  |     println!("{tag}");
+   |                ^^^ value borrowed here after move
+```
+
+Read every ownership, borrow, and lifetime diagnostic **top to bottom across three markers** (`---` and `^^^`):
+
+1. **Initial condition (first `---`)**: states the premise—`tag` has type `String` and does not implement `Copy`, so passing by value moves it.
+2. **State transition (second `---`)**: pinpoints the exact line where ownership moved away or where an active borrow began.
+3. **Conflict site (`^^^`)**: marks the line attempting to touch an invalidated variable or acquire a conflicting borrow before the earlier borrow ended.
+
+For any unfamiliar error code, run **`rustc --explain E0382`** in your terminal for a minimal built-in explanation.
+
+<Aside type="caution" title="Watch out for local help suggestions">
+`rustc` frequently appends `help: consider cloning the value...` or `help: consider adding a 'static lifetime...`. Remember: **a `help` hint optimizes locally to get the current line compiling with minimal signature edits**. If a helper function needs only `&str`, blindly following a `.clone()` hint adds an unnecessary heap allocation. Check the table below to decide whether the call site or the function signature is what needs fixing.
+</Aside>
+
+## Quick reference: the ten most common error codes
+
+| Error code | Typical summary | Triggered constraint | Related main track |
+| --- | --- | --- | --- |
+| **`E0382`** | `use / borrow of moved value` | A non-`Copy` value transferred cleanup duty, marking the old variable moved-from in the compile-time state table | [Copy and move](/guide/memory/minimal-model/) |
+| **`E0507`** | `cannot move out of ... which is behind a shared reference` | References carry no cleanup duty; non-`Copy` values cannot move out through `&T` or `&mut T` | [References](/guide/memory/references/), [Place expressions and value expressions](/guide/types/places-and-values/) |
+| **`E0502`** / **`E0499`** | `cannot borrow as mutable because it is also borrowed as immutable` (or `more than once`) | Within one valid span, shared `&T` and exclusive `&mut T` exclude each other (and two `&mut T` cannot overlap) | [References and mutable references](/guide/types/reference-constructors/), [Borrowing puzzles](/guide/pointers/borrowing-puzzles/) |
+| **`E0596`** | `cannot borrow ... as mutable, as it is not declared as mutable` | Binding lacks `let mut`, or code tries to derive `&mut` behind a read-only `&T` | [Declarations and bindings](/guide/memory/bindings/) |
+| **`E0597`** | `... does not live long enough` | Borrowed owner's live span ends before the reference's valid span, risking a dangling reference | [Dangling references](/guide/memory/lifetimes/) |
+| **`E0515`** / **`E0106`** | `cannot return value referencing local variable` / `missing lifetime specifier` | Cannot return a reference to a local stack variable (`E0515`); returning a reference with zero or multiple reference inputs needs explicit lifetime links (`E0106`) | [Lifetimes in function signatures](/guide/pointers/lifetime-functions/) |
+| **`E0308`** | `mismatched types` | Static type mismatch (often a trailing semicolon turning the return value into `()`, or mixing `String` and `&str`) | [Functions, statements, and expressions](/guide/appendix/basics/functions/), [Strings](/guide/types/strings/) |
+| **`E0277`** | `the trait bound ... is not satisfied` (including `cannot be sent between threads safely`) | Type lacks a required trait (`Debug`, `From`, or `Send` across threads / `.await` with `Rc` or `MutexGuard`) | [Traits and generic bounds](/guide/abstraction/traits-and-bounds/), [Send and Sync](/guide/concurrency/send-and-sync/) |
+| **`E0038`** | `the trait ... is not dyn compatible` (formerly `cannot be made into an object`) | Trait has generic methods, receiverless functions, or returns `Self`, preventing a fixed vtable layout | [dyn Trait and vtables](/guide/abstraction/dyn-trait-and-vtable/) |
+| **`E0117`** | `only traits defined in the current crate can be implemented for external types` | Violates the orphan rule: forbids implementing a foreign trait for a foreign type in your crate | [The orphan rule and coherence](/guide/abstraction/orphan-rule-and-coherence/), [The newtype pattern and "parse, don't validate"](/guide/architecture/newtype-and-parse/) |
+
+## Diagnosis by category: real fixes vs. common traps
+
+### Ownership and moves: `E0382` and `E0507`
+
+#### `E0382` (use after move)
+
+Resist reaching for `.clone()` automatically. Ask one question first: **does the consuming call genuinely need to own the heap buffer?**
+
+- If a helper only logs a tag, reads config, or parses text yet declares `fn log_tag(tag: String)`, **the real bug is an over-demanding signature**. Change it to `fn log_tag(tag: &str)` and pass `&tag` with zero allocation.
+- Reach for `.clone()` only when two independent owners genuinely require separate mutable or long-lived heap copies (or use `Arc<T>` for read-only cross-thread sharing).
+
+#### `E0507` (cannot move out of a borrowed reference)
+
+This is the single most common error in everyday Rust, typically triggered inside an `&self` method or `&Account` helper when matching on `Option<String>`, `Result`, or `Vec<T>`:
+
+```rust
+fn domain_of(account: &Account) -> Option<&str> {
+    // error[E0507]: tries to move non-Copy String out from behind &Account
+    let Some(addr) = account.email else { return None; };
+    // ...
+}
+```
+
+**Why `rustc` blocks it**: `account` is a shared borrow `&Account`; the real owner sits outside in the caller. Moving `String` out into `addr` would leave `addr` freeing that heap buffer when `domain_of` returns, and the outer `Account` freeing the same buffer again later—a double free.
+
+- **Common trap**: calling `account.email.clone()`, which compiles at the price of a heap allocation and byte copy on every read-only lookup.
+- **Proper fix**: turn "a reference to the outer container" into "a container holding a reference"—write **`match &account.email`**, or call zero-cost adapters **`.as_ref()`** (`Option<&String>`) and **`.as_deref()`** (`Option<&str>`) directly:
+
+<small class="code-source">Source: <code>examples/appendix/engineering/src/bin/e0507-move-behind-ref.rs</code></small>
+<Code
+  code={e0507MoveBehindRef.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
+  lang="rust"
+/>
+
+### Borrowing and exclusivity: `E0502` / `E0499`
+
+When you hold a shared borrow into a collection (`let first = &scores[0];`) and call `scores.push(40)` (`&mut scores`) **before** the last read of `first`, `rustc` reports `E0502`. As shown in [Vectors](/guide/types/vectors/), `push` can reallocate the heap buffer, leaving `first` dangling at a freed address.
+
+Work through three checks in order when hitting `E0502` or `E0499`:
+
+1. **Reorder reads before writes (leveraging NLL)**: the borrow checker ends a borrow at its **last actual use**, not the closing `}`. Finishing your read of `first` before `scores.push(40)` lets the shared borrow expire right away.
+2. **Split borrows across disjoint struct fields**: when reading `self.a` while mutating `self.b`, avoid a helper taking `&mut self`; borrow `self.a` and `&mut self.b` directly (see [Borrowing puzzles](/guide/pointers/borrowing-puzzles/)).
+3. **Split mutable slices non-overlapping**: to mutate two halves of one slice simultaneously, call `.split_at_mut(mid)` rather than indexing `&mut slice[..]` twice.
+
+<small class="code-source">Source: <code>examples/appendix/engineering/src/bin/e0382-and-e0502.rs</code></small>
+<Code
+  code={e0382AndE0502.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
+  lang="rust"
+/>
+
+### Lifetimes and dangling prevention: `E0597` and `E0515`
+
+#### Never paper over `E0597` / `E0515` with `'static`
+
+When a reference to an inner-block `String` escapes to an outer binding (`E0597: does not live long enough`) or a function tries to return `&str` pointing to a newly built local `String` (`E0515: cannot return value referencing local variable`), **the most damaging trap is copying a hint to return `&'static str`**.
+
+As unpacked in [Subtyping, variance, and 'static](/guide/pointers/lifetime-variance-and-static/), `&'static` promises data lives in static read-only memory (like string literals) or leaks for the entire process run. Locally allocated values drop when their stack frame pops—**no lifetime annotation can extend a local variable's actual lifetime**.
+
+- **Fix `E0515` (returning newly built data)**: return an owned **`String` or `Vec<T>`** instead of `&str` / `&[T]`. Moving out copies the three-word control header on the stack while leaving heap bytes untouched, transferring cleanup duty cleanly to the caller.
+- **Fix `E0597` (owner drops too early)**: declare the owning `let` binding in the outer scope *before* the reference (locals drop in reverse declaration order, so declaring the owner first keeps it alive longer):
+
+<small class="code-source">Source: <code>examples/appendix/engineering/src/bin/e0597-borrowed-lifetime.rs</code></small>
+<Code
+  code={e0597BorrowedLifetime.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
+  lang="rust"
+/>
+
+### Types, traits, and concurrency safety: `E0308` and `E0277`
+
+#### `E0308`: `expected T, found ()` from one stray semicolon
+
+Seeing `expected i32, found ()` points immediately to **an extra semicolon `;` on the last line of a function body or `if / else` branch**. Appending `;` turns an expression into a statement that discards its value and evaluates the block to the zero-sized unit type `()` (see [Functions, statements, and expressions](/guide/appendix/basics/functions/)).
+
+#### Concurrent and async `E0277`: missing `Send`
+
+In sequential code, `E0277` usually means a missing `#[derive(Debug)]` or a missing `From` conversion for `?`. Across `thread::spawn` or `tokio::spawn`, it surfaces as a thread-safety error:
+
+```text
+error[E0277]: `Rc<String>` cannot be sent between threads safely
+  --> src/main.rs:10:18
+   |
+   = help: the trait `Send` is not implemented for `Rc<String>`
+```
+
+Two patterns account for nearly every concurrent `E0277`:
+
+1. **Sending single-threaded types across threads**: `Rc<T>` and `RefCell<T>` update counts non-atomically and withhold `Send` to prevent data races. Switch to **`Arc<T>`** for cross-thread sharing, paired with `Mutex<T>` or `RwLock<T>` when interior mutation is needed.
+2. **Holding a synchronous `MutexGuard` across `.await` in an `async fn`**: multi-threaded async executors can resume a task on a different OS thread after `.await`, requiring every live local across `.await` to implement `Send`. Because `std::sync::MutexGuard` is `!Send`, **instead of switching immediately to a heavier async mutex**, wrap lock access inside a tight block `{ let mut guard = state.lock().unwrap(); ... }` so the guard drops *before* reaching `.await` (see [async/await in practice and concurrency pitfalls](/guide/concurrency/async-await-in-practice/)).
+
+<small class="code-source">Source: <code>examples/appendix/engineering/src/bin/e0277-send-across-threads.rs</code></small>
+<Code
+  code={e0277SendAcrossThreads.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
+  lang="rust"
+/>
+
+## Summary: a three-question triage checklist
+
+When diagnosing compiler errors in your own code or AI-generated diffs, check three questions in order:
+
+1. **Inspect the first blue marker (`---`)**: Is the type non-`Copy`? Did the binding declare `mut`? Does a spawned closure demand `Send + 'static`?
+2. **Separate caller mistakes from signature bugs**: If a read-only helper triggers `E0382`, change its parameter to a borrow instead of adding `.clone()` at call sites; if building new data inside a function triggers `E0515`, return an owned `String` / `Vec<T>` instead of slapping `'static` onto a reference.
+3. **Trace lifetime and thread boundaries on concurrent `E0277`**: swap `Rc` for `Arc` across threads, and scope synchronous lock guards inside `{ ... }` before any `.await`.

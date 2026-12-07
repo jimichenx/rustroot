@@ -1,0 +1,186 @@
+---
+title: "Niche optimization in depth: compressing tags into invalid bit patterns"
+description: How Option and custom enums omit discriminant tags using invalid bit patterns (niches), when compression fails, how repr attributes disable it, and what std guarantees vs. toolchain observations promise.
+share: "Invalid bit patterns encode extra enum variants for free; Option<&T> matches &T in size, while explicit repr turns niche compression off."
+sidebar:
+  label: Niche optimization in depth
+  order: 4
+---
+
+import { Code } from '@astrojs/starlight/components';
+
+import menu from '../../../../../../examples/appendix/niche-optimization/src/bin/menu.rs?raw';
+import seatLaw from '../../../../../../examples/appendix/niche-optimization/src/bin/seat-law.rs?raw';
+import payTag from '../../../../../../examples/appendix/niche-optimization/src/bin/pay-tag.rs?raw';
+import tagWidth from '../../../../../../examples/appendix/niche-optimization/src/bin/tag-width.rs?raw';
+import result from '../../../../../../examples/appendix/niche-optimization/src/bin/result.rs?raw';
+import nested from '../../../../../../examples/appendix/niche-optimization/src/bin/nested.rs?raw';
+import repr from '../../../../../../examples/appendix/niche-optimization/src/bin/repr.rs?raw';
+
+> **Related main track**: This deep dive pairs with [Eliminating null: `Option<T>` and niche optimization](/guide/types/option-and-null/), building on [References](/guide/memory/references/) and [Slices and fat pointers](/guide/types/slices/). Examples live in `examples/appendix/niche-optimization`; all byte measurements and internal layout observations come from `rustc 1.97.1` on 64-bit `aarch64-apple-darwin`.
+
+## When `Option<T>` takes zero extra bytes
+
+[Eliminating null: `Option<T>` and niche optimization](/guide/types/option-and-null/) measured `Option<&i32>` at the same 8 bytes as `&i32`, while `Option<u32>` doubled from 4 bytes to 8.
+
+Whether `Option<T>` grows depends on whether `T` possesses **invalid bit patterns—niches**: bit combinations within `T`'s byte width that `T`'s invariants forbid any valid value from ever holding. The compiler reuses those idle patterns to encode `None` or other variants, eliminating a separate discriminant tag.
+
+## Prerequisite: an invalid bit pattern inside the type
+
+[References](/guide/memory/references/) establishes that every valid reference points to live data. For a thin reference `&i32` (`T: Sized`), the all-zero bit pattern in an 8-byte slot never points to a valid target and **cannot represent a valid `&i32`**, so the standard library guarantees all zeros encode `None`.
+
+Many other types and standard wrappers carry niches of their own:
+
+- **`bool`** takes 1 byte (256 bit patterns), allowing only `0` and `1` and leaving 254 niches.
+- **`char`** takes 4 bytes while valid Unicode scalar values stop at `U+10FFFF` (excluding surrogates), leaving millions of high bit patterns unused.
+- **`NonZeroU32`** forbids `0` by definition, exposing the all-zero bit pattern as a guaranteed niche.
+- **`Vec<T>` and `String`** cap capacity at `isize::MAX` (stored internally in `rustc 1.97.1` using `UsizeNoHighBit`), leaving the entire upper half of the integer range (high bit `1`, \(2^{63}\) patterns) unused.
+
+By contrast, `i32` and `u32` use all \(2^{32}\) bit patterns across 4 bytes as valid integers. With **zero niches available**, `Option<i32>` must allocate a separate tag.
+
+## Measuring `Option<T>` across common types
+
+Running `size_of` on a representative set of types on a 64-bit target gives:
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/menu.rs</code></small>
+<Code code={menu} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+&i32        -> Option<&i32>       8 -> 8
+Box<i32>    -> Option<Box<i32>>   8 -> 8
+bool        -> Option<bool>       1 -> 1
+char        -> Option<char>       4 -> 4
+NonZeroU32  -> Option<NonZeroU32> 4 -> 4
+String      -> Option<String>     24 -> 24
+Person      -> Option<Person>     32 -> 32
+i32         -> Option<i32>        4 -> 8
+```
+
+| Type | 64-bit size | Layout and guarantee tier |
+| :--- | :--- | :--- |
+| `&i32` | `8 -> 8` | **Guaranteed by std**: identical size/alignment; all-zero `None` because `i32: Sized` |
+| `Box<i32>` | `8 -> 8` | **Guaranteed by std**: identical size/alignment; all-zero `None` because `i32: Sized` |
+| `NonZeroU32` | `4 -> 4` | **Guaranteed by std**: identical size/alignment; all-zero `None` |
+| `bool` | `1 -> 1` | 254 invalid bit patterns; compiler reuses one for `None` |
+| `char` | `4 -> 4` | Unused patterns above `U+10FFFF`; compiler reuses one for `None` |
+| `String` | `24 -> 24` | `rustc 1.97.1` reuses a high-bit niche in the **capacity field** (`usize::MAX` for `None`) |
+| `Person` | `32 -> 32` | Compiler recurses into `name: String` and reuses its niche |
+| `i32` | `4 -> 8` | Zero niches; compiler pairs a 4-byte tag with a 4-byte payload |
+
+The first seven rows stay the same size, yet **language guarantees** differ from **current compiler choices**. Only the first three rows carry explicit standard-library guarantees. For `String`, even though it holds both a non-null heap pointer and a bounded capacity field, LLVM IR emitted by `rustc 1.97.1` (`aarch64-apple-darwin`) picks the **capacity field**—storing `-1` (`usize::MAX`) at offset `0` for `None`—rather than the pointer field because capacity offers vastly more niches.
+
+`i32` lacks any niche, so `Option<i32>` grows to 8 bytes to preserve 4-byte alignment.
+
+## Niche count vs. multi-variant enums
+
+`Option` needs room for only one dataless variant (`None`). What happens when a custom `enum` adds several dataless variants?
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/seat-law.rs</code></small>
+<Code code={seatLaw} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+OneFree          8
+TwoNeed          16
+Option<&i32>     8
+```
+
+`OneFree` is isomorphic to `Option<&i32>`: `&'static i32` has **exactly one** deterministic niche (all zeros), fitting `A` inside 8 bytes. `TwoNeed` adds a second dataless variant `B`; one niche cannot distinguish two extra variants, so the compiler falls back to an 8-byte discriminant plus an 8-byte reference payload (16 bytes total).
+
+The counting rule is straightforward: **a field can absorb as many extra dataless variants as it exposes distinct, non-overlapping niches** (`bool` offers 254 niches and fits over two hundred unit variants; a non-null reference offers one, forcing a separate tag as soon as a second unit variant appears).
+
+## When niche compression fails
+
+More complex payload combinations also force an explicit discriminant tag:
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/pay-tag.rs</code></small>
+<Code code={payTag} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+Mixed    16
+TwoPtrs  16
+```
+
+1. **Niches cannot distinguish additional payload-bearing variants (`Mixed`)**: `Ptr(&'static i32)` has one all-zero niche. Assigning all zeros to `Nothing` leaves `Int(i32)`, whose \(2^{32}\) valid bit patterns would collide with `Nothing` or valid pointer addresses inside the same 8-byte slot. The compiler emits an explicit tag and pads to 16 bytes.
+2. **Two variants holding non-null pointers cannot share one slot (`TwoPtrs`)**: `A(&'static i32)` and `B(&'static i32)` can each take any nonzero address, so one 8-byte word cannot tell which variant a nonzero pointer belongs to; the enum expands to 16 bytes.
+
+Once an explicit tag is required, the added size is driven by **the largest payload's alignment**, not by how many variants the enum defines:
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/tag-width.rs</code></small>
+<Code code={tagWidth} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+TagU8   2
+TagU64  16
+```
+
+Both enums declare three variants. With a `u8` payload (1-byte alignment), 1 tag byte plus 1 payload byte totals **2 bytes**; with a `u64` payload (8-byte alignment), the tag plus alignment padding consumes 8 bytes before the 8-byte payload, totaling **16 bytes**.
+
+## Multi-field niche reuse: `Result` and nested `Option`
+
+When the largest variant spans multiple machine words, **unused bytes left idle when another variant is active can hold a smaller variant's payload too**. Check standard-library `Result` sizes:
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/result.rs</code></small>
+<Code code={result} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+&str                 16
+Result<&str, i32>    16
+Result<i32, i32>     8
+Result<bool, bool>   2
+```
+
+- **`Result<&str, i32>` (16 bytes)**: as shown in [Slices and fat pointers](/guide/types/slices/), `&str` is a 16-byte fat pointer on 64-bit targets. `rustc 1.97.1` writes `null` into the data-pointer word to mark `Err` and stores `Err`'s 4-byte `i32` inside the idle length word, keeping the whole `Result<&str, i32>` at **16 bytes**.
+- **`Result<i32, i32>` (8 bytes)**: neither side exposes a niche, yielding 4 tag bytes plus a 4-byte shared payload.
+- **`Result<bool, bool>` (2 bytes)**: even though `bool` has 254 niches, the current compiler does not pack two `bool` variants into 1 byte, keeping 1 tag byte plus 1 payload byte (`2` bytes)—confirming that default `repr(Rust)` niche compression is a compiler heuristic rather than a promise to exhaust every theoretical bit packing.
+
+Nested `Option` types follow the same niche budget:
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/nested.rs</code></small>
+<Code code={nested} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+Option<i32>           8
+Option<Option<i32>>   8
+Option<Option<bool>>  1
+Option<&i32>          8
+Option<Option<&i32>>  16
+```
+
+- **`Option<Option<i32>>` stays 8 bytes**: the inner `Option<i32>` allocates a discriminant field using only two tag values (`None` and `Some`), leaving unused tag values for the outer `Option` to claim.
+- **`Option<Option<&i32>>` grows to 16 bytes**: the inner `Option<&i32>` consumes `&i32`'s single all-zero niche, leaving zero niches in 8 bytes and forcing the outer `Option` to add a tag and align to 16 bytes.
+
+## Niche compression vs. explicit `repr` attributes
+
+Compare one three-variant enum under default `repr(Rust)`, `#[repr(C)]`, and `#[repr(u8)]`:
+
+<small class="code-source">Source: <code>examples/appendix/niche-optimization/src/bin/repr.rs</code></small>
+<Code code={repr} lang="rust" />
+
+<small class="code-source">Program output (64-bit target)</small>
+```text
+String        24
+WithData      24
+WithData repr(C)  32
+WithData repr(u8) 32
+```
+
+`WithData` defines `Text(String)` (24 bytes), `Int(i32)`, and `Nothing`. Under default `repr(Rust)`, LLVM IR from `rustc 1.97.1` shows the compiler reusing high-bit niches inside `String`'s **capacity field**—writing two distinct negative patterns to distinguish `Int` from `Nothing`, and placing `Int`'s `i32` in the remaining idle word so all three variants fit inside **24 bytes**. (Assuming the compiler reused the single all-zero pointer niche could never explain encoding both `Int` and `Nothing` at 24 bytes.)
+
+Adding `#[repr(C)]` or `#[repr(u8)]` immediately inflates the size to **32 bytes**: explicit `repr` dictates a dedicated discriminant slot (`repr(u8)` fixes a 1-byte tag followed by 7 padding bytes to satisfy `String`'s 8-byte alignment, plus the 24-byte payload), **disabling cross-variant niche packing**. Note also that `#[repr(C)]` on an outer enum fixes only its discriminant and payload shell; if a payload still contains a `repr(Rust)` heap type like `String`, it remains unsafe to pass across FFI or serialize raw bytes. Cross-language data types must use FFI-safe, layout-guaranteed types at every layer (see [FFI and the C ABI](/guide/architecture/ffi-and-c-abi/)).
+
+## Boundaries between guarantees and compiler heuristics
+
+Keep three distinctions clear when writing or reviewing code that relies on enum layout:
+
+1. **Same size, all-zero `None`, and C ABI compatibility are three separate guarantees** (per `std::option`'s Representation docs):
+   - **Same size**: for any `T` (including `T: ?Sized` slices or `dyn Trait`), `Option<&T>`, `Option<&mut T>`, `Option<Box<T>>`, and `Option<NonNull<T>>` match the inner pointer's size and alignment; `Option<NonZero*>` matches `NonZero*` (and its underlying integer).
+   - **All-zero `None` bit pattern**: guaranteed for `&T`, `&mut T`, `Box<T>`, and `NonNull<T>` **only when `T: Sized`** (thin pointers; fat pointers carry no all-zero promise), as well as `Option<NonZero*>` and `Option<fn(...)>`.
+   - **C ABI nullable pointer compatibility**: only `Option<&T>`, `Option<&mut T>`, `Option<NonNull<T>>`, `Option<Box<T>>` (using the global allocator) for `T: Sized` (or `extern type`), plus `Option<extern "C" fn(...)>`, may cross a C ABI boundary as nullable pointers. Although `Option<NonZeroU32>` matches `u32` in size and uses zero for `None`, it passes under integer ABI rules, not pointer rules.
+2. **Everything else is an observed toolchain detail**: sizes and niche placements for `Option<String>`, `Result<&str, i32>`, or `WithData` reflect internal choices of `rustc 1.97.1` under `repr(Rust)`. Safe code accesses variants exclusively via pattern matching; `unsafe` code must never assume field offsets or bit patterns here.
+3. **Compile-time safety vs. runtime branching**: niche optimization eliminates extra memory overhead. At compile time `rustc` still requires handling every variant before extracting payloads, and at runtime execution still distinguishes `Some` from `None` (though the optimizer often folds simple branches into conditional moves or branchless instructions).

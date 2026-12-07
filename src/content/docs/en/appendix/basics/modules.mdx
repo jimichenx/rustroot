@@ -1,0 +1,64 @@
+---
+title: "Modules, visibility (pub), and the prelude"
+description: Reference for mod module boundaries, pub encapsulation rules, use path imports, and why String, Vec, Option, and Result are available without use.
+sidebar:
+  label: Modules, pub, and prelude
+  order: 5
+---
+
+import { Code } from '@astrojs/starlight/components';
+import modulesPub from '../../../../../../examples/appendix/basic-syntax/src/bin/modules-and-pub.rs?raw';
+
+:::note[Reading guide]
+- **Role**: Quick syntax reference. Consult as needed rather than reading sequentially.
+- **Related main track**: [Functions and structs](/guide/types/custom-types/) and [How small is Rust: kernel mechanisms and library policy](/guide/abstraction/kernel-and-library/)
+- **Key questions**: How do `mod`, `pub`, and `use` work together? Why are a `pub` struct's fields still private? Why does `HashMap` require `use std::collections::HashMap;` while `String`, `Vec`, `Option`, and `Result` work without any `use`?
+:::
+
+Two basic rules explain how Rust organizes modules, enforces visibility, and brings core standard-library types into scope automatically.
+
+## `mod`, `pub`, and `use`: private-by-default module boundaries
+
+In Java or C++, visibility (`public` / `private`) is scoped to a **class**. In Rust, the encapsulation boundary is the **module (`mod`)**, governed by one rule: **every item inside a module—functions, structs, struct fields, and submodules—is private to outside modules by default**, becoming accessible externally only when marked `pub`.
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/modules-and-pub.rs</code></small>
+<Code code={modulesPub} lang="rust" />
+
+Program output: `id=1 ok=true`.
+
+Three details in that code govern encapsulation in practice:
+
+1. **A `pub` struct does not make its fields `pub`**:
+   Writing `pub struct Token` inside `mod auth` exposes the type name `Token` outside the module, while leaving its fields private by default. Marking `pub id: u32` allows `main` to read `t.id`; omitting `pub` on `secret: u32` causes `println!("{}", t.secret);` on line 25 to fail with `error[E0616]: field secret of struct Token is private`.
+   **Design consequence**: because external code cannot read or write the private field `secret`, callers **cannot construct `Token { id: 1, secret: 999 }` via a struct literal either** and must go through the public constructor `Token::new(1, 999)`. Field visibility alone enforces invariants.
+2. **Enum visibility works the other way around**:
+   Unlike a `struct`, marking `pub enum Status` **automatically makes every variant public**—you neither need nor are permitted to put `pub` on individual variants, since callers must match on them.
+3. **`use` brings a path into the current scope as a shortcut**:
+   Without `use`, `main` would call `auth::Token::new(...)`. Adding `use auth::Token;` binds `Token` in the local scope so `Token::new(...)` works directly.
+
+## Why `String` and `Option` work without `use`: the prelude
+
+Using a hash map requires `use std::collections::HashMap;` at the top of the file, and measuring sizes in [Scalars, tuples, and the unit type](/guide/appendix/basics/scalars-and-tuples/) requires `use std::mem::size_of;`.
+
+Yet **`String`, `Vec<T>`, `Box<T>`, `Option<T>` (plus `Some` and `None`), `Result<T, E>` (plus `Ok` and `Err`), `Copy`, `Clone`, and `Drop`** are all ordinary standard-library types and traits—not language keywords—and still work without a single `use` statement.
+
+They work because of the standard library's **prelude**.
+
+Because those core symbols appear in nearly every Rust file, writing a dozen `use std::...;` lines everywhere would add boilerplate to every module. Instead, the compiler **implicitly injects one import at the top of every module**:
+
+```rust
+use std::prelude::rust_2024::*; // exact version follows Cargo.toml's edition
+```
+
+That single line places the core symbols directly into scope. Knowing what lives in the prelude keeps you from wondering where those names come from as you move through the main track:
+
+| Prelude category | Available automatically (no `use` needed) | Where covered in the main track |
+| --- | --- | --- |
+| **Heap containers & smart pointers** | `String`, `Vec<T>`, `Box<T>` | [Memory and ownership](/guide/memory/), [Vectors](/guide/types/vectors/), [Box&lt;T&gt;](/guide/pointers/box-smart-pointer/) |
+| **Optionality & error enums** | `Option<T>` (`Some`, `None`)<br/>`Result<T, E>` (`Ok`, `Err`) | [Eliminating null: Option&lt;T&gt; and niche optimization](/guide/types/option-and-null/), [Errors as values](/guide/types/result-and-try/) |
+| **Copy, drop, and size traits** | `Copy`, `Clone`, `Drop`, `Sized` | [Copy and move](/guide/memory/minimal-model/), [The two sides of a type](/guide/types/representation-and-constraints/), [Drop, deterministic cleanup, and RAII guards](/guide/pointers/drop-and-raii/) |
+| **Conversion & view traits** | `Deref`, `AsRef`, `From`, `Into`, `TryFrom`, `TryInto` | [Built-in \* and the Deref trait](/guide/pointers/deref-mechanism/), [From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/), [AsRef, AsMut, and Borrow](/guide/abstraction/asref-and-borrow/) |
+| **Iteration & closure traits** | `Iterator`, `IntoIterator`, `Fn`, `FnMut`, `FnOnce` | [for loops and iterators](/guide/abstraction/for-and-iterators/), [Iterator adapter chains and zero-cost abstraction](/guide/abstraction/adapters-and-zero-cost/) |
+| **Concurrency marker traits** | `Send`, `Sync` | [Send and Sync](/guide/concurrency/send-and-sync/) |
+
+This points to a central theme developed in [How small is Rust: kernel mechanisms and library policy](/guide/abstraction/kernel-and-library/): **Rust's language kernel is remarkably small.** Even `String`, `Option`, `Result`, `Box`, and `Drop` are ordinary library definitions placed within reach by the prelude.

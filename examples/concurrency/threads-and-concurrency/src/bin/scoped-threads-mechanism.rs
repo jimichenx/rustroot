@@ -4,24 +4,24 @@ use std::cell::RefCell;
 use std::thread::{self, JoinHandle};
 
 // ANCHOR: mini_scope_def
-// 极简教学版 Scope：携带两个生命周期参数
-// 'scope: 本次 mini_scope 函数调用自身的执行区间
-// 'env:   被子线程借用的外部局部变量（如 data）的存活区间，要求 'env 至少包住 'scope
+// Minimal pedagogical Scope carrying two lifetime parameters:
+// 'scope: execution span of this mini_scope call itself
+// 'env:   live span of outer locals borrowed by child threads; 'env must outlive 'scope
 pub struct MiniScope<'scope, 'env: 'scope> {
     handles: RefCell<Vec<JoinHandle<()>>>,
-    // PhantomData 用来向编译器声明 'scope 与 'env 的型变约束关系，运行时占 0 字节
+    // PhantomData encodes the variance relationship between 'scope and 'env at 0 bytes
     _marker: PhantomData<&'scope &'env ()>,
 }
 
 impl<'scope, 'env> MiniScope<'scope, 'env> {
-    // 关键签名：把普通 thread::spawn 的 F: 'static 放宽为 F: 'env
+    // Relax thread::spawn's F: 'static bound to F: 'env
     pub fn spawn<F>(&'scope self, f: F)
     where
         F: FnOnce() + Send + 'env,
     {
-        // 将只活 'env 的闭包转为裸指针再封装为 'static 传给底层 OS 线程
-        // SAFETY: 下方的 mini_scope 函数在返回前必定 join 所有子线程，
-        // 保证子线程绝不可能活过 'scope，更不可能活过 'env。
+        // Erase 'env to 'static before passing the closure to OS thread spawning.
+        // SAFETY: mini_scope below joins every spawned child thread before returning,
+        // so no child thread can outlive 'scope or 'env.
         let boxed: Box<dyn FnOnce() + Send + 'env> = Box::new(f);
         let static_box: Box<dyn FnOnce() + Send + 'static> = unsafe {
             std::mem::transmute(boxed)
@@ -39,10 +39,10 @@ where
         handles: RefCell::new(Vec::new()),
         _marker: PhantomData,
     };
-    // 1. 执行用户传入的闭包，在内部派发子线程
+    // 1. Run the caller's closure, spawning child threads inside
     body(&scope);
 
-    // 2. 焊死在出口的护栏：在 mini_scope 返回前，强制阻塞等待所有子线程结束
+    // 2. Hard exit guardrail: join every spawned thread before mini_scope returns
     for handle in scope.handles.borrow_mut().drain(..) {
         handle.join().unwrap();
     }
@@ -53,15 +53,15 @@ fn main() {
     // ANCHOR: mini_scope_demo
     let local_nums = vec![10, 20, 30, 40];
 
-    // 使用我们手写的 mini_scope，直接借用栈上的 local_nums
+    // Borrow stack-allocated local_nums directly inside mini_scope
     mini_scope(|s| {
         s.spawn(|| {
             let sum: i32 = local_nums.iter().sum();
-            println!("[手写 MiniScope 子线程] 直接借用局部变量求和 = {}", sum);
+            println!("[mini_scope child] borrowed local sum = {}", sum);
         });
     });
 
-    println!("[主线程] mini_scope 已安全汇合，local_nums 依然完好: {:?}", local_nums);
+    println!("[main] mini_scope joined safely; local_nums intact: {:?}", local_nums);
     // ANCHOR_END: mini_scope_demo
 }
 // ANCHOR_END: full

@@ -130,8 +130,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 运行输出：
 
 ```text
-[手写 MiniScope 子线程] 直接借用局部变量求和 = 100
-[主线程] mini_scope 已安全汇合，local_nums 依然完好: [10, 20, 30, 40]
+[mini_scope child] borrowed local sum = 100
+[main] mini_scope joined safely; local_nums intact: [10, 20, 30, 40]
 ```
 
 这就是 Rust 语言设计最迷人的地方：**内核只提供最基础的所有权、生命周期泛型参数 `'a` 与 `unsafe` 边界，而把复杂的工程需求（哪怕是曾引发 1.0 危机的跨线程栈借用）全部用严谨的库类型签名表达出来。**

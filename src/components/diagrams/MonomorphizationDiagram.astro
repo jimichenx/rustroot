@@ -1,0 +1,124 @@
+---
+/**
+ * 7.1「单态化：按实际用到的具体类型在编译期拆成独立机器码」。
+ * 左栏：源码里只有一份 fn swap_tuple<T>(a, b)，以及程序中用到的三种具体类型。
+ * 中间：rustc 在编译期按具体类型展开（单态化）。
+ * 右栏：代码段里出现三份各自独立的机器码（u8 / u64 / String），不存在通用函数。
+ * 下栏：未调用的 swap_tuple::<Vec<u8>> 生成 0 份机器码，不占二进制体积。
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'源码里只写了一份泛型函数 swap_tuple<T>。编译期 rustc 扫描实际调用点，按用到的 u8、u64 与 String 各自生成一份独立机器码（栈搬运字节数与释放逻辑分别固化）；从未调用的 Vec<u8> 版本生成 0 份机器码。',
+		title: '泛型函数在编译期按实际用到的具体类型单态化为多份独立机器码',
+		desc: '左侧面板展示源码中的单份泛型定义 fn swap_tuple<T>(a, b)，下方列出程序中实际用到的三种具体类型：swap_tuple::<u8>、swap_tuple::<u64> 与 swap_tuple::<String>。中间三条箭头标注 rustc 单态化，按具体类型生成。右侧面板展示代码段中的三份独立机器码：swap_tuple::<u8>（搬运 1B，无释放指令，独立地址 1）、swap_tuple::<u64>（搬运 8B，无释放指令，独立地址 2）、swap_tuple::<String>（搬运 24B，含释放路径，独立地址 3），并指出可执行文件中不存在通用的泛型函数。底部对比条展示未调用的 swap_tuple::<Vec<u8>> 生成 0 份机器码，不占可执行文件体积。',
+		leftTitle: '源码（单份泛型定义）',
+		fnCode: 'fn swap_tuple<T>(a, b)',
+		fnSub: '类型参数 T 待编译期填入',
+		usedTitle: '程序中实际用到的三种类型',
+		call1: 'swap_tuple::<u8>',
+		call2: 'swap_tuple::<u64>',
+		call3: 'swap_tuple::<String>',
+		midTitle: 'rustc 单态化',
+		midSub: '按具体类型生成',
+		rightTitle: '代码段机器码（无通用函数）',
+		out1Meta: '搬运 1B · 无释放指令 · 独立地址 1',
+		out2Meta: '搬运 8B · 无释放指令 · 独立地址 2',
+		out3Meta: '搬运 24B · 含释放路径 · 独立地址 3',
+		unusedCode: 'swap_tuple::<Vec<u8>> (未调用)',
+		unusedResult: '生成 0 份机器码，不占可执行文件体积',
+	},
+	en: {
+		caption:
+			'The source writes one generic function swap_tuple<T>. At compile time, rustc scans the concrete types actually used—u8, u64, and String—and emits three separate machine-code functions with fixed copy sizes and drop logic; an unused instantiation like Vec<u8> emits zero copies.',
+		title: 'Monomorphization expands one generic function into separate machine code per concrete type',
+		desc: 'The left panel holds one generic source definition, fn swap_tuple<T>(a, b), above a box listing three concrete types used in the program: swap_tuple::<u8>, swap_tuple::<u64>, and swap_tuple::<String>. Three arrows in the middle read rustc expands per concrete type. The right panel shows the emitted machine code with no generic function left: swap_tuple::<u8> (1B stack copy, no Drop, addr 1), swap_tuple::<u64> (8B stack copy, no Drop, addr 2), and swap_tuple::<String> (24B header, Drop path, addr 3). The bottom band contrasts an unused instantiation, swap_tuple::<Vec<u8>> (unused), leading via a dashed arrow to zero copies emitted in the binary.',
+		leftTitle: 'Source (one generic fn)',
+		fnCode: 'fn swap_tuple<T>(a, b)',
+		fnSub: 'type parameter T unfilled',
+		usedTitle: 'three concrete types used',
+		call1: 'swap_tuple::<u8>',
+		call2: 'swap_tuple::<u64>',
+		call3: 'swap_tuple::<String>',
+		midTitle: 'rustc expands',
+		midSub: 'per concrete type',
+		rightTitle: 'Machine code (no generic fn)',
+		out1Meta: '1B stack copy · no Drop · addr 1',
+		out2Meta: '8B stack copy · no Drop · addr 2',
+		out3Meta: '24B header · Drop path · addr 3',
+		unusedCode: 'swap_tuple::<Vec<u8>> (unused)',
+		unusedResult: 'zero copies emitted in the binary',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 364" role="img" aria-labelledby="mono-title mono-desc">
+		<title id="mono-title">{t.title}</title>
+		<desc id="mono-desc">{t.desc}</desc>
+
+		{/* 先画所有矩形框 */}
+		<rect class="panel" x="10" y="12" width="226" height="264" rx="10"></rect>
+		<rect class="slot" x="22" y="50" width="202" height="68" rx="6"></rect>
+		<rect class="panel" x="22" y="134" width="202" height="126" rx="6"></rect>
+
+		<rect class="panel" x="352" y="12" width="278" height="264" rx="10"></rect>
+		<rect class="object" x="366" y="52" width="250" height="60" rx="6"></rect>
+		<rect class="object" x="366" y="126" width="250" height="60" rx="6"></rect>
+		<rect class="object" x="366" y="200" width="250" height="60" rx="6"></rect>
+
+		<rect class="panel" x="10" y="290" width="620" height="62" rx="10"></rect>
+		<rect class="freed" x="24" y="303" width="252" height="36" rx="6"></rect>
+		<rect class="freed" x="354" y="303" width="262" height="36" rx="6"></rect>
+
+		{/* 再画箭头 */}
+		<path class="arrow" d="M 236 180 L 350 82" marker-end="url(#mono-head)"></path>
+		<path class="arrow" d="M 236 196 H 350" marker-end="url(#mono-head)"></path>
+		<path class="arrow" d="M 236 212 L 350 234" marker-end="url(#mono-head)"></path>
+		<path class="arrow danger" d="M 284 321 H 346" marker-end="url(#mono-head-muted)"></path>
+
+		{/* 最后画文字 */}
+		<text class="edge-label" x="123" y="36" text-anchor="middle">{t.leftTitle}</text>
+		<text class="code" x="123" y="78" text-anchor="middle">{t.fnCode}</text>
+		<text class="edge-sub" x="123" y="100" text-anchor="middle">{t.fnSub}</text>
+		<text class="edge-sub" x="123" y="156" text-anchor="middle">{t.usedTitle}</text>
+		<text class="code" x="123" y="182" text-anchor="middle">{t.call1}</text>
+		<text class="code" x="123" y="208" text-anchor="middle">{t.call2}</text>
+		<text class="code" x="123" y="234" text-anchor="middle">{t.call3}</text>
+
+		<text class="edge-label" x="294" y="40" text-anchor="middle">{t.midTitle}</text>
+		<text class="edge-sub" x="294" y="58" text-anchor="middle">{t.midSub}</text>
+
+		<text class="edge-label" x="491" y="36" text-anchor="middle">{t.rightTitle}</text>
+		<text class="code" x="491" y="77" text-anchor="middle">{t.call1}</text>
+		<text class="edge-sub" x="491" y="99" text-anchor="middle">{t.out1Meta}</text>
+		<text class="code" x="491" y="151" text-anchor="middle">{t.call2}</text>
+		<text class="edge-sub" x="491" y="173" text-anchor="middle">{t.out2Meta}</text>
+		<text class="code" x="491" y="225" text-anchor="middle">{t.call3}</text>
+		<text class="edge-sub" x="491" y="247" text-anchor="middle">{t.out3Meta}</text>
+
+		<text class="code" x="150" y="326" text-anchor="middle">{t.unusedCode}</text>
+		<text class="edge-sub" x="485" y="326" text-anchor="middle">{t.unusedResult}</text>
+
+		<defs>
+			<marker id="mono-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="mono-head-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

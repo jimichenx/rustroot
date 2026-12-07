@@ -21,9 +21,9 @@ const t = en
 			staticType: 'TEXT: static String · static',
 			boxCode: 'let s = *boxed;',
 			boxType: 'boxed: Box<String> · Box',
-			refErr: 'behind a shared borrow, cannot move out',
-			staticErr: 'a static item, cannot move out',
-			ok: 'value moves out, s takes ownership',
+			refErr: 'shared borrow; cannot move',
+			staticErr: 'static item; cannot move',
+			ok: 'moved out; s takes ownership',
 			stepper: 'Steps',
 			steps: ['move out of a shared reference', 'move out of a static', 'move out of a Box'],
 		}

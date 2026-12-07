@@ -1,0 +1,90 @@
+---
+title: Struct, enum, and match syntax
+description: Reference for struct declarations and shorthand initialization, associated functions (::) vs. methods (.), enum variants with payloads, and match / if let syntax.
+sidebar:
+  label: Structs and enums
+  order: 3
+---
+
+import { Code } from '@astrojs/starlight/components';
+import structImpl from '../../../../../../examples/appendix/basic-syntax/src/bin/struct-and-impl.rs?raw';
+import enumMatch from '../../../../../../examples/appendix/basic-syntax/src/bin/enum-and-match.rs?raw';
+
+:::note[Reading guide]
+- **Role**: Quick syntax reference. Consult as needed rather than reading sequentially.
+- **Related main track**: [Functions and structs](/guide/types/custom-types/) and [Enums, pattern matching, and error modeling](/guide/types/enums-and-matching/)
+- **Key questions**: How do you declare and instantiate a `struct`? Why are some functions called with `User::new` (`::`) and others with `u.is_active()` (`.`)? How do `enum` variants carry data and unpack through `match` and `if let`?
+:::
+
+Before diving into partial moves, method receivers, and algebraic data type layouts in [Functions and structs](/guide/types/custom-types/) and [Enums, pattern matching, and error modeling](/guide/types/enums-and-matching/), review the surface syntax for structs, methods, enums, and pattern matching here.
+
+## Structs (`struct`) and `impl` blocks
+
+Rust declares data fields in a `struct` block and attaches behavior separately inside an `impl` block:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/struct-and-impl.rs</code></small>
+<Code code={structImpl} lang="rust" />
+
+Program output: `Alice true`. Four syntax rules stand out in this example.
+
+### Declaration, instantiation, and field init shorthand
+
+- **Declaration**: `struct User { name: String, active: bool }` lists comma-separated field names and types.
+- **Instantiation and shorthand**: construct an instance with a struct literal `User { name: ..., active: true }`—Rust has no `new` keyword. Inside `User::new(name: String)`, where the parameter name matches the field name, write `Self { name, active: true }` instead of `name: name`.
+- **Struct update syntax (`..`)**: to construct `u2` by overriding selected fields of an existing `u1`, write `let u2 = User { active: false, ..u1 };`, which moves or copies all remaining fields from `u1`.
+
+### Tuple structs and unit-like structs
+
+Beyond named-field structs, Rust supports two lighter forms:
+
+- **Tuple structs**: omit field names and list only types, as in `struct Color(u8, u8, u8);` or a single-field wrapper `struct Meters(f64);`. Instantiate like a tuple (`let d = Meters(10.5);`) and access fields by index (`d.0`).
+- **Unit-like structs**: carry no fields at all (`struct Marker;`). Like `()`, they occupy 0 bytes at runtime and serve primarily as compile-time markers on which to implement traits in [Traits and generic bounds](/guide/abstraction/traits-and-bounds/).
+
+### `Self`, associated functions (`::`), and methods (`.`)
+
+Inside `impl User { ... }`:
+
+- **Capitalized `Self`**: aliases the `impl` target type (`User`). Writing `-> Self` or `Self { ... }` is identical to writing `-> User` or `User { ... }`.
+- **Associated functions (`::`)**: functions inside `impl` whose first parameter is **not** `self` (such as `fn new(name: String) -> Self`). They belong to the type namespace rather than an instance and are called with double colons: **`User::new(...)`** (much like `String::from("hello")`).
+- **Methods (`.`)**: functions whose first parameter is **`self`, `&self`, or `&mut self`** (such as `fn is_active(&self) -> bool`, where `&self` is shorthand for `self: &Self`). Call them on an instance with dot notation: **`u.is_active()`**. See [Method receivers and autoderef](/guide/types/methods/) for how the three receiver forms encode ownership and borrowing.
+
+## Enums (`enum`) and pattern matching (`match` / `if let`)
+
+In C or Java, an `enum` is a list of named integer constants. In Rust, **each variant of an `enum` can carry data payloads of different types**:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/enum-and-match.rs</code></small>
+<Code code={enumMatch} lang="rust" />
+
+Program output: `idle`, `running: 80%`, `failed: 500`, and `current progress: 80%`.
+
+### Three variant shapes
+
+As `enum Status` shows, variants inside the same `enum` can mix three shapes freely:
+
+- **Unit variant (no data)**: `Status::Idle`
+- **Tuple variant (anonymous fields)**: `Status::Running(u32)`, constructed as `Status::Running(80)`
+- **Struct variant (named fields)**: `Status::Failed { code: i32 }`, constructed as `Status::Failed { code: 500 }`
+
+Regardless of which variant a value holds at runtime, its static type is `Status`.
+
+### Exhaustive `match`
+
+Because the compiler cannot know ahead of time which variant a `Status` variable holds, you cannot read `.pct` or `.code` directly. Instead, `match` inspects the variant tag and binds any inner payload to local variables:
+
+- **Arm syntax**: each arm takes the form `pattern => expr,` (wrap multi-statement arms in `{ ... }`).
+- **Compile-time exhaustiveness checking**: `match` **must cover every possible variant of the target `enum`**—omitting any case is a compile-time error. Use the wildcard `_ => ...` on the last arm to catch remaining cases you do not care about.
+- **`match` is an expression**: like `if / else` in the previous section, `match` evaluates to a value and fits directly on the right-hand side of `let msg = match state { ... };`.
+
+### Handling a single variant with `if let`
+
+When you care about **only one variant**—for example, printing progress on `Status::Running` while ignoring everything else—writing a full `match` with a trailing `_ => ()` arm adds noise.
+
+Use `if let` instead:
+
+```rust
+if let Status::Running(pct) = states[1] {
+    println!("current progress: {pct}%");
+}
+```
+
+Read it from right to left: **if `states[1]` matches the pattern `Status::Running(pct)`, bind its payload to `pct` and execute the block; otherwise skip the block**.

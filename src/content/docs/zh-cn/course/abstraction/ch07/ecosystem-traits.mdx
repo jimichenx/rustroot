@@ -8,6 +8,7 @@ sidebar:
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
+import ConversionTraitsMapDiagram from '../../../../../../components/diagrams/ConversionTraitsMapDiagram.astro';
 import conventionTraits from '../../../../../../../examples/types/traits/src/bin/convention-traits.rs?raw';
 
 前两节处理的转换都有一个共同前提：源数据已经就绪，且转换**必定成功**——要么按值转交所有权，要么零分配借出引用视图。
@@ -82,6 +83,8 @@ pub trait Default {
 ## 成本命名法则：`as_`、`to_` 与 `into_`
 
 汇总前三节的全部生态转换与视图 Trait，标准库 [API 命名指南](https://rust-lang.github.io/api-guidelines/naming.html)（详查附录「[Rust 命名约定与工程惯例速查](/guide/appendix/basics/conventions/)」）将所有权流向与堆分配成本直接编码进了方法名前缀：
+
+<ConversionTraitsMapDiagram />
 
 | 转换方向 | 代表 Trait | 方法前缀 | 接收者 | 分配成本与原变量状态 | 标准库示例 |
 | --- | --- | --- | --- | --- | --- |

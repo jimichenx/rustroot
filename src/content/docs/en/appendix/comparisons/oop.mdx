@@ -1,0 +1,184 @@
+---
+title: Object-oriented ergonomics without class
+description: A class bundles six separate responsibilities into one construct; Rust unbundles them into dedicated parts. Written for Java and OOP developers.
+sidebar:
+  label: Object-oriented ergonomics without class
+  order: 12
+---
+
+import { Code } from '@astrojs/starlight/components';
+
+import moduleBoundary from '../../../../../../examples/appendix/oop-without-classes/src/bin/module-boundary.rs?raw';
+import implElsewhere from '../../../../../../examples/appendix/oop-without-classes/src/bin/impl-elsewhere.rs?raw';
+import receivers from '../../../../../../examples/appendix/oop-without-classes/src/bin/receivers.rs?raw';
+import dispatch from '../../../../../../examples/appendix/oop-without-classes/src/bin/dispatch.rs?raw';
+import greetTrait from '../../../../../../examples/appendix/oop-without-classes/src/bin/greet-trait.rs?raw';
+import anyDowncast from '../../../../../../examples/appendix/oop-without-classes/src/bin/any-downcast.rs?raw';
+
+:::note[Reading guide]
+- **Related main track**: [Structs](/guide/types/structs/), [Method receivers and autoderef](/guide/types/methods/), and [Traits and generic bounds](/guide/abstraction/traits-and-bounds/).
+- **When to read**: Any time (optional reference). Reading those three sections first makes the borrowing, ownership, and trait dispatch details click faster. Examples live in `examples/appendix/oop-without-classes/`, and error codes are observed compiler output.
+:::
+
+## Questions from an OOP background
+
+In Java, the default unit of code organization is `class`: fields, methods, visibility, and inheritance all sit inside one pair of braces. Rust has no `class` keyword, yet idioms like `s.push_str("hello")` and `v.iter().map(f)` feel immediately familiar—a value followed by a dot and a method call.
+
+That object-oriented feel comes from a structural fact: **a `class` is not one atomic feature—it is a pre-packaged bundle**. A Java `class` combines six distinct responsibilities in one syntax. Rust refuses the bundle, unbundles those six responsibilities, and provides a dedicated building block for each.
+
+All the building blocks exist; only the forced bundling is gone. What follows checks both sides: first how Rust maps each of the six responsibilities, then what problems the traditional `class` bundle creates as codebases grow.
+
+## What `class` bundles together
+
+Start by listing what writing a single Java `class` gives you all at once:
+
+| Responsibility | How Java provides it |
+| --- | --- |
+| Binding data to behavior | Fields and methods live inside the same braces, fixed together |
+| Encapsulation boundary | `private` scopes visibility to the class |
+| Interface abstraction | `interface`, attached with `implements` on the class |
+| Implementation reuse | `extends`, inheriting all members of a superclass |
+| Late binding | Instance methods are virtual by default (`final` opts out) |
+| Runtime introspection | Reflection (`getClass`, `instanceof`) |
+
+Object-oriented programming names those six capabilities; `class` is merely their default bundle (even in Java, `interface` and reflection sit outside the class body, and one class can implement multiple interfaces). Measuring whether Rust "supports OOP" by checking for a `class` keyword misses the point; the real test is how each responsibility lands.
+
+## Unbundled: where each responsibility lives in Rust
+
+| Responsibility | Rust building block | Difference from Java |
+| --- | --- | --- |
+| Data + behavior | `struct` + `impl` blocks | Loosely coupled: behavior can live away from the data definition |
+| Encapsulation boundary | Module visibility (`pub`, `pub(crate)`, etc.) | Boundary moves from the class to the module |
+| Interface abstraction (compile time) | Generics + trait bounds | Monomorphized per concrete type |
+| Interface abstraction (runtime) | `dyn Trait` | Vtable dispatch without an inheritance hierarchy |
+| Late binding | Default trait methods | Default methods call required trait methods (like Java 8 interfaces) |
+| Implementation reuse | Composition + delegation | Field inheritance rejected; sub-roles solved individually |
+| Runtime introspection | `Any` + downcast | Explicit opt-in through a narrow escape hatch |
+| *Extra in Rust*: state mutation visibility | `self` / `&self` / `&mut self` | No Java equivalent; access intent lives in the signature |
+
+The first seven rows cover all six traditional responsibilities (interface abstraction splits into static and dynamic dispatch); the eighth row adds something `class` never gave you. Let's inspect each key piece in code.
+
+### Encapsulation moves from the class to the module
+
+Java's `private` draws the visibility line around a class: code inside the same braces can touch private fields. Rust draws the line around **modules** using `pub`, `pub(crate)`, and `pub(super)`—there is no `private` keyword.
+
+<Code code={moduleBoundary} lang="rust" />
+
+`Account.balance` omits `pub`, so code outside the module cannot read it; yet the free function `is_overdrawn` inside the same module reads `balance` directly. Moving the boundary from types to modules decouples "who may touch private fields" from "where methods are written."
+
+That trade-off cuts both ways: two types placed in the same module share visibility, giving coarser granularity than Java's `private`. Splitting modules finer restores strict boundaries at the cost of extra module boilerplate.
+
+### Behavior decouples from definition: separate `impl` blocks
+
+In Java, any method needing private fields must live inside that class body. In Rust, `impl` blocks need not sit next to the `struct`, and one type can have multiple `impl` blocks across files within the same crate:
+
+<Code code={implElsewhere} lang="rust" />
+
+This snippet proves two points. First, `impl Area for shapes::Rect` lives outside the `shapes` module, keeping behavior separate from the struct definition. Second, whether `rect.area()` compiles depends on whether `Area` is in scope—removing `use shapes::Area;` triggers `error[E0599]` because `area` is no longer visible.
+
+That second behavior has no Java counterpart: a type's visible API is not a flat list of every public method on a class, but rather **the inherent methods plus whichever traits you bring into scope**. Traits act like modular switches over a type's method surface.
+
+### Honest signatures: the three receiver forms
+
+Every Java instance method carries an implicit `this` capable of mutating any field or calling any helper without declaring so in its signature; learning what state a method touches requires reading its body.
+
+Rust promotes that intent straight into the signature via three receivers:
+
+<Code code={receivers} lang="rust" />
+
+- **`&self`**: shared borrow—read-only access.
+- **`&mut self`**: exclusive borrow—mutates state in place.
+- **`self`**: takes ownership and consumes the value—after `close()`, `account` cannot be used again.
+
+Callers read access intent straight from the signature without inspecting the implementation, expanding encapsulation from hiding fields to declaring mutation boundaries.
+
+### Polymorphism: one trait, two dispatch mechanisms
+
+Traits cover interface abstraction via two mechanisms with distinct trade-offs:
+
+<Code code={dispatch} lang="rust" />
+
+`print_area<T: Shape>` uses **static dispatch**: through monomorphization, the compiler emits a specialized copy per concrete type, turning calls into direct jumps with zero runtime lookup.
+
+`print_area_dyn(shape: &dyn Shape)` uses **dynamic dispatch**: one compiled function receives a 16-byte `&dyn Shape` fat pointer pairing a data pointer with a type vtable, looking up the target method at runtime much like Java virtual calls—without any inheritance chain.
+
+Choose by context: use generics on hot paths for zero-overhead specialization, and use `dyn Trait` when storing heterogeneous values together (such as `Vec<&dyn Shape>` holding both `Rect` and `Circle`).
+
+### Late binding: default trait methods as the Template Method pattern
+
+The classic Template Method design pattern—a superclass defines a skeleton algorithm that calls hooks overridden by subclasses—maps directly to default trait methods:
+
+<Code code={greetTrait} lang="rust" />
+
+`greet` is written once inside the trait while `name` stays required for each implementation. At runtime `user.greet()` dispatches to `User::name` and `bot.greet()` dispatches to `Bot::name`—late binding without an inheritance hierarchy.
+
+Java 8 interface default methods offer the same template mechanism, with two differences in Rust's favor: blanket implementations (`impl<T: Display> Greet for T`, which cannot coexist with explicit `User` / `Bot` impls above) let Rust implement a trait across whole families of types at once, and Rust lets you implement your own trait on pre-existing foreign types.
+
+Default methods stay bounded by what the trait knows: a default method can call only methods on the trait itself or its **supertraits**. Writing `trait Greet: Display` lets `greet` pass `self` to `format!`; using capabilities not declared as supertraits is rejected at compile time.
+
+### Inheritance: why `extends` is rejected and how its roles are covered
+
+Of all six `class` features, only one construct is rejected outright: Java-style **`extends` with field inheritance**. That refusal comes from inline memory layout, not missing features.
+
+Java accesses every object through a heap reference, so adding fields in a subclass stays hidden behind indirection. Rust places values inline inside structs and containers, locking layout directly into types: if `Rect` inherited fields from `ShapeBase`, adding one field to `ShapeBase` would invalidate the size and layout of `Vec<Rect>` and every compiled caller across crates. C++ paid this price in full—object slicing, fragile base classes breaking ABI compatibility, and mandatory virtual destructors—because inheritance welds two types' memory layouts into one contract.
+
+Instead, Rust distributes the three jobs `extends` used to carry across three dedicated parts:
+
+- **"Is-a" capability constraints** -> trait bounds (`fn draw(s: &impl Shape)` requires only that slice of behavior).
+- **Code reuse** -> composition and explicit delegation (embed a struct field and forward methods explicitly).
+- **Late binding** -> default trait methods.
+
+Watch out for one common anti-pattern: implementing `Deref` on a struct solely to inherit methods from an inner field. The compiler allows it, yet it leaks the inner type's entire API surface uncontrolled and undermines static checks; explicit forwarding takes a few more lines and keeps the public surface intentional.
+
+### Runtime introspection: one narrow door
+
+Java's `instanceof` and reflection let callers ask any object its runtime type at any time. In Rust, types opt into runtime type inspection explicitly via `Any::downcast_ref` through `&dyn Any`:
+
+<Code code={anyDowncast} lang="rust" />
+
+In `describe`, `downcast_ref::<Rect>()` returns `Some` on match and `None` otherwise—turning type inspection into an ordinary `Option` return value. The gate stays narrow: `Any` accepts only `'static` types (excluding borrowed lifetimes), and traits must opt in explicitly via an `as_any` method.
+
+As a rule of thumb, frequent downcasting signals that the varying behavior belongs in a trait method called directly at the call site rather than branching on runtime types.
+
+## Where giant classes come from
+
+Bundling responsibilities inside `class` creates structural pressure as a codebase scales.
+
+Re-examine `class` along another axis—the five organizational units it collapses into a single syntax: access boundary (who touches private fields), file unit (one public class per file), behavior unit (where methods must live), reuse unit (`extends` pulls everything down), and API surface (all inherited public methods). Collapsing all five into one construct turns every axis into a magnet: expanding any one unit forces the other four to expand with it.
+
+A 3,000-line `UserService` grows step by step under those rules: add a field -> methods touching it move into the class -> private helpers pile up alongside -> implemented interfaces accumulate -> subclasses inherit the entire bulk. Every step follows the language's idiom.
+
+Splitting that giant class later hits a hidden wall: Java signatures omit which fields a method reads or mutates because every method receives the entire `this`. Untangling which methods belong together requires reading every body line by line.
+
+Rust keeps all five units independent:
+
+| Unit | Where it lives in Rust |
+| --- | --- |
+| Access boundary | Modules (`mod`) |
+| File unit | Optional; `impl` blocks can span files |
+| Behavior unit | `impl` blocks and free functions |
+| Reuse unit | Trait bounds (only the slice needed) |
+| API surface | Grouped by trait; in scope only when imported |
+
+Helpers touching private fields can be free functions in the same module (like `is_overdrawn` earlier) instead of crowding `impl`, and functions that do not touch state belong outside `impl` altogether. A free function's signature (`fn height(p: &Point) -> f64`) declares every dependency upfront.
+
+Unbundling does not grant automatic immunity: inherent `impl` blocks must stay in the same crate, so you can still write an oversized module if you try. The difference lies in the direction of pressure: Java's bundling force is built into the language syntax, whereas Rust's modules cost almost nothing to split.
+
+## Where the object-oriented feel comes from
+
+Returning to the opening question, `s.push_str("hello")` feels object-oriented because four orthogonal features compose at the call site:
+
+1. **Method call syntax**: `u.greet()` desugars to `Greet::greet(&u)`, automatically borrowing or dereferencing the receiver.
+2. **Trait-scoped API surfaces**: bringing traits into scope with `use` turns their methods on.
+3. **Explicit receiver signatures**: read, write, and move semantics are visible at every call site.
+4. **`Deref` coercion**: `&String` passes seamlessly where `&str` is expected, and smart pointers behave like ordinary references through borrowed views rather than inheritance.
+
+Each piece does one job, with no monolithic `class` entity holding them together.
+
+## Summary
+
+Rust does not implement "half of OOP." Every one of the six traditional responsibilities has a first-class replacement: `struct` + `impl` pairs data with behavior, modules set visibility boundaries, traits provide static and `dyn` polymorphism, default trait methods give late binding, composition + delegation handle reuse, and `Any` provides opt-in downcasting.
+
+Only one construct is refused—`extends` field inheritance—and its three roles move to trait bounds, composition, and default methods. What disappears is forced bundling itself, taking giant monolithic classes down with it.
+
+When reading unfamiliar Rust code and asking what a type can do, stop looking for a single class body—check which traits are implemented and in scope.

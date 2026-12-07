@@ -1,4 +1,4 @@
-// Expect: E0119
+// Expect: E0283, E0119
 // ANCHOR: generic_trait
 trait MyFrom<T> {
     fn my_from(src: T) -> Self;
@@ -21,14 +21,40 @@ impl MyFrom<&str> for Packet {
 }
 // ANCHOR_END: generic_trait
 
+struct Counter {
+    current: u32,
+}
+
+// ANCHOR: bad_iterator
+trait BadIterator<Item> {
+    fn next_item(&mut self) -> Option<Item>;
+}
+
+impl BadIterator<u32> for Counter {
+    fn next_item(&mut self) -> Option<u32> {
+        self.current += 1;
+        Some(self.current)
+    }
+}
+
+impl BadIterator<String> for Counter {
+    fn next_item(&mut self) -> Option<String> {
+        None
+    }
+}
+
+fn log_first_bad<C, Item: std::fmt::Debug>(c: &mut C)
+where
+    C: BadIterator<Item>,
+{
+    println!("bad  = {:?}", c.next_item());
+}
+// ANCHOR_END: bad_iterator
+
 // ANCHOR: assoc_type
 trait MyIterator {
     type Item;
     fn next_item(&mut self) -> Option<Self::Item>;
-}
-
-struct Counter {
-    current: u32,
 }
 
 impl MyIterator for Counter {
@@ -50,7 +76,7 @@ where
     C: MyIterator,
     C::Item: std::fmt::Debug,
 {
-    println!("first = {:?}", c.next_item());
+    println!("good = {:?}", c.next_item());
 }
 // ANCHOR_END: assoc_type
 
@@ -60,5 +86,7 @@ fn main() {
     println!("packets: {}, {}", p1.len, p2.len);
 
     let mut c = Counter { current: 0 };
+    // log_first_bad(&mut c);
+    log_first_bad::<_, u32>(&mut c);
     log_first(&mut c);
 }

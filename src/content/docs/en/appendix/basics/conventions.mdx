@@ -1,0 +1,82 @@
+---
+title: Naming conventions and idioms
+description: "Reference for Rust casing rules enforced by compiler lints, constructor naming (new, with_, from_), ownership cost prefixes (as_, to_, into_), getters, and iterator methods."
+sidebar:
+  label: Naming conventions and idioms
+  order: 6
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Browse the Rust standard library or third-party crates and a pattern stands out: even without language-enforced constructor keywords or mandatory method names, idiomatic Rust code reads as if written in one consistent voice.
+
+That consistency comes from the official [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html). In Rust, **prefixes signal cost**—a method's name encodes ownership flow and heap allocation directly, letting you tell from the call site alone whether a call borrows for free, allocates a copy, or consumes the receiver.
+
+Five conventions appear across nearly every codebase and code review.
+
+## Casing conventions (enforced by compiler warnings)
+
+Unlike languages where casing is purely a style-guide matter, `rustc` enforces naming lints such as `non_snake_case` and `non_camel_case_types` at compile time, emitting warnings when code breaks convention:
+
+| Construct | Convention | Examples |
+| --- | --- | --- |
+| **Types (`struct` / `enum`) and traits** | `UpperCamelCase` | `UserAccount`, `HttpError`, `IntoIterator` |
+| **Enum variants** | `UpperCamelCase` | `Option::Some`, `Result::Err`, `IpAddr::V4` |
+| **Functions, methods, locals, fields, modules** | `snake_case` | `parse_header`, `user_name`, `max_len` |
+| **Constants (`const`) and statics (`static`)** | `SCREAMING_SNAKE_CASE` | `MAX_CONNECTIONS`, `DEFAULT_TIMEOUT_MS` |
+| **Generic type parameters** | Single uppercase letter (or short `UpperCamelCase`) | `T`, `E`, `K`, `V` |
+| **Lifetime parameters** | Apostrophe + short lowercase name | `'a`, `'de`, `'static` |
+
+<Aside type="note" title="Acronyms in UpperCamelCase">
+Acronyms such as `Uuid`, `Http`, `Url`, and `Utf8` capitalize **only the first letter** in `UpperCamelCase`: write `HttpClient`, `Uuid`, and `FromUtf8Error` rather than `HTTPClient` or `UUID`.
+</Aside>
+
+## Constructor functions: `new`, `with_...`, and `from_...`
+
+Because Rust has no `new Counter()` keyword, every struct is built at bottom via a struct literal `Counter { ... }`. To encapsulate private fields behind consistent entry points, crates follow four naming conventions for associated functions:
+
+| Associated function | Purpose | Standard-library examples |
+| --- | --- | --- |
+| **`Type::new(...)`** | Default constructor taking no arguments or core parameters | `Vec::new()`, `String::new()`, `Box::new(val)` |
+| **`Type::with_...(param)`** | Constructs with configuration or pre-allocated capacity | `Vec::with_capacity(10)`, `String::with_capacity(64)` |
+| **`Type::from_...(src)`** | Converts from raw bytes, another representation, or a source format | `String::from_utf8(bytes)`, `u32::from_be_bytes(arr)` |
+| **`Type::try_new(...)` / `try_from_...`** | Fallible construction returning `Result<Self, Error>` | Domain types such as `Email::try_new(raw)` |
+
+When a custom type offers a parameterless `new()`, crates customarily implement `Default` (or annotate `#[derive(Default)]`) so generic containers can construct default instances automatically.
+
+## Conversion prefixes: `as_`, `to_`, and `into_`
+
+Prefixes signal cost: when a method converts a value into another view or type, its prefix declares both **the receiver (`&self` vs. `self`)** and **the runtime allocation cost**:
+
+| Prefix | Receiver | Ownership flow | Allocation cost | Standard-library examples |
+| --- | --- | --- | --- | --- |
+| **`as_...`** | **`&self`** (or `&mut self`) | **Borrows** (source stays usable) | **Free**: constructs a borrowed view or fat pointer without copying data | `String::as_str(&self) -> &str`<br />`String::as_bytes(&self) -> &[u8]`<br />`Vec::as_slice(&self) -> &[T]` |
+| **`to_...`** | **`&self`** | **Borrows** (source stays usable) | **Expensive**: preserves the original and usually allocates on the heap to clone or transform data | `str::to_string(&self) -> String`<br />`str::to_lowercase(&self) -> String`<br />`[T]::to_vec(&self) -> Vec<T>` |
+| **`into_...`** | **`self`** | **Moves ownership** (source becomes **invalid**) | **Zero extra allocation or direct reuse**: unpacks the original and hands its existing heap buffer to the target type | `String::into_bytes(self) -> Vec<u8>`<br />`Vec::into_boxed_slice(self) -> Box<[T]>` |
+
+<Aside type="tip" title="What to look for in code review">
+Compare `s.as_bytes()` with `s.into_bytes()`:
+- If you still need `s` afterward and want only a temporary byte slice, call **`s.as_bytes()`** (`&self` -> `&[u8]`, zero cost).
+- If you are done with `s` and need an owned `Vec<u8>`, call **`s.into_bytes()`** (`self` moves `String`'s three-word control header directly into `Vec<u8>`, reallocating zero bytes).
+- Inside loops, treat repeated `.to_string()` or `.to_vec()` calls as red flags: every `to_` call allocates and copies on the heap.
+</Aside>
+
+## Getters and boolean predicates: no `get_` prefix
+
+Developers arriving from Java or C++ often write `get_name(&self)` and `get_age(&self)` for every field. Idiomatic Rust **drops the `get_` prefix and names the accessor directly after the field**:
+
+- **Standard readers**: write **`fn name(&self) -> &str`** and **`fn count(&self) -> u32`** (pair mutable accessors with a `_mut` suffix, such as **`fn name_mut(&mut self) -> &mut String`**).
+- **When `get` actually appears**: the standard library reserves `get` for lookups that **can fail or go out of bounds and therefore return `Option`**—such as `slice.get(0) -> Option<&T>` and `map.get("key") -> Option<&V>`.
+- **Boolean predicates**: start with **`is_...`** or **`has_...`**—such as `v.is_empty()`, `opt.is_some()`, `res.is_ok()`, and `char.is_ascii()`.
+
+## Collection iteration: `iter`, `iter_mut`, and `into_iter`
+
+Nearly every standard collection (`Vec<T>`, arrays, slices, `HashMap`) exposes the same three iterator methods, mirroring the three receiver forms:
+
+| Method | Receiver | Yielded item type | Collection state afterward |
+| --- | --- | --- | --- |
+| **`.iter()`** | `&self` | Shared reference **`&T`** | Intact and reusable |
+| **`.iter_mut()`** | `&mut self` | Mutable reference **`&mut T`** | Valid, with elements mutated in place |
+| **`.into_iter()`** | `self` | Owned value **`T`** | Consumed and **invalid afterward** |
+
+How those three methods map onto `for` loop desugaring is unpacked in [for loops and iterators](/guide/abstraction/for-and-iterators/) and [How for loops expand](/guide/appendix/mechanisms/for-loop/).

@@ -1,0 +1,139 @@
+---
+/**
+ * 7.6「转换与借用视图 Trait 流向图：所有权流动与分配成本」。
+ * 上栏：借用视图（&str / &[u8] / &Path）与所有者（String / Vec<u8> / PathBuf）之间的双向往返：
+ *   - 右 → 左：AsRef / AsMut / Borrow（as_ 前缀，零堆分配，原变量继续有效）
+ *   - 左 → 右：ToOwned / Clone（to_ 前缀，申请新堆并复制，原变量继续有效）
+ * 下栏：跨类型按值转换：
+ *   - From / Into（into_ 前缀，必定成功且无损，原变量移动失效，复用缓冲）
+ *   - TryFrom / TryInto（try_ 前缀，可能失败返回 Result 拦截非法输入）
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'标准库转换与视图 Trait 按所有权流向、分配成本与是否可能失败分层：as_ 零分配借出视图，to_ 申请堆内存升级为所有者，into_ 接手所有权并复用缓冲，try_ 在边界处拦截非法输入。',
+		title: '转换与借用视图 Trait 的所有权流向与分配成本图谱',
+		desc: '图分上下两栏。上栏展示借用视图与所有者的双向往返：左侧卡片是借用视图（&str、&[u8]、&Path，不持有所有权、零堆分配、原变量继续有效），右侧卡片是所有者值（String、Vec<u8>、PathBuf，承担释放责任、定长 Sized、独立管理堆缓冲区）。两条反向箭头连接两侧：上方从右向左指向借用视图，标注 AsRef / AsMut / Borrow 与 as_(&self) 零分配取视图；下方从左向右指向所有者，标注 ToOwned / Clone 与 to_(&self) 申请新堆复制。下栏展示跨类型按值转换：第一行源值 T (String) 经 From / Into · into_(self) 转换为目标 U (Vec<u8>)，必定成功、原变量失效并复用缓冲；第二行外部输入 (u32) 经 TryFrom / TryInto · try_ 转换为 Result<Port, Error>，可能越界并返回 Result 拦截。',
+		topTitle: '借用视图与所有者的双向往返',
+		viewTitle: '借用视图',
+		viewCode: '&str · &[u8] · &Path',
+		viewMeta1: '不持有所有权 · 零堆分配',
+		viewMeta2: '原变量继续有效',
+		ownerTitle: '所有者值',
+		ownerCode: 'String · Vec<u8> · PathBuf',
+		ownerMeta1: '承担释放责任 · 定长 Sized',
+		ownerMeta2: '独立管理堆缓冲区',
+		asTitle: 'AsRef / AsMut / Borrow',
+		asMeta: 'as_(&self) · 零分配取视图',
+		toTitle: 'ToOwned / Clone',
+		toMeta: 'to_(&self) · 申请新堆复制',
+		bottomTitle: '跨类型按值转换（移交所有权或受检窄化）',
+		fromSrc: '源值 T (String)',
+		fromMid: 'From / Into · into_(self)',
+		fromSub: '必定成功 · 原变量失效 · 复用缓冲',
+		fromDst: '目标 U (Vec<u8>)',
+		trySrc: '外部输入 (u32)',
+		tryMid: 'TryFrom / TryInto · try_',
+		trySub: '可能越界 · 返回 Result 拦截',
+		tryDst: 'Result<Port, Error>',
+	},
+	en: {
+		caption:
+			'Standard conversion and view Traits split by ownership flow, allocation cost, and fallibility: as_ borrows a view with zero heap allocation, to_ allocates an owned copy, into_ moves ownership and reuses buffers, and try_ validates fallible inputs.',
+		title: 'Ownership flow and allocation cost across conversion and view Traits',
+		desc: 'Two stacked panels. The top panel shows the round-trip between borrowed views on the left (&str, &[u8], &Path; borrows data, no alloc, source stays valid) and owned values on the right (String, Vec<u8>, PathBuf; owns Drop, Sized, owns heap buffer). An upper arrow from right to left is labeled AsRef / AsMut / Borrow and as_(&self) zero-alloc view; a lower arrow from left to right is labeled ToOwned / Clone and to_(&self) allocates and copies. The bottom panel shows two by-value rows: first, source T (String) through From / Into · into_(self) to target U (Vec<u8>), infallible, moves T, reuses buffer; second, raw input (u32) through TryFrom / TryInto · try_ to Result<Port, Error>, fallible and returns Result.',
+		topTitle: 'Round-trip between borrowed views and owners',
+		viewTitle: 'Borrowed view',
+		viewCode: '&str · &[u8] · &Path',
+		viewMeta1: 'borrows data · no alloc',
+		viewMeta2: 'source stays valid',
+		ownerTitle: 'Owned value',
+		ownerCode: 'String · Vec<u8> · PathBuf',
+		ownerMeta1: 'owns Drop · Sized',
+		ownerMeta2: 'owns heap buffer',
+		asTitle: 'AsRef / AsMut / Borrow',
+		asMeta: 'as_(&self) · zero-alloc view',
+		toTitle: 'ToOwned / Clone',
+		toMeta: 'to_(&self) · allocates & copies',
+		bottomTitle: 'By-value conversions (move ownership or validate)',
+		fromSrc: 'source T (String)',
+		fromMid: 'From / Into · into_(self)',
+		fromSub: 'infallible · moves T · reuses buffer',
+		fromDst: 'target U (Vec<u8>)',
+		trySrc: 'raw input (u32)',
+		tryMid: 'TryFrom / TryInto · try_',
+		trySub: 'fallible · returns Result',
+		tryDst: 'Result<Port, Error>',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 380" role="img" aria-labelledby="ctm-title ctm-desc">
+		<title id="ctm-title">{t.title}</title>
+		<desc id="ctm-desc">{t.desc}</desc>
+
+		{/* 先画所有矩形框 */}
+		<rect class="panel" x="12" y="12" width="616" height="180" rx="10"></rect>
+		<rect class="slot" x="24" y="56" width="188" height="120" rx="8"></rect>
+		<rect class="object" x="428" y="56" width="188" height="120" rx="8"></rect>
+
+		<rect class="panel" x="12" y="206" width="616" height="162" rx="10"></rect>
+		<rect class="panel" x="24" y="244" width="156" height="44" rx="6"></rect>
+		<rect class="slot" x="440" y="244" width="176" height="44" rx="6"></rect>
+		<rect class="panel" x="24" y="306" width="156" height="44" rx="6"></rect>
+		<rect class="slot" x="440" y="306" width="176" height="44" rx="6"></rect>
+
+		{/* 再画箭头 */}
+		<path class="arrow" d="M 422 92 H 218" marker-end="url(#ctm-head)"></path>
+		<path class="arrow" d="M 218 144 H 422" marker-end="url(#ctm-head)"></path>
+		<path class="arrow" d="M 186 266 H 434" marker-end="url(#ctm-head)"></path>
+		<path class="arrow" d="M 186 328 H 434" marker-end="url(#ctm-head)"></path>
+
+		{/* 最后画文字 */}
+		<text class="edge-label" x="320" y="34" text-anchor="middle">{t.topTitle}</text>
+		<text class="name" x="118" y="84" text-anchor="middle">{t.viewTitle}</text>
+		<text class="code" x="118" y="108" text-anchor="middle">{t.viewCode}</text>
+		<text class="edge-sub" x="118" y="132" text-anchor="middle">{t.viewMeta1}</text>
+		<text class="edge-sub" x="118" y="152" text-anchor="middle">{t.viewMeta2}</text>
+
+		<text class="name" x="522" y="84" text-anchor="middle">{t.ownerTitle}</text>
+		<text class="code" x="522" y="108" text-anchor="middle">{t.ownerCode}</text>
+		<text class="edge-sub" x="522" y="132" text-anchor="middle">{t.ownerMeta1}</text>
+		<text class="edge-sub" x="522" y="152" text-anchor="middle">{t.ownerMeta2}</text>
+
+		<text class="code" x="320" y="64" text-anchor="middle">{t.asTitle}</text>
+		<text class="edge-sub" x="320" y="82" text-anchor="middle">{t.asMeta}</text>
+		<text class="code" x="320" y="134" text-anchor="middle">{t.toTitle}</text>
+		<text class="edge-sub" x="320" y="164" text-anchor="middle">{t.toMeta}</text>
+
+		<text class="edge-label" x="320" y="228" text-anchor="middle">{t.bottomTitle}</text>
+		<text class="code" x="102" y="271" text-anchor="middle">{t.fromSrc}</text>
+		<text class="code" x="310" y="256" text-anchor="middle">{t.fromMid}</text>
+		<text class="edge-sub" x="310" y="284" text-anchor="middle">{t.fromSub}</text>
+		<text class="code" x="528" y="271" text-anchor="middle">{t.fromDst}</text>
+
+		<text class="code" x="102" y="333" text-anchor="middle">{t.trySrc}</text>
+		<text class="code" x="310" y="318" text-anchor="middle">{t.tryMid}</text>
+		<text class="edge-sub" x="310" y="346" text-anchor="middle">{t.trySub}</text>
+		<text class="code" x="528" y="333" text-anchor="middle">{t.tryDst}</text>
+
+		<defs>
+			<marker id="ctm-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

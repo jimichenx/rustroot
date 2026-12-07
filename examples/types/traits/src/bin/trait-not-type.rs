@@ -10,7 +10,7 @@ struct Article {
 }
 
 struct Metric {
-    name: &'static str,
+    code: u32,
     value: u64,
 }
 
@@ -22,7 +22,7 @@ impl Summary for Article {
 
 impl Summary for Metric {
     fn summarize(&self) -> String {
-        format!("{} = {}", self.name, self.value)
+        format!("code #{} = {}", self.code, self.value)
     }
 }
 // ANCHOR_END: define_and_impl
@@ -40,8 +40,8 @@ fn main() {
         title: String::from("Rust Root"),
         author: String::from("Ferris"),
     };
-    let cpu = Metric { name: "cpu_usage", value: 42 };
+    let status = Metric { code: 200, value: 42 };
 
     notify(&post);
-    notify(&cpu);
+    notify(&status);
 }

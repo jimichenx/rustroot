@@ -1,0 +1,76 @@
+---
+title: "Rust's three design trade-offs: explicit cost, orthogonal composition, and a minimal kernel"
+description: Look past surface friction to the three design principles shaping all of Rust—drawing the explicit line at runtime cost, unbundling features into orthogonal parts, and separating kernel mechanisms from library policy.
+sidebar:
+  label: Rust's three design trade-offs
+  order: 15
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+<Aside type="note" title="When to read">
+Related main track: [Composing constructors](/guide/types/type-combinations/) and [How small is Rust: kernel mechanisms and library policy](/guide/abstraction/kernel-and-library/). Optional reference; requires no later syntax.
+</Aside>
+
+Developers arriving from Python, Java, Go, or C++ rarely stumble on one isolated syntax rule first—they hit a recurring sense that the language refuses to make life convenient:
+
+- You cannot add an `i32` directly to an `i64` without an explicit conversion.
+- Copying a heap-backed `String` requires `.clone()` instead of `=`.
+- Data represented by one reference elsewhere turns into nested wrappers such as `Option<&mut [u8]>`.
+- Writing an async network server forces you to add an external crate such as `tokio` because the standard library ships no built-in async runtime.
+
+Those points of friction are not arbitrary quirks; they trace back to three consistent design trade-offs. Understand those three rules, and unfamiliar library APIs or compiler restrictions become predictable without memorizing special cases.
+
+## Explicit vs. implicit: elide zero-cost noise, mark every runtime cost
+
+Newcomers often come away thinking Rust demands explicit annotations everywhere.
+
+Look closely at ordinary Rust code and the opposite turns out to be true—Rust omits more syntax than many static languages: local variables drop type annotations (`let count = 0;`), local references never name lifetimes `'a`, and `user.name()` inserts borrows and derefs at the dot automatically.
+
+Rust draws the line between implicit and explicit **at runtime cost and safety boundaries, not character count**:
+
+- **Compile-time work with zero runtime cost becomes implicit**: type inference, local lifetime inference, and receiver auto-borrowing happen inside the compiler, emit zero extra CPU instructions, and are omitted by default.
+- **Operations carrying runtime cost, failure paths, or trust boundaries must stay explicit**:
+  1. **No silent heap allocations or deep copies**: bitwise stack copies (`Copy`) happen implicitly on `=`. Calling the heap allocator to clone buffers (such as `String` or `Vec`) has no C++-style implicit copy constructor—source code must call `.clone()` explicitly.
+  2. **No silent numeric loss or hidden control jumps**: integers never widen or truncate implicitly; optional values live in `Option<T>`, and fallible operations return `Result<T, E>` with every early return marked by `?`, leaving zero hidden exception paths.
+  3. **Crossing the compiler's verification boundary is fenced off**: safe code cannot dereference raw pointers; touching hardware registers or C APIs requires an explicit `unsafe {}` block marking human-verified invariants.
+
+That boundary buys an immediate code-review guarantee: <span class="rr-keypoint">reading a piece of Rust locally, nothing off-screen hides expensive heap allocations, unseen control-flow jumps, or silent truncation.</span>
+
+## Orthogonal composition: unbundle pre-packaged defaults into independent knobs
+
+Mainstream languages flatten the learning curve by pre-packaging common choices into a single default bundle.
+
+Declaring `class User` in Java locks in five bundled defaults at once: heap allocation, a runtime object header, garbage collection, shared mutability through aliases, and implicit `null` in every reference (unpacked in [Object-oriented ergonomics without class](/guide/appendix/comparisons/oop/)). That bundle works smoothly for routine applications, yet the moment high-frequency trading, game engines, or memory-constrained systems need to turn one knob off—dropping the header, banning `null`, or laying structs flat in an array—the bundle refuses to come apart.
+
+Rust favors **orthogonality**—each building block governs one independent dimension so changing one leaves the others intact (connecting back to [Composing constructors](/guide/types/type-combinations/)):
+
+- **Data shape**: `struct` (inline fields) and `enum` (closed variants) sit on the stack by default with zero headers, locks, or reference counts.
+- **Storage, cleanup, and mutability**: wrap types only with the pointer or reference constructor you want—`Box<T>` for heap ownership, `&T` for shared reads, `&mut T` for exclusive mutation, `Rc<T>` or `Arc<T>` for shared ownership.
+- **Absence and failure**: ordinary types are non-null and infallible; wrap in `Option<T>` or `Result<T, E>` only where absence or failure is possible.
+
+Unbundling makes composite signatures visibly longer (such as `Option<&mut Vec<u8>>`), while paying back one iron guarantee: **you never pay for capabilities you do not use**. Unused sharing costs zero atomic operations, non-optional values require zero null checks, and a dozen primitives compose under uniform rules.
+
+## Mechanism vs. policy: a minimal kernel with an open library ecosystem
+
+Every systems language also decides what belongs in the compiler/runtime kernel vs. external libraries.
+
+Go and Python bake an integrated opinionated platform straight into the language runtime: garbage collector, goroutine scheduler (`go`), and built-in maps (`map` / `dict`). That speeds up onboarding and keeps tooling uniform, at a steep price when leaving their target niche—writing an OS kernel, bare-metal firmware, or a hardware-tuned async scheduler fights against a heavy built-in runtime you cannot strip out.
+
+Rust borrows the OS design principle of **separating mechanism from policy**:
+
+- **The compiler kernel retains only mechanisms libraries cannot build themselves**: ownership and borrow checking, lifetime inference, primitive types, exhaustive pattern matching, generic monomorphization, and trait resolution. The whole language uses fewer than 40 keywords and has no built-in `new` keyword for heap allocation.
+- **Concrete data structures and execution policies move to `std` and ecosystem crates**:
+  - How growable arrays resize (`Vec<T>`) and how absence or errors compose (`Option<T>`, `Result<T, E>`) are written in ordinary generic Rust inside `std`.
+  - Zero-reflection serialization to JSON or binary wire formats lives in community crates like `serde` rather than compiler intrinsics.
+  - For async concurrency, the compiler provides only the state-machine transformation behind `async`/`await` (the mechanism), leaving execution policy to crates—multi-threaded work-stealing `tokio` for cloud servers, or heapless single-threaded `embassy` for microcontrollers (see [How small is Rust: kernel mechanisms and library policy](/guide/abstraction/kernel-and-library/)).
+
+Because the kernel avoids binding to an OS or runtime policy, adding `#![no_std]` at the top of an embedded or kernel crate drops OS-dependent libraries while leaving ownership, types, generics, and traits intact.
+
+## Summary table: the three design trade-offs
+
+| Friction you feel when writing code | Underlying design rule | Engineering payoff |
+| --- | --- | --- |
+| Explicit `.clone()`, `?`, and `unsafe {}` | **Draw the explicit line at cost and safety** (elide zero-cost work; mark allocations, exits, and `unsafe`) | Local inspection reveals real allocation and control flow with zero hidden surprises |
+| No all-in-one `class`; compose `Box`, `&mut`, `Option` | **Orthogonal parts over bundled defaults** (shape, ownership, mutability, and optionality stay separate) | Zero overhead for unused features; uniform composition across layers |
+| `Vec` and `Option` live in `std`; async runtimes live in crates | **Separate mechanism (kernel) from policy (libraries)** (tiny compiler core + open ecosystem) | One language spans cloud services and `#![no_std]` kernels while library policies evolve freely |

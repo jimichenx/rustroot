@@ -299,6 +299,18 @@ starlight-toc {
 	text-align: center;
 }
 
+.rr-toc-wechat p.rr-toc-wechat-invite {
+	padding: 0.5rem 0.45rem;
+	border-radius: 0.4rem;
+	background: var(--sl-color-accent-low);
+	color: var(--sl-color-accent);
+	font-weight: 600;
+}
+
+:root[data-theme='dark'] .rr-toc-wechat p.rr-toc-wechat-invite {
+	color: var(--sl-color-accent-high);
+}
+
 .rr-toc-wechat-id {
 	color: var(--sl-color-white);
 	font-weight: 600;
@@ -1384,72 +1396,8 @@ html[lang='zh-CN'] .sl-markdown-content .epigraph p + p {
         font-weight: 600;
 }
 
-/* 英文站阅读路线保留原卡片布局 */
-.rr-home-route {
-        display: grid;
-        gap: 1rem;
-        margin-block: 1.5rem;
-}
-
-.sl-markdown-content .rr-home-part {
-        margin: 0;
-        padding: 1.5rem;
-        border: 1px solid var(--sl-color-gray-5);
-        border-radius: 0.75rem;
-}
-
-.rr-home-part-meta {
-        display: flex;
-        justify-content: space-between;
-        gap: 1rem;
-        margin-bottom: 0.75rem;
-        font-size: 0.8rem;
-        font-weight: 600;
-        color: var(--sl-color-accent-high);
-}
-
-.rr-home-part-meta span:last-child {
-        color: var(--sl-color-gray-2);
-}
-
-.rr-home-part-planned {
-        background: var(--sl-color-gray-7, var(--sl-color-gray-6));
-}
-
-.sl-markdown-content .rr-home-chapters {
-        display: grid;
-        gap: 0.75rem;
-        margin: 1.25rem 0 0;
-        padding: 1rem 0 0;
-        border-top: 1px solid var(--sl-color-gray-5);
-        list-style: none;
-}
-
-.sl-markdown-content .rr-home-chapters li {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 0.25rem 1rem;
-        margin: 0;
-        font-size: 0.875rem;
-}
-
-.rr-home-chapters a {
-        text-underline-offset: 0.2em;
-}
-
-.rr-home-chapters span {
-        color: var(--sl-color-gray-2);
-}
-
-.rr-home-reading,
-.rr-home-about {
+.rr-home-reading {
         max-width: 46rem;
-}
-
-.rr-home-about {
-        padding-top: 2rem;
-        border-top: 1px solid var(--sl-color-gray-5);
 }
 
 @media (min-width: 48rem) {
@@ -1493,9 +1441,5 @@ html[lang='zh-CN'] .sl-markdown-content .epigraph p + p {
                 padding-inline-start: 2rem;
                 border-top: none;
                 border-inline-start: 1px solid var(--sl-color-gray-5);
-        }
-
-        .rr-home-route {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 }

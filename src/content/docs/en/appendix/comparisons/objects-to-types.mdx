@@ -1,0 +1,130 @@
+---
+title: "From \"everything is an object\" to \"everything is a type\": five languages compared"
+description: Compare Python, Java, Go, C/C++, and Rust side by side to see what each language stores in runtime memory vs. compile-time types for an integer and a Point struct.
+sidebar:
+  label: From objects to types
+  order: 11
+---
+
+import { Code } from '@astrojs/starlight/components';
+import bareBytes from '../../../../../../examples/appendix/objects-to-types/src/bin/bare-bytes.rs?raw';
+import everythingType from '../../../../../../examples/appendix/objects-to-types/src/bin/everything-is-type.rs?raw';
+
+:::note[Reading guide]
+- **Related main track**: [The two sides of a type](/guide/types/representation-and-constraints/).
+- **When to read**: Any time after that section (optional reference). Examples live in `examples/appendix/objects-to-types/`, and byte counts reflect 64-bit targets.
+:::
+
+## Questions this comparison answers
+
+[The two sides of a type](/guide/types/representation-and-constraints/) contrasts two organizing principles: object-oriented languages often center runtime execution around "everything is an object," whereas Rust centers compilation around "everything is a type."
+
+Depending on which language you come from, that raises a specific question:
+
+- From **Python**: if even the integer `1` is an object, what does that cost in memory?
+- From **Java**: why split primitive `int` from `class` objects, yet force `int` to be boxed into `Integer` inside generics?
+- From **C / C++** or **Go**: structs already have no Java-style object header—so what sets Rust's compile-time types apart from C/C++ or Go structs?
+
+Using two concrete values—**the integer `1`** and **a two-field coordinate `Point { x: 1, y: 2 }`**—this comparison places Python, Java, C/C++, Go, and Rust along one spectrum between runtime metadata and compile-time types.
+
+## Python: "everything is an object" carried to the extreme
+
+Python takes "everything is an object" all the way down: there is no divide between primitives and objects, even for a single integer binding:
+
+<small class="code-source">Python comparison</small>
+```python
+import sys
+x = 1
+print(sys.getsizeof(x))  # 28 on 64-bit CPython
+```
+
+An integer like `1` fits comfortably in a 4-byte hardware register, yet 64-bit CPython allocates **28 bytes** for it.
+
+Every variable in CPython points to a heap-allocated `PyObject` struct whose **object header** carries runtime metadata for dynamic dispatch and memory management:
+
+1. **`ob_refcnt` (8 bytes)**: runtime reference count incremented on every alias and decremented on exit.
+2. **`ob_type` (8 bytes)**: pointer to the type object (`&PyLong_Type`), telling the interpreter at runtime that this value is an integer and where to find `+` or string formatting.
+3. **`ob_size` (8 bytes)**: number of limbs in Python's arbitrary-precision integer array.
+4. **`ob_digit` (4 bytes)**: the payload itself holding `1`.
+
+To carry 4 bytes of integer data, Python attaches 24 bytes of runtime metadata—the direct physical cost of keeping type and lifetime state inside a **runtime object header**.
+
+## Java: splitting primitives from `class` objects
+
+Java launched with the same object-oriented rallying cry, yet computing `1 + 1` via 28-byte heap objects would cripple throughput. Java therefore **split its type system in two**:
+
+1. **Eight primitive types**: `int`, `long`, `double`, `boolean`, and four siblings are not objects, carry no methods, and sit directly on the stack as raw 4-byte or 8-byte values.
+2. **Classes and objects**: defining `class Point { int x; int y; }` puts every instance on the heap behind a **12-to-16-byte object header** (an 8-byte Mark Word for locking and GC metadata plus a 4-to-8-byte Klass Word pointing to class metadata).
+
+That split produces two familiar consequences:
+
+- **A narrow view of "type"**: Java developers often equate *type* with the eight primitives while thinking of domain abstractions solely as *classes*.
+- **Boxing overhead in generics**: because Java generics (such as `ArrayList<T>`) erase to `Object` references, primitive `int` values cannot enter generic collections directly and must be boxed into heap `Integer` objects (16 to 24 bytes each). An array `Point[]` of 100 points puts one reference on the stack pointing to 100 8-byte pointers on the heap, which scatter across 100 separate heap `Point` allocations—each carrying its own object header.
+
+## C, C++, and Go: once the object header is gone, where does safety live?
+
+Systems languages begin by stripping the object header off: **`Point { x, y }` shrinks to 8 contiguous bytes—two 4-byte integers side by side**.
+
+C, C++, Go, and Rust all take that step. Once the header disappears, however, tracking who frees memory, whether a pointer still points to live data, and who can mutate it diverges along three paths:
+
+### C: types describe layout only; safety lives in the programmer's head
+
+In C, `struct Point { int x; int y; }` takes 8 bytes, because a C type tells the compiler almost nothing beyond **byte size and field offsets**. Whether a `struct Point *p` points to stack or heap memory, who must call `free`, or whether the target was freed earlier is omitted from the type system—tracked solely by developer discipline.
+
+### Go: no `class` or object header, backed by a runtime GC
+
+Go drops `class` as well (`type Point struct { x, y int32 }`), packing 100 `Point` structs into 800 contiguous bytes with far better cache locality than Java.
+
+Rather than encoding unique ownership or exclusive borrowing into pointer types, Go retains a runtime **tracing garbage collector (GC)**. Whenever escape analysis cannot prove a local variable stays confined to the stack, Go moves it onto the heap for the GC to reclaim later.
+
+### C++: zero-cost abstractions and RAII without compile-time borrow lifetimes
+
+C++ matches Rust closely in physical memory layout: values inline by default with no object header, RAII destructors release resources at scope exit, and templates specialize machine code at compile time.
+
+Where C++ stops short is pointer and reference types: **`Point&` and `Point*` carry neither read/write exclusivity nor lifetime span parameters in their static types**. C++ lets you hold both a mutable `std::vector` handle and a read-only reference into its buffer at once; pushing an element that reallocates the buffer silently turns that reference into a dangling pointer and undefined behavior at runtime.
+
+## Rust: "everything is a type" at compile time, raw bytes at runtime
+
+Placed on that spectrum, Rust's combination is deliberate.
+
+At **runtime**, Rust sits alongside C and C++ with zero object headers:
+
+<small class="code-source">Source: <code>examples/appendix/objects-to-types/src/bin/bare-bytes.rs</code></small>
+<Code code={bareBytes} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+Point (1, 2): 8 bytes
+[Point; 100]:   800 bytes
+```
+
+One `Point` occupies 8 bytes; `[Point; 100]` packs 800 contiguous bytes with zero object headers and zero pointer indirection.
+
+To preserve memory safety without a GC or C/C++ manual tracking, Rust moves every piece of metadata that other languages put in runtime headers, GC barriers, or developer memory into **compile-time types and constraints**:
+
+1. **Access permissions become distinct types**: instead of relying on pointer conventions or C++ `const` qualifiers on a single pointer notion, Rust treats `&Point` (copyable shared read view) and `&mut Point` (non-`Copy` exclusive mutable view) as **separate concrete types** built by distinct type constructors.
+2. **Valid spans become type parameters**: a shorter-lived `&'short Point` and a longer-lived `&'long Point` carry distinct lifetime parameters at compile time.
+3. **Even closures get unique compile-time types**: in Java or Python, a lambda allocates a runtime function object. In Rust, each closure expression synthesizes its own anonymous struct type whose byte size equals exactly the variables it captures:
+
+<small class="code-source">Source: <code>examples/appendix/objects-to-types/src/bin/everything-is-type.rs</code></small>
+<Code code={everythingType} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+closure (no capture): 0 bytes
+closure (capture &i32): 8 bytes
+```
+
+`c1` captures nothing and occupies **0 bytes** at runtime; `c2` borrows `base` (`&i32`) and occupies **8 bytes** on the stack for that single reference.
+
+## Five-language comparison table
+
+| Language | Core paradigm | Representation of integer `1` | Representation of `Point { x, y }` | Where safety & type metadata live |
+| --- | --- | --- | --- | --- |
+| **Python** (CPython) | **Everything is an object** at runtime | Heap `PyObject` (**28 bytes**, 24-byte header) | Heap object + dict/slots (tens to hundreds of bytes) | **Runtime heap object header** (refcount + type pointer) |
+| **Java** | **Split** between primitives and `class` | `int` 4 bytes on stack; boxed `Integer` **16–24 bytes** on heap | Heap object (8-byte fields + **12–16-byte Object Header**) | **Runtime heap object header** + tracing GC |
+| **Go** | Structs without `class` + runtime GC | Raw 4 or 8 bytes on stack or heap | Contiguous **8 bytes** (no header) | Compile-time layout + **runtime GC** (two-word fat pointers for interfaces) |
+| **C / C++** | Zero headers + manual / RAII | Raw 4 bytes on stack or heap | Contiguous **8 bytes** (no header) | Compile-time layout & destructors; **aliasing & dangling left to programmer** |
+| **Rust** | **Everything is a type** at compile time; raw bytes at runtime | Raw 4 bytes on stack or heap | Contiguous **8 bytes** (`[Point; 100]` = 800 bytes, zero headers) | **Encoded in compile-time types** (layout + ownership/exclusivity/lifetimes), **erased after compilation** |
+
+With this map in mind, revisiting [Types](/guide/types/) makes clear why Rust invests so heavily in types: everything other languages delegate to runtime object headers, a garbage collector, or programmer vigilance becomes part of the **type** itself.

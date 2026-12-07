@@ -59,11 +59,11 @@ const copy = {
 	},
 	en: {
 		caption:
-			'guard moves into two Rc values that point at each other. While a and b are on the stack, strong is 2. After they leave, the cycle keeps strong at 1, so the Drop of guard does not run. local_data is then freed. The child is still running, and its borrow dangles.',
+			"guard moves into two Rc values that point at each other. While a and b are on the stack, strong is 2. After they leave, the cycle keeps strong at 1, so guard's Drop does not run. local_data is then freed while the child is still running, leaving its borrow dangling.",
 		title: 'local_data is still freed after strong stays at 1',
-		desc: 'The start shows only local_data. In step 1 the child borrows it and guard sits on the parent stack. In step 2 guard moves into two Rc values that point at each other; a and b are still on the stack and both strong counts are 2. In step 3 a and b leave, the cycle keeps strong at 1, the Drop of guard does not run, and there is no join, while local_data remains. In step 4 local_data is freed. The child is still running, and its borrow aims at freed stack memory.',
+		desc: "The start shows only local_data. In step 1 the child borrows it and guard sits on the parent stack. In step 2 guard moves into two Rc values that point at each other; a and b are still on the stack and both strong counts are 2. In step 3 a and b leave, the cycle keeps strong at 1, guard's Drop does not run, and there is no join while local_data remains. In step 4 local_data is freed while the child is still running, aiming its borrow at freed stack memory.",
 		stackKicker: 'parent stack',
-		stackSub: 'later names drop first',
+		stackSub: 'later variables drop first',
 		childKicker: 'child thread',
 		childSub: 'a separate call stack',
 		heapKicker: 'heap',
@@ -89,7 +89,7 @@ const copy = {
 			'Only local_data is on the stack.',
 			'The child borrows local_data. guard is still on the stack.',
 			'guard moves into the cycle. a and b remain, so strong is 2.',
-			'a and b leave. strong stays at 1. The Drop of guard does not run.',
+			'a and b leave. strong stays at 1. guard\'s Drop does not run.',
 			'local_data is freed. The child is still running, and the borrow dangles.',
 		],
 		stepper: 'The cycle keeps JoinGuard',

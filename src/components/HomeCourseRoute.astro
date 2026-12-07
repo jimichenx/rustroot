@@ -8,107 +8,103 @@ interface Props {
 }
 
 const { locale = 'zh' } = Astro.props;
-const course = loadCourse(locale === 'en' ? 'en' : 'zh-cn');
-const chineseParts = [
-	{
-		title: '内存与所有权',
-		description: '放下 GC 语言的隐式假设，从栈帧与堆内存的释放责任出发，打通所有权、移动、借用与变量绑定。',
-		slug: 'memory',
-	},
-	{
-		title: '类型与数据',
-		description: '建立「类型 = 表示 + 约束」视角，掌握切片胖指针、容器与代数数据类型，告别空指针与隐式异常。',
-		slug: 'types',
-	},
-	{
-		title: '泛型、Trait 与函数式组合',
-		description: '跳出类继承思维，厘清泛型单态化与 dyn Trait 动态分发的取舍边界，串联迭代器与闭包。',
-		slug: 'abstraction',
-	},
-	{
-		title: '智能指针、借用与生命周期边界',
-		description: '拆解引用、智能指针与裸指针的分工，掌握 Box、Deref 与 Drop 机制，看懂跨边界的生命周期约束。',
-		slug: 'pointers',
-	},
-	{
-		title: '共享、并发与异步',
-		description: '跨越单一所有权与单线程边界，贯通 Rc / RefCell、多线程 Arc / Mutex、Send / Sync 与 async / Pin 状态机。',
-		slug: 'concurrency',
-	},
-	{
-		title: '工程架构与系统边界',
-		description: '落地多包封装、类型驱动设计、编译期宏与生产级服务基建，探明 unsafe 安全抽象与 FFI 通信边界。',
-		slug: 'architecture',
-	},
-];
-const englishParts = [
-	{
-		title: 'Memory and ownership',
-		description:
-			'Set aside garbage-collected assumptions and derive ownership, moves, borrowing, and variable bindings from stack frames and heap cleanup responsibility.',
-		slug: 'memory',
-	},
-	{
-		title: 'Types and data',
-		description:
-			'View every type as physical representation plus compile-time constraints; unpack slice fat pointers, collections, structs, and algebraic data types without null pointers or implicit exceptions.',
-		slug: 'types',
-	},
-	{
-		title: 'Generics, traits, and functional composition',
-		description:
-			'Move beyond class inheritance; separate compile-time monomorphization from dyn Trait dynamic dispatch, and connect iterators with closures.',
-		slug: 'abstraction',
-	},
-	{
-		title: 'Smart pointers, borrowing, and lifetime boundaries',
-		description:
-			'Map out references, smart pointers, and raw pointers; master Box, Deref, and Drop, and read lifetime constraints across function and struct boundaries.',
-		slug: 'pointers',
-	},
-	{
-		title: 'Sharing, concurrency, and async',
-		description:
-			'Cross single-owner and single-thread limits with Rc / RefCell, multithreaded Arc / Mutex, Send / Sync, and async / Pin state machines.',
-		slug: 'concurrency',
-	},
-	{
-		title: 'Engineering architecture and system boundaries',
-		description:
-			'Apply multi-crate encapsulation, type-driven API design, compile-time macros, and production service patterns down to sound unsafe abstractions and FFI.',
-		slug: 'architecture',
-	},
-];
-
+const isZh = locale === 'zh';
+const course = loadCourse(isZh ? 'zh-cn' : 'en');
+const zhCourse = isZh ? course : loadCourse('zh-cn');
 const showDrafts = draftsVisible();
 
-// 英文版保留原有章节卡片计算逻辑
-const enParts = englishParts.map((part, index) => {
-	const published = part.slug && course.parts.find((item) => item.folder === part.slug && (showDrafts || !item.draft));
-	const chapters = published
-		? published.chapters
-				.filter((chapter) => (showDrafts || !chapter.draft) && chapter.slug && chapter.label)
-				.map((chapter) => {
-					const lessons = chapter.lessons
-						.filter((lesson) => (showDrafts || !lesson.draft) && isPublished(lesson.slug))
-						.sort(compareLessons);
-					return { ...chapter, lessons, link: chapter.slug ? `/${chapter.slug}/` : undefined };
-				})
-				.filter((chapter) => chapter.lessons.length > 0 && chapter.link)
-		: [];
-	return { ...part, number: index + 1, chapters };
-});
+const partMeta = isZh
+	? [
+			{
+				title: '内存与所有权',
+				description: '放下 GC 语言的隐式假设，从栈帧与堆内存的释放责任出发，打通所有权、移动、借用与变量绑定。',
+				slug: 'memory',
+			},
+			{
+				title: '类型与数据',
+				description: '建立「类型 = 表示 + 约束」视角，掌握切片胖指针、容器与代数数据类型，告别空指针与隐式异常。',
+				slug: 'types',
+			},
+			{
+				title: '泛型、Trait 与函数式组合',
+				description: '跳出类继承思维，厘清泛型单态化与 dyn Trait 动态分发的取舍边界，串联迭代器与闭包。',
+				slug: 'abstraction',
+			},
+			{
+				title: '智能指针、借用与生命周期边界',
+				description: '拆解引用、智能指针与裸指针的分工，掌握 Box、Deref 与 Drop 机制，看懂跨边界的生命周期约束。',
+				slug: 'pointers',
+			},
+			{
+				title: '共享、并发与异步',
+				description: '跨越单一所有权与单线程边界，贯通 Rc / RefCell、多线程 Arc / Mutex、Send / Sync 与 async / Pin 状态机。',
+				slug: 'concurrency',
+			},
+			{
+				title: '工程架构与系统边界',
+				description: '落地多包封装、类型驱动设计、编译期宏与生产级服务基建，探明 unsafe 安全抽象与 FFI 通信边界。',
+				slug: 'architecture',
+			},
+		]
+	: [
+			{
+				title: 'Memory and ownership',
+				description:
+					'Set aside garbage-collected assumptions and derive ownership, moves, borrowing, and variable bindings from stack frames and heap cleanup responsibility.',
+				slug: 'memory',
+			},
+			{
+				title: 'Types and data',
+				description:
+					'View every type as physical representation plus compile-time constraints; unpack slice fat pointers, collections, structs, and algebraic data types without null pointers or implicit exceptions.',
+				slug: 'types',
+			},
+			{
+				title: 'Generics, traits, and functional composition',
+				description:
+					'Move beyond class inheritance; separate compile-time monomorphization from dyn Trait dynamic dispatch, and connect iterators with closures.',
+				slug: 'abstraction',
+			},
+			{
+				title: 'Smart pointers, borrowing, and lifetime boundaries',
+				description:
+					'Map out references, smart pointers, and raw pointers; master Box, Deref, and Drop, and read lifetime constraints across function and struct boundaries.',
+				slug: 'pointers',
+			},
+			{
+				title: 'Sharing, concurrency, and async',
+				description:
+					'Cross single-owner and single-thread limits with Rc / RefCell, multithreaded Arc / Mutex, Send / Sync, and async / Pin state machines.',
+				slug: 'concurrency',
+			},
+			{
+				title: 'Engineering architecture and system boundaries',
+				description:
+					'Apply multi-crate encapsulation, type-driven API design, compile-time macros, and production service patterns down to sound unsafe abstractions and FFI.',
+				slug: 'architecture',
+			},
+		];
 
-// 中文版按真实非草稿状态拆分「当前已开放（展开至章）」与「后续连载蓝图（仅展示规模，不暴露细目录）」
-const zhParts = chineseParts.map((part, index) => {
+const parts = partMeta.map((part, index) => {
 	const partNode = course.parts.find((item) => item.folder === part.slug);
-	const totalChapterCount = partNode?.chapters.length ?? 0;
+	const zhPartNode = zhCourse.parts.find((item) => item.folder === part.slug);
+	const totalChapterCount = partNode?.chapters.length || zhPartNode?.chapters.length || 0;
 	const liveChapters =
-		partNode && !partNode.draft
+		partNode && (isZh ? !partNode.draft : showDrafts || !partNode.draft)
 			? partNode.chapters
-					.filter((chapter) => !chapter.draft && chapter.hasIndex && chapter.slug && chapter.label)
+					.filter(
+						(chapter) =>
+							(isZh ? !chapter.draft : showDrafts || !chapter.draft) &&
+							chapter.hasIndex &&
+							chapter.slug &&
+							chapter.label,
+					)
 					.map((chapter) => {
-						const lessons = chapter.lessons.filter((lesson) => !lesson.draft).sort(compareLessons);
+						const lessons = chapter.lessons
+							.filter((lesson) =>
+								isZh ? !lesson.draft : (showDrafts || !lesson.draft) && isPublished(lesson.slug),
+							)
+							.sort(compareLessons);
 						return {
 							num: chapter.num,
 							label: chapter.label!,
@@ -119,7 +115,9 @@ const zhParts = chineseParts.map((part, index) => {
 					.filter((chapter) => chapter.lessonCount > 0)
 			: [];
 	const liveLessonCount = liveChapters.reduce((sum, ch) => sum + ch.lessonCount, 0);
-	const isLive = Boolean(partNode?.hasIndex && !partNode.draft && liveChapters.length > 0);
+	const isLive = Boolean(
+		partNode?.hasIndex && (isZh ? !partNode.draft : showDrafts || !partNode.draft) && liveChapters.length > 0,
+	);
 	const previewHref = !isLive && showDrafts && partNode?.hasIndex ? `/${partNode.slug}/` : undefined;
 
 	return {
@@ -133,15 +131,19 @@ const zhParts = chineseParts.map((part, index) => {
 	};
 });
 
-const zhLiveParts = zhParts.filter((part) => part.isLive);
-const zhUpcomingParts = zhParts.filter((part) => !part.isLive);
+const liveParts = parts.filter((part) => part.isLive);
+const upcomingParts = parts.filter((part) => !part.isLive);
 
-const zhAppendixChapters =
-	locale === 'zh' && course.appendix?.hasIndex && !course.appendix.draft
+const appendixChapters =
+	course.appendix?.hasIndex && (isZh ? !course.appendix.draft : showDrafts || !course.appendix.draft)
 		? course.appendix.chapters
-				.filter((ch) => !ch.draft && ch.slug && ch.label)
+				.filter((ch) => (isZh ? !ch.draft : showDrafts || !ch.draft) && ch.slug && ch.label)
 				.map((ch) => {
-					const lessons = ch.lessons.filter((lesson) => !lesson.draft).sort(compareLessons);
+					const lessons = ch.lessons
+						.filter((lesson) =>
+							isZh ? !lesson.draft : (showDrafts || !lesson.draft) && isPublished(lesson.slug),
+						)
+						.sort(compareLessons);
 					const letter = String.fromCharCode(64 + ch.num);
 					return {
 						letter,
@@ -152,142 +154,147 @@ const zhAppendixChapters =
 				})
 				.filter((ch) => ch.lessonCount > 0)
 		: [];
-const hasZhAppendix = zhAppendixChapters.length > 0;
-const spanAppendixFull = hasZhAppendix && zhLiveParts.length % 2 === 0;
+const hasAppendix = appendixChapters.length > 0;
+const appendixHref = course.appendix?.slug ? `/${course.appendix.slug}/` : '/guide/appendix/';
+const spanAppendixFull = hasAppendix && liveParts.length % 2 === 0;
+
+const copy = isZh
+	? {
+			partStatus: (liveCount: number, totalCount: number, lessonCount: number) =>
+				liveCount < totalCount
+					? `连载中 · 已开放 ${liveCount} / ${totalCount} 章`
+					: `已开放 ${liveCount} 章 · ${lessonCount} 节`,
+			chapterNum: (num: number) => `第 ${num} 章`,
+			sectionMeta: (count: number) => `${count} 节 →`,
+			appendixBadge: '附录',
+			appendixTitle: '语法、跨语言对照与排障速查',
+			appendixStatus: '按需查阅',
+			appendixDesc:
+				'基础语法、Java / Go / C++ 跨语言视角对照、工具链与高频编译错误码独立成册，随时检索而不打断主线推导。',
+			appendixChapterNum: (letter: string) => `附录 ${letter}`,
+			upcomingTitle: '后续连载蓝图',
+			upcomingNote: '底稿已成形，按每周 1–2 章依次精修公开',
+			upcomingStatus: (totalCount: number) => (totalCount > 0 ? `规划 ${totalCount} 章` : '连载排期中'),
+		}
+	: {
+			partStatus: (liveCount: number, totalCount: number, lessonCount: number) =>
+				liveCount < totalCount
+					? `In progress · ${liveCount}/${totalCount} ch.`
+					: `${liveCount} ${liveCount === 1 ? 'chapter' : 'chapters'} · ${lessonCount} sections`,
+			chapterNum: (num: number) => `Ch. ${num}`,
+			sectionMeta: (count: number) => `${count} ${count === 1 ? 'section' : 'sections'} →`,
+			appendixBadge: 'Appendix',
+			appendixTitle: 'Syntax, comparisons, and troubleshooting',
+			appendixStatus: 'Reference',
+			appendixDesc:
+				'Basic syntax, deeper mechanisms, cross-language comparisons (Java, Go, Python, C++), and toolchain diagnostics—kept separate for quick lookup without interrupting the main track.',
+			appendixChapterNum: (letter: string) => `Appendix ${letter}`,
+			upcomingTitle: 'Upcoming parts',
+			upcomingNote: 'Drafted in Chinese; rewritten in English part by part',
+			upcomingStatus: (totalCount: number) =>
+				totalCount > 0 ? `Translation pending · ${totalCount} ch.` : 'Translation pending',
+		};
 ---
 
-{
-	locale === 'zh' ? (
-		<div class="rr-home-route-wrap not-content">
-			<div class="rr-route-live-grid">
-				{zhLiveParts.map((part) => {
-					const statusText =
-						part.liveChapters.length < part.totalChapterCount
-							? `连载中 · 已开放 ${part.liveChapters.length} / ${part.totalChapterCount} 章`
-							: `已开放 ${part.liveChapters.length} 章 · ${part.liveLessonCount} 节`;
-					return (
-						<article class="rr-route-live-card">
-							<div class="rr-route-card-top">
-								<div class="rr-home-route-head">
-									<span class="rr-home-route-number" aria-hidden="true">
-										{String(part.number).padStart(2, '0')}
-									</span>
-									<h3>
+<div class="rr-home-route-wrap not-content">
+	<div class="rr-route-live-grid">
+		{
+			liveParts.map((part) => (
+				<article class="rr-route-live-card">
+					<div class="rr-route-card-top">
+						<div class="rr-home-route-head">
+							<span class="rr-home-route-number" aria-hidden="true">
+								{String(part.number).padStart(2, '0')}
+							</span>
+							<h3>
+								<a class="rr-route-title-link" href={part.href}>
+									{part.title}
+								</a>
+							</h3>
+							<span class="rr-home-route-status is-available">
+								{copy.partStatus(part.liveChapters.length, part.totalChapterCount, part.liveLessonCount)}
+							</span>
+						</div>
+						<p class="rr-home-route-desc">{part.description}</p>
+					</div>
+					<ul class="rr-route-chapter-list">
+						{part.liveChapters.map((chapter) => (
+							<li>
+								<a class="rr-route-chapter-link" href={chapter.href}>
+									<span class="rr-route-chapter-num">{copy.chapterNum(chapter.num)}</span>
+									<span class="rr-route-chapter-name">{chapter.label}</span>
+									<span class="rr-route-chapter-meta">{copy.sectionMeta(chapter.lessonCount)}</span>
+								</a>
+							</li>
+						))}
+					</ul>
+				</article>
+			))
+		}
+
+		{
+			hasAppendix && (
+				<article class:list={['rr-route-live-card rr-route-appendix-card', { 'is-full': spanAppendixFull }]}>
+					<div class="rr-route-card-top">
+						<div class="rr-home-route-head">
+							<span class="rr-home-route-number" aria-hidden="true">
+								{copy.appendixBadge}
+							</span>
+							<h3>
+								<a class="rr-route-title-link" href={appendixHref}>
+									{copy.appendixTitle}
+								</a>
+							</h3>
+							<span class="rr-home-route-status is-available">{copy.appendixStatus}</span>
+						</div>
+						<p class="rr-home-route-desc">{copy.appendixDesc}</p>
+					</div>
+					<ul class="rr-route-chapter-list">
+						{appendixChapters.map((ch) => (
+							<li>
+								<a class="rr-route-chapter-link" href={ch.href}>
+									<span class="rr-route-chapter-num">{copy.appendixChapterNum(ch.letter)}</span>
+									<span class="rr-route-chapter-name">{ch.label}</span>
+									<span class="rr-route-chapter-meta">{copy.sectionMeta(ch.lessonCount)}</span>
+								</a>
+							</li>
+						))}
+					</ul>
+				</article>
+			)
+		}
+	</div>
+
+	{
+		upcomingParts.length > 0 && (
+			<div class="rr-route-upcoming-block">
+				<div class="rr-route-upcoming-header">
+					<span class="rr-route-upcoming-title">{copy.upcomingTitle}</span>
+					<span class="rr-route-upcoming-note">{copy.upcomingNote}</span>
+				</div>
+				<ol class="rr-home-route-compact">
+					{upcomingParts.map((part) => (
+						<li class="rr-home-route-item is-upcoming">
+							<div class="rr-home-route-head">
+								<span class="rr-home-route-number" aria-hidden="true">
+									{String(part.number).padStart(2, '0')}
+								</span>
+								<h3>
+									{part.href ? (
 										<a class="rr-route-title-link" href={part.href}>
 											{part.title}
 										</a>
-									</h3>
-									<span class="rr-home-route-status is-available">{statusText}</span>
-								</div>
-								<p class="rr-home-route-desc">{part.description}</p>
-							</div>
-							<ul class="rr-route-chapter-list">
-								{part.liveChapters.map((chapter) => (
-									<li>
-										<a class="rr-route-chapter-link" href={chapter.href}>
-											<span class="rr-route-chapter-num">第 {chapter.num} 章</span>
-											<span class="rr-route-chapter-name">{chapter.label}</span>
-											<span class="rr-route-chapter-meta">{chapter.lessonCount} 节 →</span>
-										</a>
-									</li>
-								))}
-							</ul>
-						</article>
-					);
-				})}
-
-				{hasZhAppendix && (
-					<article class:list={['rr-route-live-card rr-route-appendix-card', { 'is-full': spanAppendixFull }]}>
-						<div class="rr-route-card-top">
-							<div class="rr-home-route-head">
-								<span class="rr-home-route-number" aria-hidden="true">
-									附录
-								</span>
-								<h3>
-									<a class="rr-route-title-link" href="/guide/appendix/">
-										语法、跨语言对照与排障速查
-									</a>
+									) : (
+										part.title
+									)}
 								</h3>
-								<span class="rr-home-route-status is-available">按需查阅</span>
+								<span class="rr-home-route-status">{copy.upcomingStatus(part.totalChapterCount)}</span>
 							</div>
-							<p class="rr-home-route-desc">
-								基础语法、Java / Go / C++ 跨语言视角对照、工具链与高频编译错误码独立成册，随时检索而不打断主线推导。
-							</p>
-						</div>
-						<ul class="rr-route-chapter-list">
-							{zhAppendixChapters.map((ch) => (
-								<li>
-									<a class="rr-route-chapter-link" href={ch.href}>
-										<span class="rr-route-chapter-num">附录 {ch.letter}</span>
-										<span class="rr-route-chapter-name">{ch.label}</span>
-										<span class="rr-route-chapter-meta">{ch.lessonCount} 节 →</span>
-									</a>
-								</li>
-							))}
-						</ul>
-					</article>
-				)}
+							<p class="rr-home-route-desc">{part.description}</p>
+						</li>
+					))}
+				</ol>
 			</div>
-
-			{zhUpcomingParts.length > 0 && (
-				<div class="rr-route-upcoming-block">
-					<div class="rr-route-upcoming-header">
-						<span class="rr-route-upcoming-title">后续连载蓝图</span>
-						<span class="rr-route-upcoming-note">底稿已成形，按每周 1–2 章依次精修公开</span>
-					</div>
-					<ol class="rr-home-route-compact">
-						{zhUpcomingParts.map((part) => (
-							<li class="rr-home-route-item is-upcoming">
-								<div class="rr-home-route-head">
-									<span class="rr-home-route-number" aria-hidden="true">
-										{String(part.number).padStart(2, '0')}
-									</span>
-									<h3>
-										{part.href ? (
-											<a class="rr-route-title-link" href={part.href}>
-												{part.title}
-											</a>
-										) : (
-											part.title
-										)}
-									</h3>
-									<span class="rr-home-route-status">
-										{part.totalChapterCount > 0 ? `规划 ${part.totalChapterCount} 章` : '连载排期中'}
-									</span>
-								</div>
-								<p class="rr-home-route-desc">{part.description}</p>
-							</li>
-						))}
-					</ol>
-				</div>
-			)}
-		</div>
-	) : (
-		<div class="rr-home-route">
-			{enParts.map((part) => (
-				<article class:list={['rr-home-part', { 'rr-home-part-planned': part.chapters.length === 0 }]}>
-					<div class="rr-home-part-meta">
-						<span>{`Part ${part.number}`}</span>
-						<span>
-							{part.chapters.length > 0 ? 'Available' : part.slug ? 'Translation pending' : 'Planned'}
-						</span>
-					</div>
-					<h3>{part.title}</h3>
-					<p>{part.description}</p>
-					{part.chapters.length > 0 && (
-						<ul class="rr-home-chapters">
-							{part.chapters.map((chapter) => (
-								<li>
-									<a href={chapter.link}>{`Chapter ${chapter.num} · ${chapter.label}`}</a>
-									<span>
-										{`${chapter.lessons.length} ${chapter.lessons.length === 1 ? 'section' : 'sections'} available`}
-									</span>
-								</li>
-							))}
-						</ul>
-					)}
-				</article>
-			))}
-		</div>
-	)
-}
+		)
+	}
+</div>

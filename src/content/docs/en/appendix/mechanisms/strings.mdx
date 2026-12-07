@@ -1,0 +1,115 @@
+---
+title: String conversions, concatenation, and common operations
+description: "Compare the three conversions between &str and String, see how + reuses the left operand's heap buffer in place, and learn why String methods live on str via Deref."
+sidebar:
+  label: String conversions and operations
+  order: 2
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import stringConcat from '../../../../../../examples/types/slices/src/bin/string-concat.rs?raw';
+
+> **Related main track**: This reference pairs with [Strings: `str`, `&str`, and `String`](/guide/types/strings/). Consult this page when writing or reviewing string conversions, concatenation, and everyday string APIs.
+
+The main track establishes `&str` (a 16-byte borrowed fat pointer) and `String` (a 24-byte heap owner) as two distinct types. Below are the mechanics behind the three operations you hit most often in practice: two-way conversion, concatenation, and method lookup.
+
+## Converting between `&str` and `String`
+
+Moving between these two types carries **opposite runtime costs depending on direction**.
+
+### From `&str` to `String`: heap allocation and byte copy
+
+When you hold only a borrowed slice `&str` (a string literal `"hello"` or a function parameter) and need to own or mutate it, Rust must allocate a new heap buffer and copy the bytes over.
+
+Three forms appear routinely in codebases (and AI-generated code). They compile to identical machine code, differing only in trait origin and intent:
+
+| Form | Underlying trait | Idiomatic role |
+| --- | --- | --- |
+| **`String::from("hello")`** | `From<&str>` | **Default explicit constructor**: makes constructing a new `String` from a literal or slice unmistakable. |
+| **`"hello".to_owned()`** | `ToOwned` | **Explicit borrow-to-owner copy**: highlights converting a borrowed slice `&str` to its owned counterpart `String` (much like `&[i32].to_owned()` yields `Vec<i32>`). |
+| **`"hello".to_string()`** | `Display` | Formats any `Display` value (such as `42.to_string()`). The standard library specializes `&str` to skip formatter overhead, matching the speed of the other two forms. |
+
+**Code-review note**:
+- Because all three compile to the same cost, avoid churning PRs solely to swap `.to_string()` for `.to_owned()`.
+- Watch instead for **unnecessary allocations**: if a callee only reads text (accepting `&str`), passing `s.to_owned()` or `s.clone()` wastes a heap allocation and copy for nothing.
+
+### From `String` to `&str`: zero-cost fat pointer extraction
+
+Going the other way allocates zero bytes:
+
+- **Pass `&s` directly**: thanks to Deref coercion, passing `&String` where `&str` is expected reads `ptr` and `len` from `String`'s three-word control header and builds a 16-byte `&str` fat pointer on the stack automatically.
+- **Write `s.as_str()` (or `&s[..]`) when inference needs a concrete type**: inside generic calls or closures where the compiler cannot infer `&str`, `.as_str()` extracts the fat pointer explicitly—copying two machine words on the stack with **zero heap allocation and zero byte copying**.
+
+## Appending and concatenating: why `s1 + &s2` consumes `s1`
+
+Rust offers three primary ways to assemble strings dynamically: `push_str`, `+`, and `format!`. Ownership and buffer reuse explain why each takes the arguments it does.
+
+Verify the behavior in runnable code:
+
+<small class="code-source">Source: <code>examples/types/slices/src/bin/string-concat.rs</code></small>
+<Code code={stringConcat} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+mutated: hello world!
+formatted: Rust-Root (s1 is still valid: Rust)
+combined: Rust Root (s2 is still valid: Root)
+```
+
+Uncommenting the final line (`// println!("s1 after +: {s1}");`) triggers **`error[E0382]` (use of moved value)**:
+
+<small class="code-source">Compiler diagnostic (after uncommenting line 17 in string-concat.rs)</small>
+```text
+error[E0382]: borrow of moved value: `s1`
+  --> types/slices/src/bin/string-concat.rs:17:28
+   |
+ 8 |     let s1 = String::from("Rust");
+   |         -- move occurs because `s1` has type `String`, which does not implement the `Copy` trait
+...
+14 |     let combined = s1 + " " + &s2;
+   |                    -------- `s1` moved due to usage in operator
+...
+17 |     println!("s1 after +: {s1}");
+   |                            ^^ value borrowed here after move
+```
+
+### Appending in place: `push_str(&str)` and `push(char)`
+
+Given a mutable `let mut message`, call `message.push_str(" world")` to append a slice or `message.push('!')` to append a single `char`.
+
+Notice the signature `pub fn push_str(&mut self, string: &str)`: taking `&str` lets `push_str` copy bytes from the right-hand slice onto the end of `message`'s heap buffer without taking ownership of the source.
+
+### How `+` works under the hood: reusing the left operand's buffer
+
+At first glance, `let combined = s1 + &s2;` feels asymmetric: why must `s1` be an owned `String` (invalidated afterward) while `&s2` must be a borrowed `&str` (still usable afterward)?
+
+The standard library's `Add` implementation for `String` explains everything in three lines:
+
+<small class="code-source">Standard-library signature: <code>Add</code> implementation for <code>String</code></small>
+```rust
+fn add(mut self, other: &str) -> String {
+    self.push_str(other);
+    self
+}
+```
+
+1. **Why `s1` becomes invalid**: the first parameter is `mut self` by value, so `+` moves ownership of `s1` and its existing heap allocation into `add`.
+2. **Why `+` moves `s1` in the first place**: to **reuse the heap buffer in place**. If `s1 + s2` allocated a brand-new third buffer and copied both sides on every addition, chaining `s1 + " " + &s2` would churn through temporary heap allocations. Moving `s1` lets `add` append `other` straight onto `s1`'s buffer—reusing existing capacity without reallocating whenever `cap` permits—and hand the resulting `String` to `combined`.
+3. **Why the right side takes `&s2`**: `other` has type `&str`, so passing `&s2` (`&String`) converts automatically via Deref coercion.
+
+### Keeping both originals intact with `format!`
+
+When you need to keep both `s1` and `s2` alive afterward—or interpolate multiple values into a template—use **`format!("{s1}-{s2}")`**. `format!` borrows every argument read-only and writes the result into a freshly allocated `String`, leaving all inputs untouched.
+
+## Reading the docs: why `String` methods live on `str`
+
+Open the standard-library documentation for `String` and you will find none of the methods you call every day—`.trim()`, `.split()`, `.contains()`, `.starts_with()`, `.lines()`, `.replace()`—under `impl String`.
+
+All of them live on **`str`** (listed on `String`'s doc page under *Methods from `Deref<Target = str>`*).
+
+When you write `my_string.trim()`, Rust's method lookup applies autoderef, borrows `my_string` as `&str`, and dispatches straight to `str`'s read-only method.
+
+One split tells you immediately where to look in the docs:
+
+- **Read-only inspection, slicing, and creating transformed copies** (searching, prefix/suffix checks, trimming whitespace, splitting, case conversion into a new `String`) **all live on `str`**.
+- **In-place buffer mutation and capacity management** (`push_str`, `insert`, `clear`, `reserve`, `shrink_to_fit`) **live on `String`**.

@@ -1,0 +1,167 @@
+---
+title: How to print variables
+description: Print variables and debug output with println!, and control precision, width, alignment, and number bases.
+sidebar:
+  label: Formatting and printing
+  order: 7
+---
+
+import { Code } from '@astrojs/starlight/components';
+import printingValues from '../../../../../../examples/appendix/basic-syntax/src/bin/printing-values.rs?raw';
+import printingDebug from '../../../../../../examples/appendix/basic-syntax/src/bin/printing-debug.rs?raw';
+import printingFormats from '../../../../../../examples/appendix/basic-syntax/src/bin/printing-formats.rs?raw';
+import printingArguments from '../../../../../../examples/appendix/basic-syntax/src/bin/printing-arguments.rs?raw';
+import printingOptions from '../../../../../../examples/appendix/basic-syntax/src/bin/printing-options.rs?raw';
+import printingTypes from '../../../../../../examples/appendix/basic-syntax/src/bin/printing-types.rs?raw';
+
+Experiments throughout this guide print variable values to the terminal. Rust prints a line with `println!`; the trailing `!` marks a macro invocation rather than an ordinary function call.
+
+## Printing variables
+
+Run the program below and inspect each line of output:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/printing-values.rs</code></small>
+<Code code={printingValues} lang="rust" />
+
+Program output:
+
+```text
+Hello
+Hello, Rust
+Rust: 3
+Rust: 3
+{Rust}
+```
+
+The double-quoted argument is a format string. `{}` acts as a placeholder filled sequentially by the trailing arguments, while `{name}` and `{count}` interpolate matching variable names directly. `println!` appends a newline after each call.
+
+Escape literal braces by doubling them as `{{` and `}}`. Mismatches between placeholders and arguments are caught at compile time.
+
+Printing a variable never moves its ownership: formatting borrows the value, so both `name` and `count` remain valid afterward.
+
+## Printing arrays and structs
+
+`{}` formats values intended for end users, such as numbers and strings. Arrays and most custom structs cannot be printed with `{}`; inspect them with `{:?}` instead:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/printing-debug.rs</code></small>
+<Code code={printingDebug} lang="rust" />
+
+Program output:
+
+```text
+[1, 2, 3]
+Point {
+    x: 4,
+    y: 5,
+}
+(4, 5)
+```
+
+`{values:?}` formats the array using debug formatting; `{point:#?}` uses indented multiline debug formatting for nested structures. Adding `#[derive(Debug)]` tells the compiler to generate that formatting implementation for `Point`. Accessing `point.x` and `point.y` on the final line confirms that `point` stays usable after printing.
+
+The two placeholders enforce distinct trait requirements: `{}` requires `Display`, while `{:?}` requires `Debug`. Not every type implements both. When the compiler reports a missing `Debug` implementation on your own type, add `#[derive(Debug)]` provided all its fields already implement `Debug`.
+
+The `?` inside `{:?}` is part of the format specifier—not the postfix `?` error-propagation operator.
+
+## Controlling format output
+
+Adding a colon inside `{}` lets you specify precision, width, alignment, and number base:
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/printing-formats.rs</code></small>
+<Code code={printingFormats} lang="rust" />
+
+Program output:
+
+```text
+12.35
+|   42|
+|00042|
+101010 0x2a
+```
+
+- `{price:.2}` rounds to two decimal places.
+- `{count:>5}` sets a minimum width of 5, right-aligned (vertical bars mark the field edges).
+- `{count:05}` pads to width 5 with leading zeros.
+- `{count:b}` prints binary; `{count:#x}` prints lowercase hexadecimal with a `0x` prefix.
+
+Width specifies a *minimum* width and never truncates longer output. Specifiers must also match traits supported by the value—if an array rejects `{}`, switch to `{:?}`.
+
+## Format specifier reference
+
+Every placeholder follows the grammar `{argument:format}`. Both `argument` and `format` are optional, though the colon is required whenever `format` is present. The tables below use `format!`, which shares `println!`'s exact syntax and returns a `String` without printing a newline. Spaces in output previews are shown with `·`.
+
+### Selecting arguments
+
+| Syntax | Purpose | Example | Result |
+| --- | --- | --- | --- |
+| `{}` | Next positional argument | `format!("{} {}", "a", "b")` | `a b` |
+| `{0}`, `{1}` | Zero-based positional index (reusable) | `format!("{1} {0} {1}", "a", "b")` | `b a b` |
+| `{name}` | Variable in scope or named argument | `format!("{name} {n}", n = 3)` with `name = "Rust"` | `Rust 3` |
+| `{{`, `}}` | Literal braces | `format!("{{{}}}", 42)` | `{42}` |
+
+Positional arguments must precede named arguments, and every explicit argument must be consumed. Using `{0}` does not advance the automatic `{}` counter: `format!("{0} {}", "a", "b")` selects argument `0` twice and triggers a compile error because `"b"` goes unused. Removing `"b"` produces `a a`.
+
+The format string itself must be a string literal so the compiler can verify placeholders, argument counts, and trait bounds statically.
+
+### Choosing a formatting trait
+
+| Specifier | Purpose | Example | Result |
+| --- | --- | --- | --- |
+| `{}` | `Display` (user-facing output) | `format!("{}", 42)` | `42` |
+| `{:?}` | `Debug` (developer inspection) | `format!("{:?}", [1, 2])` | `[1, 2]` |
+| `{:#?}` | Pretty multiline `Debug` | `format!("{:#?}", [1, 2])` | Multiline array |
+| `{:x?}`, `{:X?}` | `Debug` with lower/uppercase hex integers | `format!("{:x?}", [15, 26])` | `[f, 1a]` |
+| `{:b}` | `Binary` | `format!("{:b}", 42)` | `101010` |
+| `{:o}` | `Octal` | `format!("{:o}", 42)` | `52` |
+| `{:x}`, `{:X}` | Lower/uppercase `LowerHex` / `UpperHex` | `format!("{:x} {:X}", 255, 255)` | `ff FF` |
+| `{:e}`, `{:E}` | Scientific notation (`LowerExp` / `UpperExp`) | `format!("{:e}", 12.5)` | `1.25e1` |
+| `{:p}` | `Pointer` address of a reference or pointer | `format!("{:p}", &value)` | Address varies per run |
+
+Each specifier requires its corresponding trait—`{:b}`, for instance, requires `Binary`, not merely valid syntax.
+
+### Width, alignment, and precision
+
+| Syntax | Purpose | Example | Result |
+| --- | --- | --- | --- |
+| `{:5}` | Minimum width 5 | `format!("{:5}", 42)` | `···42` |
+| `{:<5}` | Left-align | `format!("{:<5}", "x")` | `x····` |
+| `{:>5}` | Right-align | `format!("{:>5}", "x")` | `····x` |
+| `{:^5}` | Center-align | `format!("{:^5}", "x")` | `··x··` |
+| `{:*<5}` | Fill with `*` and left-align | `format!("{:*<5}", "x")` | `x****` |
+| `{:+}` | Always include `+` sign on positive numbers | `format!("{:+}", 42)` | `+42` |
+| `{:05}` | Zero-pad to width 5 | `format!("{:05}", -42)` | `-0042` |
+| `{:#x}`, `{:#o}`, `{:#b}` | Alternate form with base prefix | `format!("{:#x}", 42)` | `0x2a` |
+| `{:.2}` | Two decimal places for floats | `format!("{:.2}", 1.234)` | `1.23` |
+| `{:.3}` | Truncate string to at most three chars | `format!("{:.3}", "Rust")` | `Rus` |
+
+Options combine freely: `format!("{:#06x}", 42)` yields `0x002a`. Zero padding inserts zeros after any sign or base prefix, and both sign and prefix count toward total width.
+
+Numbers default to right alignment, strings default to left alignment, and spaces are the default fill character. Precision is ignored on integers (use width with `0` for zero padding instead). Individual trait implementations do not support every option—in particular, `Debug` does not guarantee alignment support.
+
+### Dynamic width and precision
+
+Width and precision can also come from arguments or variables in scope (`width = 5` and `precision = 2`, both typed `usize`, in the table below):
+
+| Syntax | Purpose | Example | Result |
+| --- | --- | --- | --- |
+| `{:>width$}` | Width from named argument or variable | `format!("{:>width$}", "x")` | `····x` |
+| `{:>1$}` | Width from positional argument `1` | `format!("{:>1$}", "x", 5)` | `····x` |
+| `{:.precision$}` | Precision from named argument or variable | `format!("{:.precision$}", 1.234)` | `1.23` |
+| `{:.*}` | Precision from next positional argument | `format!("{:.*}", 2, 1.234)` | `1.23` |
+
+`$` references do not advance the automatic `{}` counter, whereas `.*` consumes one positional argument for precision. Combine both as `{value:>width$.precision$}`.
+
+All table cases and edge behaviors are verified in the runnable binaries below (`assert_eq!` checks equality and exits silently when every assertion passes):
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/printing-arguments.rs</code></small>
+<Code code={printingArguments} lang="rust" collapse={8} />
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/printing-options.rs</code></small>
+<Code code={printingOptions} lang="rust" collapse={8} />
+
+<small class="code-source">Source: <code>examples/appendix/basic-syntax/src/bin/printing-types.rs</code></small>
+<Code code={printingTypes} lang="rust" collapse={8} />
+
+For the complete grammar and trait definitions, see the [Rust standard library `std::fmt` documentation](https://doc.rust-lang.org/std/fmt/).
+
+**When reading a formatting call, check the placeholder first, then the value's type**: `{}` invokes `Display`, `{:?}` invokes `Debug`, and options after `:` control layout.
