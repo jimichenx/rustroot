@@ -1,0 +1,117 @@
+---
+title: "TryFrom, ToOwned, and Default: fallible conversions, slice upgrades, and cost prefixes"
+description: Master fallible narrowing with TryFrom, slice-to-owned heap promotion with ToOwned (distinguishing .to_owned() from .to_string()), explicit defaults with Default and mem::take, and cost-signaling method prefixes.
+share: "`TryFrom` validates fallible inputs and `ToOwned` promotes slices to heap owners; method prefixes signal allocation cost."
+sidebar:
+  label: TryFrom, ToOwned, and Default
+  order: 7
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import ConversionTraitsMapDiagram from '../../../../../../components/diagrams/ConversionTraitsMapDiagram.astro';
+import conventionTraits from '../../../../../../../examples/types/traits/src/bin/convention-traits.rs?raw';
+
+The previous two sections shared one assumption: valid source data is already in hand and the conversion **cannot fail**—either transferring ownership by value or lending a borrowed view with zero allocation.
+
+Real program boundaries confront three remaining cases: untrusted inputs can violate invariants and fail, a borrowed slice may need promoting into an independent heap owner, and wide configuration structs need explicit default values. The standard library rounds out those three gaps with **`TryFrom`**, **`ToOwned`**, and **`Default`**, encoding the allocation cost of the entire family directly into method prefixes.
+
+## Fallible conversions: `TryFrom<T>` and `TryInto<U>`
+
+[From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/) drew a hard boundary: never call `panic!` or `.unwrap()` inside `From::from` on potentially invalid input. Whenever the source type's range is wider than the target type's valid domain—such as narrowing a raw `u32` into a non-zero `Port` restricted to `1..=65535`—use the fallible traits in `core::convert`:
+
+```rust
+pub trait TryFrom<T>: Sized {
+    type Error;
+    fn try_from(value: T) -> Result<Self, Self::Error>;
+}
+
+pub trait TryInto<U>: Sized {
+    type Error;
+    fn try_into(self) -> Result<U, Self::Error>;
+}
+```
+
+Three design details connect directly back to earlier sections:
+
+1. **Supertrait `: Sized`**: `try_from` returns `Result<Self, Self::Error>`, placing `Self` inside the `Ok(Self)` variant. Because an enum must have a fixed compile-time stack size, `TryFrom` requires `Self: Sized`.
+2. **Associated `type Error;`**: per [Generic traits and associated types](/guide/abstraction/associated-types/), each `(Self, T)` pair maps to one failure type. Placing `Error` inside the trait avoids polluting generic parameter lists and lets `?` propagate errors cleanly.
+3. **Two built-in blankets**: `TryFrom` grants `TryInto` automatically via a blanket impl (so **always implement `TryFrom`, never `TryInto` directly**), and a second blanket implements `TryFrom` for every infallible `From` using the uninhabited zero-variant enum `Infallible` as `type Error`, letting generic `TryFrom` consumers accept infallible sources seamlessly.
+
+Domain boundaries routinely pair `TryFrom` on entry with `From` on exit (**strict on input, lossless on output**): untrusted integers enter `Port` through `Port::try_from(raw)?`, while extracting the verified `u16` back out uses lossless `u16::from(port)`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/convention-traits.rs</code> (excerpt)</small>
+<Code code={conventionTraits} lang="rust" anchor="port_try_from" />
+
+## Promoting slices: why `"hello".clone()` stays `&str` and needs `ToOwned`
+
+Given a slice `s: &str`, newcomers wanting an independent heap `String` often write `let copy = s.clone();`. That compiles—yet `copy` has type `&str`, not `String`, because `&T` itself implements `Copy` and `Clone`, so `.clone()` copies only the 16-byte fat pointer on the stack.
+
+`Clone`'s signature explains why: `pub trait Clone: Sized { fn clone(&self) -> Self; }`. Both `: Sized` and `-> Self` require the cloned output to share the exact same sized concrete type as the borrowed target.
+
+Dynamically sized `str` and `[T]` cannot be returned by value; their owned heap counterparts are distinct structs, **`String`** and **`Vec<T>`**. Inside a `trait` definition, `Self` is *not* implicitly `Sized`, so `alloc::borrow::ToOwned` drops the `Sized` bound and pairs each borrowed type with an associated `Owned` type:
+
+```rust
+pub trait ToOwned {
+    type Owned: Borrow<Self>;
+    fn to_owned(&self) -> Self::Owned;
+}
+```
+
+Bounding `type Owned: Borrow<Self>` establishes a two-way relationship in Rust's type system—an owned result `Owned` must always be borrowable back as `Self` under `Borrow`'s equivalence rules. `str` sets `type Owned = String`, `[T]` sets `type Owned = Vec<T>`, and every `T: Clone` receives `ToOwned<Owned = T>` via a blanket impl (the foundation for [Clone-on-write with `Cow<'a, B>`](/guide/architecture/cow-clone-on-write/)).
+
+Keep `.to_owned()`, `String::from(s)`, and `.to_string()` distinct in code reviews. The first two perform the same heap allocation and byte copy: `.to_owned()` comes from `ToOwned` (alongside `slice.to_vec()`) and signals "promote a borrowed slice into an owned buffer," whereas `String::from(s)` invokes `From` explicitly by target type. `.to_string()`, by contrast, comes from the formatting blanket over `Display`; even though `str` specializes it to copy bytes directly, `.to_owned()` or `String::from` states ownership promotion far more directly.
+
+## Explicit defaults: `Default`, struct updates, and `mem::take`
+
+Rust performs no implicit zero-initialization; every struct field must be initialized explicitly. `core::default::Default` standardizes zero-argument defaults:
+
+```rust
+pub trait Default {
+    fn default() -> Self;
+}
+```
+
+Implementing `Default` enables three everyday patterns:
+
+1. **Struct update syntax**: specifying only overridden fields plus `..Default::default()` constructs large configuration structs concisely.
+2. **`Option<T>::unwrap_or_default()`**: falls back to `T::default()` whenever an optional value is `None`.
+3. **Zero-allocation extraction with `std::mem::take(&mut target)`**: `Option::take` in [Eliminating null: `Option<T>` and niche optimization](/guide/types/option-and-null/) works for any `T` by wrapping it in `Option`. When a mutable reference points to a `String` or `Vec<T>` that implements `Default`, `mem::take` swaps `Default::default()` into the slot and moves the existing buffer out—and since an empty `String` or `Vec` has capacity `0`, it performs zero heap allocations.
+
+The excerpt below implements a valid default port `8080` manually, combines `.to_owned()` with `..Default::default()` in `ServerConfig`, and extracts a buffer via `mem::take`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/convention-traits.rs</code> (excerpt)</small>
+<Code code={conventionTraits} lang="rust" anchor="owned_and_default" />
+
+<Aside type="caution" title="Do not let #[derive(Default)] bypass TryFrom invariants">
+`u16::default()` is `0`. Slapping `#[derive(Default)]` onto `struct Port(u16)` whose valid range is `1..=65535` generates `Port(0)`, letting callers bypass `TryFrom` validation silently. For types carrying domain invariants, implement `Default` manually with a valid value (such as `Port(8080)`) or omit `Default` altogether.
+</Aside>
+
+## Cost prefixes: `as_`, `to_`, and `into_`
+
+Bringing together all three sections of library interop traits, the Rust [API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html) (summarized in [Naming conventions and idioms](/guide/appendix/basics/conventions/)) encode ownership flow and heap cost directly into method prefixes:
+
+<ConversionTraitsMapDiagram />
+
+| Direction | Representative traits | Prefix | Receiver | Allocation cost and source state | Standard-library examples |
+| --- | --- | --- | --- | --- | --- |
+| **Borrow a view** | `AsRef` / `Borrow` | **`as_...`** | `&self` | **Zero heap allocation**; returns reference or fat pointer; source stays valid | `s.as_str()`, `s.as_bytes()`, `v.as_slice()` |
+| **Allocate from borrow** | `ToOwned` / `Clone` | **`to_...`** | `&self` | **Allocates and copies**; creates new heap buffer; source stays valid | `s.to_owned()`, `s.to_lowercase()`, `slice.to_vec()` |
+| **Consume and convert** | `From` / `Into` | **`into_...`** | `self` | **Moves source**; often transfers existing heap buffer with zero copy | `s.into_bytes()` (moves 24B header into `Vec<u8>`) |
+| **Fallible conversion** | `TryFrom` / `TryInto` | **`try_...`** | `self` or value | Validates input and returns `Result` | `Port::try_from(n)` |
+
+<span class="rr-keypoint">When auditing hot loops, inspect `.to_vec()`, `.to_owned()`, and `.clone()` calls first: switch read-only consumers to `as_bytes()`, and switch dead source values to `into_bytes()` or `mem::take` to reuse existing allocations.</span>
+
+Run the full program to verify all four conversion patterns in action:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/convention-traits.rs</code></small>
+<Code code={conventionTraits} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+try_from: ok=Ok(Port(9000)), err=Err(InvalidPort)
+cfg = 0.0.0.0:8080, max_conns=1024, fallback=8080
+as_bytes len = 4
+into_bytes = [80, 73, 78, 71], after take len = 0
+```
+
+Now that any module can implement traits retroactively and the standard library relies heavily on blanket implementations, one global problem remains: when thousands of independent crates compile separately and link into one binary, how does `rustc` guarantee that two crates never emit conflicting trait implementations? The next section unpacks the orphan rule and coherence.

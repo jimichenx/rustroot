@@ -1,0 +1,153 @@
+---
+title: "Traits and generic bounds: two-way checking and retroactive extension"
+description: Introduce traits to unlock operations inside generic functions, separate traits from interface types, master two-way signature checking, supertraits, and marker traits, and implement local traits for external types.
+share: "A trait is not a type—it filters types by shared behavior. `<T: Trait>` locks body access and gates call sites."
+sidebar:
+  label: Traits and generic bounds
+  order: 2
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import TraitTwoWayCheckDiagram from '../../../../../../components/diagrams/TraitTwoWayCheckDiagram.astro';
+import traitNotType from '../../../../../../../examples/types/traits/src/bin/trait-not-type.rs?raw';
+import twoWayContract from '../../../../../../../examples/types/traits/src/bin/two-way-contract.rs?raw';
+import retroactive from '../../../../../../../examples/types/traits/src/bin/retroactive.rs?raw';
+
+At the end of the previous section, an unconstrained `<T>` confined generic functions to moving, borrowing, and dropping values. Because `rustc` checks a generic body against its signature alone prior to monomorphization, `fn add_values<T>(a: T, b: T)` failed with `E0369` on `a + b`.
+
+To write generic code that formats summaries, compares keys, or runs arithmetic, the signature needs another piece of information: something that does not lock down byte width, yet specifies **which operations any concrete type filling `T` must support**. In Rust, that shared behavioral specification is a **trait**.
+
+The `+` operator maps to the standard library's `Add` trait, which involves an output type that varies with the operands and waits until the next section. This section starts with a custom trait to pin down why traits behave differently from Java or Go interfaces and how `<T: Trait>` opens up generic function bodies.
+
+## Defining and implementing a trait
+
+In [Method receivers and autoderef](/guide/types/methods/), inherent blocks such as `impl Article { ... }` attach methods to one concrete type at a time. Suppose a program has two structs with completely different layouts: `Article` (two `String`s, 48 bytes on a 64-bit stack) and `Metric` (scalar fields, 16 bytes on the stack).
+
+To give both types a shared ability to produce a text summary, declare a `trait` and attach implementations with `impl Trait for Type`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/trait-not-type.rs</code> (excerpt)</small>
+<Code code={traitNotType} lang="rust" anchor="define_and_impl" />
+
+Each half plays a distinct compile-time role:
+
+- **Declaring method signatures (`trait Summary`)**: inside the braces, `fn summarize(&self) -> String;` ends with a semicolon rather than a body, requiring every implementing type to supply that exact signature.
+- **Registering concrete implementations (`impl Summary for Type`)**: separate `impl` blocks supply the bodies for `Article` and `Metric`. Once `Summary` is in scope, values of either type can call `.summarize()` with dot syntax.
+
+## Why a trait is not an `interface`: a trait is not a type
+
+With `Summary` defined, turn back to the goal of writing a generic `notify` function that accepts any summarizable value.
+
+Tutorials often introduce traits as Rust's counterpart to `interface` in Java or Go. Reaching for that analogy, developers frequently write `Summary` directly in the parameter's type position after the colon:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/trait-not-type.rs</code> (excerpt)</small>
+<Code code={traitNotType} lang="rust" anchor="notify_bound" />
+
+Uncomment `fn bad_notify(item: Summary) {}`, and `rustc` rejects it immediately with `error[E0782]`:
+
+<small class="code-source">Compiler output (after uncommenting line 31 in trait-not-type.rs)</small>
+```text
+error[E0782]: expected a type, found a trait
+  --> types/traits/src/bin/trait-not-type.rs:31:21
+   |
+31 | fn bad_notify(item: Summary) {}
+   |                     ^^^^^^^
+   |
+help: use a new generic type parameter, constrained by `Summary`
+```
+
+That error message—`expected a type, found a trait`—draws the sharpest boundary between a Rust trait and an OOP interface:
+
+- In **Java**, objects reside on the heap and an `interface` **is itself a type**. A parameter `Summary item` occupies one fixed-width object reference on the stack and dispatches methods through the heap object header at runtime; in **Go**, an `interface` value is a fixed two-word struct.
+- In **Rust**, as seen in [The two sides of a type](/guide/types/representation-and-constraints/), every concrete type must fix a physical representation (size and alignment). `Article` takes 48 bytes and `Metric` takes 16 bytes, whereas `Summary` lists only method signatures and prescribes zero bytes of layout.
+
+<span class="rr-keypoint">A trait is not a concrete type—it is a behavioral requirement that filters which types qualify.</span>
+
+Because `Summary` is not a type, it cannot fill the slot after `:`. Under static dispatch, you use it to constrain a generic parameter: **`fn notify<T: Summary>(item: &T)`**. Here the actual parameter type is `&T` (which monomorphizes into `&Article` and `&Metric` at compile time), while `: Summary` acts as the admission constraint on `T`.
+
+When you genuinely need runtime type erasure like an `interface`, Rust makes the indirection explicit with a 16-byte fat pointer `&dyn Summary`—unpacked in [dyn Trait and vtables](/guide/abstraction/dyn-trait-and-vtable/).
+
+Running the full program verifies both monomorphized calls:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/trait-not-type.rs</code></small>
+<Code code={traitNotType} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+[notify] Rust Root by Ferris
+[notify] code #200 = 42
+```
+
+## Two-way independent checking of trait bounds
+
+`<T: Summary>` is a **trait bound**. Combine multiple bounds with `+`, or move long bounds into a trailing `where` clause to keep parameter lists readable:
+
+```rust
+fn notify_pair<T, U>(first: &T, second: &U)
+where
+    T: Summary + Clone,
+    U: Summary,
+{
+    println!("{} | {}", first.summarize(), second.summarize());
+}
+```
+
+Attaching `<T: Summary>` lifts the restriction from the previous section while preserving signature-only checking. `rustc` splits verification into two independent halves across the signature boundary:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/two-way-contract.rs</code> (excerpt)</small>
+<Code code={twoWayContract} lang="rust" anchor="two_way" />
+
+1. **Inside the function body (`E0609`)**: `notify` may call `item.summarize()`, yet it is strictly **limited to methods declared on `Summary`**. Even if every caller in the program passes a `Metric` (which has a `.value` field), uncommenting `println!("{}", item.value);` triggers `error[E0609]: no field value on type &T`.
+2. **At every call site (`E0277`)**: the compiler never inspects the body of `notify` to check a call; it checks only whether the argument's type implements `Summary`. Uncommenting `notify(&raw);` with `Unregistered` triggers `error[E0277]: the trait bound Unregistered: Summary is not satisfied`.
+
+<TraitTwoWayCheckDiagram />
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/two-way-contract.rs</code></small>
+<Code code={twoWayContract} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+code #200 = 12
+unregistered id = 1
+```
+
+<Aside type="tip" title="Signatures as strict permission boundaries">
+Two-way checking makes generic signatures reliable review boundaries, including when auditing AI-generated code. Seeing `fn process<T: Summary>(item: &T)` tells you at a glance—without reading the body—that `process` cannot touch any private fields or unlisted methods on `T`.
+</Aside>
+
+### Default methods, supertraits, and marker traits
+
+Two compact features extend trait definitions:
+
+- **Default methods**: a `trait` block may provide a default body (such as `fn headline(&self) -> String { format!("[Breaking] {}", self.summarize()) }`). Implementors get `.headline()` automatically by implementing `summarize`, or can override it.
+- **Supertraits**: writing `trait Printable: Summary` requires every type implementing `Printable` to implement `Summary` first, allowing `Printable` methods to call `self.summarize()`. Unlike class inheritance, this is an additive prerequisite on bounds, not a subtyping hierarchy.
+
+Viewed through this lens, `Copy`, `Clone`, and `Debug` from earlier chapters are not built-in compiler special cases—they are ordinary standard-library traits, and `#[derive(Debug, Clone, Copy)]` in [Structs](/guide/types/structs/) generates the corresponding `impl` blocks field by field. In the standard library, `Copy` is a single line:
+
+```rust
+pub trait Copy: Clone {}
+```
+
+That one-line definition illustrates two rules at once:
+
+- **Marker traits**: braces can be empty. A trait need not declare any methods to register a compile-time property, much like `Sized` from the previous section.
+- **Supertrait prerequisite**: `: Clone` requires `Clone` before `Copy`, which is why `#[derive(Copy)]` always appears paired with `Clone`.
+
+## Separating data from behavior: retroactive implementation
+
+A second major difference from `interface` lies in when and where implementations are written. In Java, a class must declare its `implements` list inside its own definition; you cannot make a compiled standard-library class like `String` implement a new interface you defined in another package.
+
+Rust decouples data definitions (`struct` and `enum`) from behavior (`impl Trait for Type`). Whenever a new trait `Shout` belongs to your current crate, you can implement it retroactively for the standard library's `String` (see [Object-oriented ergonomics without class](/guide/appendix/comparisons/oop/) for a broader comparison):
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/retroactive.rs</code></small>
+<Code code={retroactive} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+HELLO!
+```
+
+Retroactive implementation also explains **trait visibility in scope**. Because any module or crate can attach its own traits to `String` after the fact, making every implemented trait method active everywhere would cause name collisions across unrelated crates. Instead, <span class="rr-keypoint">a trait method is callable only where the trait itself is brought into scope</span> via `use`. Calling `.clone()` works without an explicit import only because `Clone` is included in the standard prelude. How Rust prevents two crates from writing conflicting implementations for the same type and trait is the subject of [The orphan rule and coherence](/guide/abstraction/orphan-rule-and-coherence/).
+
+Mainstream languages often build separate mechanisms for interfaces, operator overloading, function overloading, and type conversions. By combining zero-cost monomorphization with decoupled `impl Trait for Type` blocks, Rust funnels nearly all cross-type abstraction into traits—a convergence that lets the compiler kernel stay remarkably small.
+
+Still, `Summary` and `Shout` hardcoded `String` in their signatures. To support `+`, iterators, and conversions, a trait must express **varying types**—such as what type a value is added to and what type the operation produces. Why does the standard library put pending types in angle brackets sometimes (`trait From<T>`) and inside braces as `type Output;` other times? The next section answers that design split.

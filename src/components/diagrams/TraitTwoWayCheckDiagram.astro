@@ -50,11 +50,11 @@ const copy = {
 	},
 	en: {
 		caption:
-			'Before monomorphization, a Trait bound splits checking at the signature: call sites verify only that the argument implements Summary (E0277 if not), while the function body may use only methods declared on Summary (E0609 on direct field access).',
+			'Before monomorphization, a trait bound splits checking at the signature: call sites verify only that the argument implements Summary (E0277 if not), while the function body may use only methods declared on Summary (E0609 on direct field access).',
 		title: 'Trait bounds enforce two-way independent checking at the function signature',
-		desc: 'Three columns from left to right. The center panel is the signature boundary, checked before expansion, containing fn notify<T>(item: &T) where T: Summary, which locks body access and gates call arguments; notes below state callers ignore the body and the body ignores callers. The left panel shows call sites checking Trait impls only: notify(&m) with m: Metric passes via a solid arrow, while dashed notify(&raw) with raw: Unregistered fails with error[E0277]. The right panel shows the function body accessing Trait methods only: item.summarize() passes via a solid arrow, while dashed item.value fails with error[E0609] even if T is Metric.',
+		desc: 'Three columns from left to right. The center panel is the signature boundary, checked before expansion, containing fn notify<T>(item: &T) where T: Summary, which locks body access and gates call arguments; notes below state callers ignore the body and the body ignores callers. The left panel shows call sites checking trait impls only: notify(&m) with m: Metric passes via a solid arrow, while dashed notify(&raw) with raw: Unregistered fails with error[E0277]. The right panel shows the function body accessing trait methods only: item.summarize() passes via a solid arrow, while dashed item.value fails with error[E0609] even if T is Metric.',
 		leftTitle: 'Call sites',
-		leftSub: 'checks Trait impls only',
+		leftSub: 'checks trait impls only',
 		callOk: 'notify(&m)',
 		callOkMeta: 'm: Metric',
 		callOkRule: 'impl Summary · passes',
@@ -73,7 +73,7 @@ const copy = {
 		midFoot1: 'callers ignore the body',
 		midFoot2: 'body ignores callers',
 		rightTitle: 'Function body',
-		rightSub: 'Trait methods only',
+		rightSub: 'trait methods only',
 		bodyOk: 'item.summarize()',
 		bodyOkMeta: 'declared on Summary',
 		bodyOkRule: 'allowed',

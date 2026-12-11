@@ -46,9 +46,9 @@ const copy = {
 	},
 	en: {
 		caption:
-			'Standard conversion and view Traits split by ownership flow, allocation cost, and fallibility: as_ borrows a view with zero heap allocation, to_ allocates an owned copy, into_ moves ownership and reuses buffers, and try_ validates fallible inputs.',
-		title: 'Ownership flow and allocation cost across conversion and view Traits',
-		desc: 'Two stacked panels. The top panel shows the round-trip between borrowed views on the left (&str, &[u8], &Path; borrows data, no alloc, source stays valid) and owned values on the right (String, Vec<u8>, PathBuf; owns Drop, Sized, owns heap buffer). An upper arrow from right to left is labeled AsRef / AsMut / Borrow and as_(&self) zero-alloc view; a lower arrow from left to right is labeled ToOwned / Clone and to_(&self) allocates and copies. The bottom panel shows two by-value rows: first, source T (String) through From / Into · into_(self) to target U (Vec<u8>), infallible, moves T, reuses buffer; second, raw input (u32) through TryFrom / TryInto · try_ to Result<Port, Error>, fallible and returns Result.',
+			'Standard conversion and view traits split by ownership flow, allocation cost, and fallibility: as_ borrows a view with zero heap allocation, to_ allocates an owned copy, into_ moves ownership and reuses buffers, and try_ validates fallible inputs.',
+		title: 'Ownership flow and allocation cost across conversion and view traits',
+		desc: 'Two stacked panels. The top panel shows the round-trip between borrowed views on the left (&str, &[u8], &Path; borrows data, no alloc, source stays valid) and owned values on the right (String, Vec<u8>, PathBuf; cleanup duty, Sized, owns heap buffer). An upper arrow from right to left is labeled AsRef / AsMut / Borrow and as_(&self) zero-alloc view; a lower arrow from left to right is labeled ToOwned / Clone and to_(&self) allocates and copies. The bottom panel shows two by-value rows: first, source T (String) through From / Into · into_(self) to target U (Vec<u8>), infallible, moves T, reuses buffer; second, raw input (u32) through TryFrom / TryInto · try_ to Result<Port, Error>, fallible and returns Result.',
 		topTitle: 'Round-trip between borrowed views and owners',
 		viewTitle: 'Borrowed view',
 		viewCode: '&str · &[u8] · &Path',
@@ -56,7 +56,7 @@ const copy = {
 		viewMeta2: 'source stays valid',
 		ownerTitle: 'Owned value',
 		ownerCode: 'String · Vec<u8> · PathBuf',
-		ownerMeta1: 'owns Drop · Sized',
+		ownerMeta1: 'cleanup duty · Sized',
 		ownerMeta2: 'owns heap buffer',
 		asTitle: 'AsRef / AsMut / Borrow',
 		asMeta: 'as_(&self) · zero-alloc view',

@@ -1,0 +1,145 @@
+---
+title: "From, Into, and blanket implementations: lossless conversions, layered models, and ?"
+description: Unpack directional conversion semantics in From and Into, see how blanket implementations connect them automatically, and apply them to zero-copy domain mapping, generic inputs, and ? error unification.
+share: "Implementing `From` grants `Into` automatically via a blanket impl, unifying layered mapping and `?` error propagation."
+sidebar:
+  label: From, Into, and conversions
+  order: 5
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import overloadViaInto from '../../../../../../../examples/types/traits/src/bin/overload-via-into.rs?raw';
+import fromAndQuestion from '../../../../../../../examples/types/traits/src/bin/from-and-question.rs?raw';
+
+Following the roadmap from the previous section, we start at the first stop in the interop column: lossless by-value conversions. In [Generic traits and associated types](/guide/abstraction/associated-types/), our custom `MyFrom<T>` modeled many-to-one input conversions; in `core::convert`, the ecosystem-wide equivalents are **`From<T>`** and **`Into<U>`**. Here we examine their directional semantics and lossless guarantee, how a blanket implementation gives you `.into()` automatically whenever you write `From`, and how to use both safely across domain models, generic inputs, and `?` error propagation.
+
+## `From<T>` and `Into<U>`: direction and lossless semantics
+
+Their definitions in `core::convert` take three lines each:
+
+```rust
+pub trait From<T> {
+    fn from(value: T) -> Self;
+}
+
+pub trait Into<U> {
+    fn into(self) -> U;
+}
+```
+
+Both traits describe the exact same conversion from opposite vantage points. `From<T>` stands on the **target type `Self`** ("build `Self` out of `T`," as in `String::from("hello")`). `Into<U>` stands on the **source type `Self`** ("turn `Self` into `U`," as in `let s: String = "hello".into();`).
+
+Matching the inference rules from [Generic traits and associated types](/guide/abstraction/associated-types/), `From<T>` puts `<T>` in parameter position so `rustc` resolves the impl straight from the argument. `Into<U>` puts `<U>` in return position—handy for chained expressions, provided a left-hand binding type or function parameter supplies the target type.
+
+Both methods take their input by value (`value: T` or `self`), assume ownership, and return the target directly rather than a `Result`, signaling a conversion that is **infallible and lossless**.
+
+Integer widening makes that contract concrete. Rust forbids implicit numeric coercion; reaching for `port as u64` on a 16-bit port works today, yet silently wraps signs or truncates high bits if someone later widens or changes `port` to `i32` or `u128`. Using `From` instead turns silent truncation into an immediate compile-time error:
+
+```rust
+let port: u16 = 8080;
+let wide = u64::from(port);                        // guaranteed lossless; fails to compile if port becomes i32
+let addr = std::net::IpAddr::from([127, 0, 0, 1]); // builds a standard-library IP address from 4 bytes
+```
+
+## Blanket implementations: why writing `From` gives you `Into`
+
+Implement `From` for your own type, and `.into()` starts working immediately without a single line of `impl Into`. That bridge comes from a broader form of `impl` block in the standard library.
+
+Normally, `impl Summary for Article` names a single concrete type after `for`. Placing a generic parameter `T` directly after `for` spreads one implementation over every type satisfying the bounds—known in Rust as a **blanket implementation**. <span class="rr-keypoint">A blanket implementation attaches a trait in bulk to every `T` that meets its bounds, eliminating per-type boilerplate.</span>
+
+Two blanket implementations link `From` and `Into` together:
+
+1. **Reflexive identity**: **`impl<T> From<T> for T`** returns `self` unchanged, giving every type a built-in conversion to itself with zero bounds.
+2. **One-way bridge to `Into`**: whenever target `U` implements `From<T>`, source `T` automatically gains `Into<U>`:
+
+```rust
+impl<T, U> Into<U> for T
+where
+    U: From<T>,
+{
+    fn into(self) -> U {
+        U::from(self)
+    }
+}
+```
+
+Write `impl From<DbUser> for UserView`, and `UserView: From<DbUser>` holds, giving `DbUser` `Into<UserView>` automatically. By the exact same mechanism, every type implementing `Display` gains `.to_string()` through the standard library's blanket `impl<T: Display + ?Sized> ToString for T`.
+
+Why keep both traits and provide only the `From → Into` bridge rather than bridging both directions or dropping one trait? Three rules explain the split:
+
+- **Bidirectional bridges would loop infinitely**: if `From → Into` and `Into → From` both existed, trait resolution would recurse forever trying to derive each from the other, so inference flows one way only. Keeping `Into<U>` enables fluent `.into()` chains and reads more directly in bounds like `<T: Into<Endpoint>>` ("`T` can turn into `Endpoint`") than `where Endpoint: From<T>`.
+- **Implementing `Into` instead cuts off callers**: older Rust versions had stricter orphan rules that prevented writing `From<LocalType>` for foreign types, forcing people to write `Into` manually. Those generic rules have since been relaxed (see [The orphan rule and coherence](/guide/abstraction/orphan-rule-and-coherence/)). In modern Rust, **always implement `From`**—implementing only `Into<B> for A` excludes `A` from every generic API (including `?` error conversion) that requires `B: From<A>`.
+
+## Real-world patterns: layered mapping and ergonomic inputs
+
+Beyond numbers and standard containers, `From` and `Into` handle two recurring patterns in application code.
+
+### Zero-copy mapping between layers
+
+Backend services constantly convert internal database records such as `DbUser` (carrying a sensitive `password_hash`) into external DTOs like `UserView`. Rather than inventing ad-hoc helpers like `to_view()` or `from_db_user()`, modeling the mapping with `impl From<DbUser> for UserView` gives you both zero-copy efficiency and generic composability:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/overload-via-into.rs</code> (excerpt)</small>
+<Code code={overloadViaInto} lang="rust" anchor="domain_mapping" />
+
+Trace what `from(row: DbUser)` moves in memory: `row` moves in by value, `row.username`'s 24-byte stack control header moves straight into `UserView` with **zero heap reallocation and zero byte copying**, and the unused `row.password_hash` drops automatically when `from` returns.
+
+Meanwhile, a generic helper like `convert_all` bounded only by `U: From<T>` converts `Vec<DbUser>` into `Vec<UserView>` without knowing either domain struct.
+
+### Multi-source inputs with `<T: Into<Target>>` and its limits
+
+In C++ or Java, letting `connect` accept a hostname `"example.com"`, a `(host, port)` tuple `("127.0.0.1", 8080)`, or an existing `Endpoint` calls for three overloaded functions.
+
+Rust has no function overloading. When a function needs ownership or constructs a new value, implement `From` for each source type on `Endpoint` and expose one generic entry point `fn connect<T: Into<Endpoint>>(target: T)`. Because `Endpoint` is fixed, no extra type parameters leak outward, and passing an existing `Endpoint` hits the reflexive `From<T> for T` blanket:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/overload-via-into.rs</code> (excerpt)</small>
+<Code code={overloadViaInto} lang="rust" anchor="endpoint_into" />
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/overload-via-into.rs</code></small>
+<Code code={overloadViaInto} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+view #1: alice
+view #2: bob
+connecting to example.com:80
+connecting to 127.0.0.1:8080
+connecting to localhost:3000
+```
+
+Another module can later add `From<CustomAddr> for Endpoint` and pass `CustomAddr` straight into `connect` without touching `connect`'s source (why type inference rejects same-name overloading and how `Builder` patterns handle many optional fields are covered in [Flexible API signature design](/guide/architecture/api-design-and-builder/)). Still, avoid slapping `<T: Into<Target>>` onto every parameter without checking two costs:
+
+1. **Monomorphization bloat**: per [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/), three argument types emit three copies of `connect`'s body. If the body performs substantial connection or business logic, convert once at the boundary (`let ep = target.into();`) and delegate immediately to a non-generic inner function.
+2. **Lost call-site type inference**: generalizing a parameter to `T: Into<Endpoint>` prevents callers from passing inference-driven expressions like `Default::default()`, triggering `E0283` because `T` is ambiguous. Reserve `Into` parameters for constructors and high-traffic configuration entry points.
+
+<Aside type="caution" title="Boundaries of From: no validation panics, no I/O">
+Not every conversion belongs in `From`: (1) if input can be out of range or malformed (such as parsing an arbitrary string into a port number), never `.unwrap()` inside `from`—use fallible `TryFrom` instead; (2) if converting requires database queries, network calls, or heavy domain logic, use a named function rather than hiding expensive work behind `From`.
+</Aside>
+
+## Cross-layer error unification: how `?` calls `From::from`
+
+`From<T>` completes the error-propagation story left open in [Errors as values: `Result<T, E>` and the `?` operator](/guide/types/result-and-try/). Suppose parsing emits `ParseIntError`, while your public service function returns `Result<u32, AppError>`.
+
+When you write `raw.parse::<u32>()?`, the `Err(e)` branch expands to an implicit `From::from` conversion before returning early:
+
+```rust
+let n = match raw.parse::<u32>() {
+    Ok(v) => v,
+    Err(e) => return Err(<AppError as From<ParseIntError>>::from(e)),
+};
+```
+
+The `<AppError as From<ParseIntError>>::from(e)` form is **fully qualified syntax**, pinpointing which trait implementation to invoke on `AppError` (also used whenever two traits define methods with the same name). Single-step `?` stays unambiguous because the function's return type fixes `AppError` and the expression's error fixes `ParseIntError`.
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/from-and-question.rs</code></small>
+<Code code={fromAndQuestion} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+"21" -> Ok(42)
+"" -> Err(EmptyInput)
+"abc" -> Err(BadNumber: invalid digit found in string)
+```
+
+Keep one boundary firmly in mind: if a single function both "reads a config file" and "reads a data file," both operations return `std::io::Error`. You cannot write two `From<io::Error>` implementations for `AppError` to tell those two steps apart (duplicate impls fail with `E0119`). <span class="rr-keypoint">`From` works when each low-level error type maps to one distinct upper-layer variant; when two steps share the same error type and need distinct context, wrap them explicitly with `map_err` at the call site.</span>
+
+Look back at the allocation cost of `connect<T: Into<Endpoint>>`: passing `"example.com"` allocates a fresh `String` on the heap, and passing an owned value moves it away from the caller. When a function only needs temporary read-only or mutable access to a path or byte buffer with zero heap allocation, you want view traits instead—`AsRef`, `AsMut`, and `Borrow` in the next section.

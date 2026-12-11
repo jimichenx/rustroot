@@ -1,0 +1,87 @@
+---
+title: "The standard-library trait landscape: language hooks, derives, and conventions"
+description: Map standard-library traits across compiler language hooks (#[lang]), everyday #[derive] value abilities, and pure library conventions before examining conversions and views in detail.
+share: "Standard-library traits divide into compiler language hooks and pure library conventions."
+sidebar:
+  label: Standard-library trait map
+  order: 4
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import TraitLandscapeDiagram from '../../../../../../components/diagrams/TraitLandscapeDiagram.astro';
+import traitLandscape from '../../../../../../../examples/types/traits/src/bin/trait-landscape.rs?raw';
+
+Over the past three sections, we have run into traits with very different roles. `Summary` and `MyFrom` are plain method lists, `Add` powers the `+` operator, and `Copy` declares zero methods yet changes what `=` does.
+
+Open the standard-library docs and dozens more appear. Before diving into individual conversion traits, this section steps back for a three-tier map: who calls each trait, what job it does, and why the next three sections focus specifically on conversions and borrowed views.
+
+<TraitLandscapeDiagram />
+
+Organized by "who invokes the trait and what problem it solves," standard-library traits fall into three clean groups.
+
+## Language hooks: traits the compiler knows directly
+
+When you write `a + b`, `a == b`, `v[i]`, or bitwise copy `b = a`, `rustc` lowers that surface syntax into specific trait calls or static checks—turning `a + b` into `Add::add(a, b)`, for example.
+
+To keep the compiler independent of module paths such as `std::ops::Add`, standard-library definitions carry string attributes `#[lang = "..."]`, known as **lang items**:
+
+```rust
+#[lang = "add"]
+pub trait Add<Rhs = Self> {
+    type Output;
+    fn add(self, rhs: Rhs) -> Self::Output;
+}
+
+#[lang = "copy"]
+pub trait Copy: Clone {}
+```
+
+The compiler kernel looks up fixed string keys like `"add"`, `"copy"`, and `"sized"`, while `core` claims those keys with attributes. Default `T: Sized`, bitwise `Copy`, and operators such as `Add`, `PartialEq`, and `Index` all connect to the compiler through lang items (for the full operator and derive table, see [Compiler-hook traits: operators, Copy, and lang items](/guide/appendix/mechanisms/lang-item-traits/)).
+
+<Aside type="note" title="Where other core hook traits appear in this guide">
+`IntoIterator` (powering `for` loops), the `Fn` family (closures), `Deref` and `Drop` (smart pointers and deterministic cleanup), and `Send` / `Sync` / `Future` (concurrency and async) are also compiler hooks. Each ties directly to a specific runtime or ownership mechanism and is unpacked in its dedicated chapter later in this guide.
+</Aside>
+
+## Everyday value abilities: the `#[derive]` staples
+
+Moving into application code, structs and enums routinely stack a familiar set of traits in `#[derive(...)]`. Whenever every field supports a trait, `rustc` generates the matching `impl` block automatically:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/trait-landscape.rs</code> (excerpt)</small>
+<Code code={traitLandscape} lang="rust" anchor="derive_kit" />
+
+Here is what each staple handles and where its boundaries lie:
+
+| Trait group | Purpose | Key rule or boundary |
+| --- | --- | --- |
+| **`Debug`** | Developer formatting via `{:?}` | Distinct from user-facing `Display` (`Display` must be implemented manually) |
+| **`Clone` / `Copy`** | Explicit `.clone()` vs. implicit bitwise copy | `Copy` is a lang-item marker requiring every field to implement `Copy` |
+| **`PartialEq` / `Eq`** | Equality checks `==` and `!=` | `f64::NAN != f64::NAN` breaks reflexivity (`x == x`), so floats implement `PartialEq` only |
+| **`PartialOrd` / `Ord`** | Ordering and `<` / `>` comparisons | Compares fields in declaration order; floats likewise stop at `PartialOrd` |
+| **`Hash`** | Feeds bytes into a hasher | Custom `HashMap` keys require both `Eq` and `Hash` |
+
+<span class="rr-keypoint">`Eq` and `Hash` together form the admission bar for custom `HashMap` keys.</span> Running the full program shows `EndpointId(u16)` formatting, comparing, copying, and indexing into a `HashMap` via `&EndpointId(1)`, while `nan == nan` evaluates to `false`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/trait-landscape.rs</code></small>
+<Code code={traitLandscape} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+debug=EndpointId(1), same=true, route=Some("10.0.0.1:8080")
+nan_eq=false
+```
+
+## Interop conventions: the roadmap ahead
+
+The right column of the diagram belongs to a different camp. `From` / `Into`, `AsRef` / `AsMut`, `Borrow`, `TryFrom`, `ToOwned`, and `Default` have no dedicated operators and appear on no lang-item list (the lone bridge is `?` calling `From::from` on error early returns).
+
+They exist because Rust deliberately omits class inheritance, implicit type coercion, and function overloading.
+
+<span class="rr-keypoint">By placing these compiler-agnostic traits at shared standard-library paths, Rust gives `core`, third-party crates, and application code one common interop vocabulary.</span> Without shared traits like `From`, `AsRef`, and `Borrow`, every crate would invent its own conversion method names and drown boundaries in glue code; implementing the standard set once plugs your types into the whole ecosystem.
+
+Sorted by **ownership flow** and **fallibility**, the next three sections walk straight down that right-hand column:
+
+1. **By-value, infallible, lossless**: [the next section](/guide/abstraction/conversions-and-from/) covers **`From<T>`** and **`Into<U>`**, unpacking why implementing `From` grants `.into()` automatically and powers `?` error conversion.
+2. **Zero-allocation borrowed views**: [the view traits section](/guide/abstraction/asref-and-borrow/) examines **`AsRef<T>`**, **`AsMut<T>`**, and hash-consistent **`Borrow<T>`**, connecting `?Sized` to thin generic wrappers.
+3. **Fallible narrowing, slice upgrades, and defaults**: [the ecosystem conventions section](/guide/abstraction/ecosystem-traits/) completes the map with **`TryFrom<T>`**, **`ToOwned`**, **`Default`**, and the `as_`, `to_`, and `into_` cost-signaling naming rules.
+
+First stop on the right column: lossless by-value conversions with **`From<T>`** and **`Into<U>`**.

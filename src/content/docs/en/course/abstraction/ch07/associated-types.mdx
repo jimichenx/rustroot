@@ -1,0 +1,136 @@
+---
+title: "Generic traits and associated types: <T> or type?"
+description: Separate generic traits (trait Trait<T>) from associated types (type Item;) by contrasting one-to-many inputs and type inference with one-to-one unique output determination.
+share: "Generic `Trait<T>` allows multiple impls per type; associated `type Item` locks each type to one unique output."
+sidebar:
+  label: Generic traits and associated types
+  order: 3
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import associatedVsGeneric from '../../../../../../../examples/types/traits/src/bin/associated-vs-generic.rs?raw';
+
+In the previous section, `Summary` and `Shout` hardcoded every parameter and return type as `String`. What if a type inside a trait signature cannot be fixed up front and must vary per implementation?
+
+Rust offers two places to put a pending type: in angle brackets after the trait name as a **generic trait** (`trait MyFrom<T>`), or inside the trait's braces with `type` as an **associated type** (`trait MyIterator { type Item; }`). We will trace the strengths and limits of generic traits first, then see the exact breakdown that motivates associated types.
+
+## Generic traits: putting `<T>` on the trait name
+
+In [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/), `<T>` appeared on structs, enums, functions, and `impl` blocks. Adding `trait` gives `<T>` a fifth position—directly after the trait name.
+
+Suppose a network `Packet { len: usize }` can be constructed from either a byte length `usize` or a string slice `&str`. Putting the source type `<T>` on `trait MyFrom<T>`—where uppercase **`Self`** always refers to whichever concrete type is implementing the trait (`Packet` in both `impl` blocks below)—lets one struct support both conversions:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/associated-vs-generic.rs</code> (excerpt)</small>
+<Code code={associatedVsGeneric} lang="rust" anchor="generic_trait" />
+
+Think of `trait MyFrom<T>` through the constructor rule from [Type constructors](/guide/types/type-constructors/): a bare `MyFrom` without arguments is incomplete (writing `impl MyFrom for Packet` triggers `E0107`, matching a bare `Pair`). Plugging in `usize` and `&str` produces **two distinct, non-conflicting traits—`MyFrom<usize>` and `MyFrom<&str>`**—so `Packet` can legally implement both.
+
+Three signature-design questions come up right away when working with generic traits.
+
+### 1. Why not write two plain methods?
+
+Nothing stops you from writing inherent methods `from_len(usize)` and `from_str(&str)` inside `impl Packet`. Because Rust has no function overloading by argument type, however, plain methods must carry different names and be called separately.
+
+Defining `trait MyFrom<T>` gives `Packet` multiple implementations under one uniform method name—and, more importantly, expresses cross-type relationships inside generic bounds. Look at `fn into_packet<T>(src: T) -> Packet where Packet: MyFrom<T>`: whether callers pass `64usize`, `"hello"`, or a future type with `impl MyFrom<u16> for Packet`, **one generic function accepts every valid source**.
+
+### 2. Can `<T>` appear only in return position?
+
+Seeing `fn my_from(src: T) -> Self` can leave the impression that a generic trait parameter belongs only in inputs. In practice, `<T>` often appears **only in the return type**—as in the standard library's `Into<U>` (`fn into(self) -> U`) and `AsRef<T>` (`fn as_ref(&self) -> &T`).
+
+Those traits keep `<T>` in angle brackets because one source type still needs multiple implementations for different targets (`String` implements `AsRef<str>` to borrow `&str` and `AsRef<[u8]>` to borrow `&[u8]`). Placing `<T>` in input versus return position shifts **call-site type inference**: an input parameter lets `rustc` pick `MyFrom<usize>` straight from `64usize`, whereas a return-only `<T>` leaves arguments with no hint about the target type, requiring a binding annotation (`let s: String = ...`) or parameter type to avoid `E0283`.
+
+### 3. Does bounding by `Trait<T>` always add `<T>` to the outer function?
+
+Whether a generic trait bound adds extra type parameters to a caller's signature depends on whether `<T>` is fixed or left open:
+
+- **Fixed to a concrete type**: `fn build_pair<P: MyFrom<usize>>(a: usize, b: usize) -> (P, P)` fills `MyFrom<usize>` completely, so the outer function declares only `<P>`.
+- **Left generic**: if the source type itself varies—as in `into_packet<T>` or `fn convert<T, U: MyFrom<T>>(src: T) -> U`—the outer signature must declare `<T>`. That parameter represents a genuine independent degree of freedom in the API.
+
+## Why not put every pending type in `<T>`?
+
+If generic traits allow multiple implementations and flexible bounds, why not declare every pending trait type in angle brackets? Test that idea on a `Counter { current: u32 }` that yields one `u32` per step.
+
+Putting the yielded element type on the trait name yields `trait BadIterator<Item>`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/associated-vs-generic.rs</code> (excerpt)</small>
+<Code code={associatedVsGeneric} lang="rust" anchor="bad_iterator" />
+
+Although this compiles on its own, two flaws surface immediately.
+
+### 1. Multiple impls per type cause call-site ambiguity (`E0283`)
+
+Logically, advancing `Counter` produces one element type: `u32`. Because different arguments to `BadIterator<Item>` create distinct traits, nothing stops another block from implementing `BadIterator<String> for Counter` as well.
+
+Worse, `Item` appears only in the return type of `next_item(&mut self) -> Option<Item>`, so `&mut c` gives `rustc` zero clue which `Item` you want. Once `Counter` carries both implementations, uncommenting `log_first_bad(&mut c);` on line 96 fails with `error[E0283]`:
+
+<small class="code-source">Compiler output (after uncommenting line 96 in associated-vs-generic.rs)</small>
+```text
+error[E0283]: type annotations needed
+  --> types/traits/src/bin/associated-vs-generic.rs:96:5
+   |
+96 |     log_first_bad(&mut c);
+   |     ^^^^^^^^^^^^^ cannot infer type of the type parameter `Item` declared on the function `log_first_bad`
+   |
+note: multiple `impl`s satisfying `Counter: BadIterator<_>` found
+```
+
+Callers are forced into awkward turbofish annotations like `log_first_bad::<_, u32>(&mut c)` to pick an implementation.
+
+### 2. Dependent parameters pollute every downstream signature
+
+Even if you discipline yourself to write only one `BadIterator` impl per type, keeping `Item` in angle brackets still infects every generic consumer.
+
+By the bound rule above, `log_first_bad` cannot hardcode `C: BadIterator<u32>` without rejecting iterators that yield `String`, so it has to hoist `Item` onto its own parameter list: `fn log_first_bad<C, Item: std::fmt::Debug>(c: &mut C)`.
+
+Even though the function takes one argument `c: &mut C` whose element type is already fixed by `C`, its signature carries a redundant `Item` with no independent freedom. Wrap `C` in a helper struct `struct Skip<C>(C)` and write `impl<C, Item> Skip<C> where C: BadIterator<Item>`, and `rustc` rejects the block outright with `error[E0207]` (unconstrained type parameter).
+
+## Associated types: locking one output with `type Item`
+
+Both problems point to one requirement: **there should be one global iteration trait that any concrete type `C` can implement at most once, fixing its yielded item type unambiguously.**
+
+Moving the pending type from angle brackets into the `trait` block as a **`type`** member creates an **associated type**:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/associated-vs-generic.rs</code> (excerpt)</small>
+<Code code={associatedVsGeneric} lang="rust" anchor="assoc_type" />
+
+Notice how callers and traits refer to the associated type. Inside `trait MyIterator`, the implementor is unknown, so the signature writes **`Self::Item`**; in an external generic function `fn log_first<C: MyIterator>`, the type parameter `C` stands in for the implementor, so the bound writes **`C::Item`** (if a type implements two traits with identically named associated types, `<C as MyIterator>::Item` disambiguates them).
+
+Check how associated types resolve all three issues from `BadIterator<Item>`:
+
+- **At most one implementation (`E0119`)**: `MyIterator` takes no angle brackets, so there is only one trait. Once `impl MyIterator for Counter` sets `type Item = u32;`, uncommenting lines 76–79 immediately fails with `error[E0119]: conflicting implementations`.
+- **Clean generic signatures**: `log_first<C>` takes a single type parameter `C`, constraining the item directly with `C::Item: std::fmt::Debug`.
+- **Zero caller annotations**: calling `log_first(&mut c)` resolves `C = Counter` from the argument and looks up `C::Item = u32` from its unique `MyIterator` impl, needing no turbofish.
+
+<span class="rr-keypoint">A generic `Trait<T>` parameterizes the trait itself so one concrete type can implement it many times for different `T`s; an associated `type` binds a single member per implementation so one concrete type can implement the trait at most once.</span>
+
+Run the complete program to compare all three approaches:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/associated-vs-generic.rs</code></small>
+<Code code={associatedVsGeneric} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+packets: 64, 5
+bad  = Some(1)
+good = Some(2)
+```
+
+## Choosing between generic traits and associated types
+
+When designing a trait or reading standard-library bounds, ask one question: **for a given concrete type (like `Packet` or `Counter`), should it be able to implement this trait multiple times for different types?**
+
+| Dimension | Generic trait: `trait Trait<T>` | Associated type: `trait Trait { type Item; }` |
+| --- | --- | --- |
+| **Syntax and identity** | `<T>` follows the trait name; each `T` creates a distinct trait | `type` sits inside braces; one trait exists globally |
+| **Impls per type** | **Many (one-to-many)**: `Packet` implements both `MyFrom<usize>` and `MyFrom<&str>` | **At most one (one-to-one)**: `C` uniquely fixes `C::Item` (duplicates fail with `E0119`) |
+| **Inference and signatures** | Fixing `T` stops propagation; generic `T` adds a parameter; return-only `T` needs target context | Fixes **one unique output type** determined by `Self`, keeping downstream parameter lists minimal |
+| **Standard-library examples** | `From<T>` / `Into<U>`, `AsRef<T>` | `Iterator::Item`, `Future::Output`, `Deref::Target` |
+
+<Aside type="note" title="Combining both in the standard library: Add">
+Returning to the `+` operator from the first two sections, `Add` combines both tools in one signature: `pub trait Add<Rhs = Self> { type Output; fn add(self, rhs: Rhs) -> Self::Output; }`.
+
+- **Generic parameter `Rhs = Self` (one-to-many)**: specifies the right-hand operand (`= Self` sets the default when `<...>` is omitted), allowing a 2D `Point` to implement both `Add<Vector>` and `Add<i32>`.
+- **Associated `type Output` (one-to-one)**: once both operand types are chosen, the result type is fixed—preventing two `Point`s from ambiguously adding to either a `Point` or an `f64`.
+</Aside>
+
+With generic traits and associated types separated, you can read any trait signature in the standard library. Before zooming into conversion traits, the next section maps the standard-library trait landscape as a whole—language hooks, `#[derive]` staples, and cross-crate interop conventions.

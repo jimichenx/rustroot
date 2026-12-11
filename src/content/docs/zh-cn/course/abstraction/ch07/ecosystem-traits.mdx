@@ -2,13 +2,9 @@
 title: "TryFrom、ToOwned 与 Default Trait：受检转换、切片升级与成本命名"
 description: "从标准库 `TryFrom`、`ToOwned` 与 `Default` Trait 的定义出发，掌握受检窄化与无损拆包的双向配合、动态大小切片升级、配置缺省组装及 `as_` / `to_` / `into_` 成本审查准则。"
 share: "`TryFrom` 拦截越界输入，`ToOwned` 将切片升级为堆所有者。方法前缀直接标明分配成本。"
-draft: true
 sidebar:
   label: TryFrom、ToOwned 与 Default
   order: 7
-  badge:
-    text: 草稿
-    variant: caution
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
@@ -39,7 +35,7 @@ pub trait TryInto<U>: Sized {
 
 1. **父 Trait `: Sized`**：方法返回 `Result<Self, Self::Error>`，需要把目标类型 `Self` 装进枚举变体 `Ok(Self)`。因为枚举必须在编译期确定整格栈尺寸，所以 `TryFrom` 显式要求实现者满足 `Self: Sized`。
 2. **关联类型 `type Error;`**：回扣[泛型 Trait 与关联类型](/guide/abstraction/associated-types/)，给定源类型 `T` 与目标类型 `Self`，失败原因对应唯一确定的错误类型。把错误放进 `type Error;` 而非尖括号，既防止下游泛型签名参数膨胀，也能让产出的错误类型顺畅接入 `?` 归并。
-3. **两份内置 `Blanket Implementation`**：标准库不仅为所有 `TryFrom` 自动派发 `TryInto`（工程中同样**一律只手写 `TryFrom`**），还为所有已实现无损 `From` 的类型自动实现了 `TryFrom`（失败关联类型设为零变体空枚举 `Infallible`，表示运行期绝不可能进入 `Err` 分支），使要求 `TryFrom` 的泛型函数能统一兼容有损与无损来源。
+3. **两份内置一揽子实现**：标准库不仅为所有 `TryFrom` 自动派发 `TryInto`（工程中同样**一律只手写 `TryFrom`**），还为所有已实现无损 `From` 的类型自动实现了 `TryFrom`（失败关联类型设为零变体空枚举 `Infallible`，表示运行期绝不可能进入 `Err` 分支），使要求 `TryFrom` 的泛型函数能统一兼容有损与无损来源。
 
 在领域建模中，`TryFrom` 与 `From` 常配合把守**「严进宽出」**的类型边界：外部不可信原始值进入领域类型 `Port` 须走 `Port::try_from(raw)?` 受检拦截并返回 `InvalidPort`；一旦持有合法的 `Port` 实例，向底层网络库提取 `u16` 则走必定无损的 `u16::from(port)`：
 
@@ -61,9 +57,9 @@ pub trait ToOwned {
 }
 ```
 
-关联类型约束 `type Owned: Borrow<Self>` 锁定了双向对称关系：升级出的堆所有者 `Owned` 必须能反过来通过 `Borrow` 借出当前切片 `Self`。`str` 指定 `type Owned = String`，`[T]` 指定 `type Owned = Vec<T>`，所有已实现 `Clone` 的定长类型 `T` 则通过 `Blanket Implementation` 自动满足 `ToOwned<Owned = T>`（后续[写时复制智能指针 `Cow<'a, B>`](/guide/architecture/cow-clone-on-write/)即建立在这对双向关系之上）。
+关联类型约束 `type Owned: Borrow<Self>` 锁定了双向对称关系：升级出的堆所有者 `Owned` 必须能反过来通过 `Borrow` 借出当前切片 `Self`。`str` 指定 `type Owned = String`，`[T]` 指定 `type Owned = Vec<T>`，所有已实现 `Clone` 的定长类型 `T` 则通过一揽子实现自动满足 `ToOwned<Owned = T>`（后续[写时复制智能指针 `Cow<'a, B>`](/guide/architecture/cow-clone-on-write/)即建立在这对双向关系之上）。
 
-顺手区分工程中常见的 `.to_owned()`、`String::from(s)` 与 `.to_string()`：`.to_owned()` 来自 `ToOwned`，与 `slice.to_vec()` 同属一脉，直接表达「从切片复制字节升级为堆所有者」（与 `String::from(s)` 拷贝开销相同，泛型或切片语境常写 `.to_owned()`，显式构造常写 `String::from`）。而 `.to_string()` 来自格式化 Trait `Display` 的 `Blanket Implementation`，本义是将任意类型格式化为文本——尽管标准库为 `str` 做了直接复制的特化优化，但在表达所有权升级意图时优先写前两者语义更清晰。
+顺手区分工程中常见的 `.to_owned()`、`String::from(s)` 与 `.to_string()`。前两者的堆分配与字节复制开销相同：`.to_owned()` 来自 `ToOwned`，与 `slice.to_vec()` 同属一脉，适合强调「从借用切片升级为所有者」；`String::from(s)` 来自 `From`，适合按目标类型名显式构造。而 `.to_string()` 来自格式化 Trait `Display` 的一揽子实现，本义是将任意类型格式化为文本；尽管标准库为 `str` 做了直接复制的特化优化，表达所有权升级意图时仍优先写前两者。
 
 ## 默认初值：`Default`、配置组装与零分配 `mem::take`
 
@@ -79,7 +75,7 @@ pub trait Default {
 
 1. **结构体更新语法组装配置**：为 `ServerConfig` 实现合理默认值后，调用方只需覆盖关心的字段并补上 `..Default::default()`，即可免去冗长的全字段构造。
 2. **`Option<T>::unwrap_or_default()`**：可选参数为 `None` 时自动回退到 `T::default()`。
-3. **`std::mem::take(&mut target)` 零分配移交缓冲**：对比[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)中的 `Option::take`（面向任意不定默认值的 `T`，需外包一层 `Option`），当可变借用指向实现了 `Default` 的类型（如 `&mut String` 或 `&mut Vec<T>`）时，`mem::take` 直接往原槽位填入 `Default::default()` 空壳并移走原堆缓冲区所有权——空 `String::new()` 与 `Vec::new()` 容量为 `0`、不申请堆内存，整步置换零堆分配。
+3. **`std::mem::take(&mut target)` 零分配抽走缓冲**：前面在[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)中见过的 `Option::take` 面向任意没有默认值的 `T`，需要外包一层 `Option`。若可变借用指向的 `String` 或 `Vec<T>` 自身实现了 `Default`，`mem::take` 会直接往原槽位填入 `Default::default()` 并移走原值；由于空 `String` 与空 `Vec` 容量为 `0`、不申请堆内存，整步置换零堆分配。
 
 下面的代码为 `Port` 手写合法默认端口 `8080`，配合 `.to_owned()` 组装 `ServerConfig`，并在 `flush_buffer` 中通过 `mem::take` 零分配抽走字符串缓冲：
 
@@ -100,7 +96,7 @@ pub trait Default {
 | --- | --- | --- | --- | --- | --- |
 | **借用取视图** | `AsRef` / `Borrow` | **`as_...`** | `&self` | **零堆分配**；构造引用或胖指针，原变量继续有效 | `s.as_str()`、`s.as_bytes()`、`v.as_slice()` |
 | **借用造新值** | `ToOwned` / `Clone` | **`to_...`** | `&self` | **有分配成本**；申请新堆块并复制字节，原变量继续有效 | `s.to_owned()`、`s.to_lowercase()`、`slice.to_vec()` |
-| **消费交所有权** | `From` / `Into` | **`into_...`** | `self` | **原变量移动失效**；原地转交底层堆缓冲区，零字节复制 | `s.into_bytes()`（24B 控制头直接转交 `Vec<u8>`） |
+| **消费交所有权** | `From` / `Into` | **`into_...`** | `self` | **原变量移动失效**；常用于原地转交底层堆缓冲区，免去深复制 | `s.into_bytes()`（24B 控制头直接转交 `Vec<u8>`） |
 | **受检转换** | `TryFrom` / `TryInto` | **`try_...`** | `self` 或源值 | 校验输入合法性并返回 `Result` | `Port::try_from(n)` |
 
 <span class="rr-keypoint">审查循环热路径代码时，重点核查密集的 `.to_vec()`、`.to_owned()` 与 `.clone()`：下游仅只读时换用 `as_bytes()`，原值不再使用时换用 `into_bytes()`（或 `mem::take`）复用已有堆内存。</span>
@@ -118,4 +114,4 @@ as_bytes len = 4
 into_bytes = [80, 73, 78, 71], after take len = 0
 ```
 
-看到任何模块都能事后实现 Trait、标准库还存在大量 `Blanket Implementation`，下一个全局问题随之浮现：当成千上万个第三方包各自独立编译并链接进同一个程序时，编译器靠什么防止两份 Trait 实现发生冲突？下一节拆解孤儿规则与全局一致性。
+看到任何模块都能事后实现 Trait、标准库还存在大量一揽子实现，下一个全局问题随之浮现：当成千上万个第三方包各自独立编译并链接进同一个程序时，编译器靠什么防止两份 Trait 实现发生冲突？下一节拆解孤儿规则与全局一致性。

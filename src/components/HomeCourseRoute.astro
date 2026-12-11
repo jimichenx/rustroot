@@ -88,7 +88,7 @@ const partMeta = isZh
 const parts = partMeta.map((part, index) => {
 	const partNode = course.parts.find((item) => item.folder === part.slug);
 	const zhPartNode = zhCourse.parts.find((item) => item.folder === part.slug);
-	const totalChapterCount = partNode?.chapters.length || zhPartNode?.chapters.length || 0;
+	const totalChapterCount = Math.max(partNode?.chapters.length ?? 0, zhPartNode?.chapters.length ?? 0);
 	const liveChapters =
 		partNode && (isZh ? !partNode.draft : showDrafts || !partNode.draft)
 			? partNode.chapters

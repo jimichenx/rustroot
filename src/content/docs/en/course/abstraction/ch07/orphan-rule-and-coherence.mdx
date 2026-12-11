@@ -1,0 +1,104 @@
+---
+title: "The orphan rule and coherence: generic boundaries, overlap conflicts, and extension patterns"
+description: Derive coherence from monomorphized uniqueness and container invariants, decode generic orphan rules (E0117) and blanket overlaps (E0119), and apply newtypes and extension traits.
+share: "The orphan rule requires either the trait or a top-level type to belong to the current crate, keeping impls globally unique."
+sidebar:
+  label: The orphan rule and coherence
+  order: 8
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import orphanRule from '../../../../../../../examples/types/traits/src/bin/orphan-rule.rs?raw';
+
+Eventually you try printing `Vec<i32>` with `println!("{v}")` and hit a wall: the standard library implements `Debug` (`{:?}`) for `Vec<T>`, not user-facing `Display`. Having learned that traits support retroactive implementation, writing `impl Display for Vec<i32>` inside your own project seems natural—until `rustc` halts with **`error[E0117]`**:
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src/main.rs:1:1
+  |
+1 | impl std::fmt::Display for Vec<i32> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^--------
+  |                            |
+  |                            `Vec` is not defined in the current crate
+  = note: define and implement a trait or new type instead
+```
+
+Your project, the standard library `std`, and every dependency listed in `Cargo.toml` are each compiled as an independent **`crate`** (compilation unit). The error pinpoints the violation: neither `Display` nor `Vec` is defined in your current crate.
+
+Across previous sections, three combinations compiled cleanly: local trait for local type (`impl Summary for Article`), local trait for foreign type (`impl Shout for String`), and foreign trait for local type (`impl TryFrom<u32> for Port`). Only the fourth combination—attaching a foreign trait to a foreign type—is forbidden. That rule, along with its stricter cousins under generics, is forced out by **coherence**.
+
+## Coherence and the orphan rule
+
+Coherence requires one global invariant: **across the entire compiled program, at most one implementation of a given concrete trait may exist for any given concrete type.** Allowing arbitrary crates to add implementations for the same pair would cause two immediate failures:
+
+1. **Ambiguous monomorphization**: if dependencies `crate_a` and `crate_b` each implemented `Display for Vec<i32>`, a binary calling `println!("{v}")` would have no sound way to pick which machine-code version to invoke.
+2. **Broken container invariants**: if `crate_a` built a `HashMap<UserKey, Account>` using a case-insensitive `Hash` and `Eq` impl for a foreign `UserKey`, and passed that map to `crate_b` where a case-sensitive `Hash` impl was active, `map.get(&key)` would hash to the wrong bucket and miss stored entries.
+
+Because `rustc` compiles one `crate` at a time (see [Crates and module encapsulation boundaries](/guide/architecture/crates-and-modules/)), it cannot see what external crates will link alongside yours in the final binary. To guarantee global uniqueness using local checks alone, Rust enforces the **orphan rule**: <span class="rr-keypoint">an `impl Trait for Type` block is valid only if either the trait or at least one associated type is defined in the current crate.</span>
+
+When both belong to external crates, neither crate owns the implementation—making it an unclaimed "orphan impl."
+
+## The uncovered local type rule under generics
+
+With non-generic types, checking ownership is straightforward. Adding generic parameters requires inspecting one layer deeper—consider these two blocks for a local `struct LocalId(u8)`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/orphan-rule.rs</code> (excerpt)</small>
+<Code code={orphanRule} lang="rust" anchor="generic_coverage" />
+
+Both blocks name the local type `LocalId`, yet `impl From<LocalId> for Vec<u8>` compiles while uncommenting `impl fmt::Display for Vec<LocalId>` fails with `E0117`. The difference is whether a foreign container wraps `LocalId`:
+
+- **`LocalId` is buried inside `Vec<LocalId>`**: `Display` takes no parameters, and `LocalId` sits inside the standard library's `Vec<...>`. If a future standard-library release adds a blanket `impl<T: Display> Display for Vec<T>`, any downstream crate carrying `Display for Vec<LocalId>` (with `LocalId: Display`) would instantly break.
+- **`LocalId` sits uncovered in `From<LocalId> for Vec<u8>`**: the target `Vec<u8>` is concrete, and `LocalId` stands directly in the top-level parameter slot of `From<...>` rather than hidden inside a foreign wrapper (this is the relaxed generic orphan rule mentioned in [From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/)).
+
+To satisfy the orphan rule using a local type in a foreign trait, **at least one local type must appear uncovered at the top level rather than wrapped inside foreign containers like `Vec<...>` or `Option<...>`** (only a handful of fundamental compiler wrappers like `&LocalId` and `Box<LocalId>` are transparent), with no uncovered bare type parameters before it (`impl<T> From<LocalId> for T` still fails with `E0210`).
+
+## Blanket overlap conflicts (`E0119`)
+
+Even when you own the trait or target type, blanket implementations routinely trigger two forms of **`error[E0119]: conflicting implementations`**.
+
+First is **overlapping a standard-library reflexive impl**. After learning `?` error conversion, developers often try writing one blanket impl to convert every printable error into `MyError`:
+
+```rust
+struct MyError(String);
+impl fmt::Display for MyError { /* ... */ }
+
+// Fails with E0119: conflicts with std's `impl<T> From<T> for T`
+impl<T: fmt::Display> From<T> for MyError {
+    fn from(err: T) -> Self { MyError(err.to_string()) }
+}
+```
+
+Substitute `T = MyError` to see the collision: `core` already supplies `impl<T> From<T> for T`, giving `From<MyError> for MyError`; because `MyError` implements `Display`, your blanket impl generates a second `From<MyError> for MyError`, breaking uniqueness.
+
+Second is **protecting upstream evolution**. Write `impl<T: fmt::Display> Summary for T` for a local trait, then try adding `impl Summary for Vec<i32>` because `Vec<i32>` does not implement `Display` today, and `rustc` still rejects it with `E0119`—preventing a future standard-library `Display` impl on `Vec` from breaking your crate.
+
+## Engineering patterns: newtypes and extension traits
+
+When the orphan rule or overlap checks block an `impl`, follow the compiler hint (`define and implement a trait or new type instead`) using three standard workarounds:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/orphan-rule.rs</code> (excerpt)</small>
+<Code code={orphanRule} lang="rust" anchor="newtype_and_ext" />
+
+The excerpt shows the first two patterns: wrapping `struct IdList(Vec<LocalId>)` creates a brand-new local type whose `Display` impl is legal while keeping the exact same 24-byte stack layout as `Vec`; defining a local `JoinArrowExt` trait for `[i32]` lets any module importing the trait call `.join_arrow()` on `Vec<i32>` via autoderef.
+
+| Goal | Standard solution | Mechanism and cost |
+| --- | --- | --- |
+| **Attach a foreign trait to a foreign container** (e.g., `Display` on `Vec<LocalId>`) | **Newtype tuple struct**: `struct IdList(Vec<LocalId>);` | `IdList` belongs to your crate; identical stack layout, zero extra heap allocation (see [The newtype pattern and "parse, don't validate"](/guide/architecture/newtype-and-parse/)) |
+| **Add dot methods to a foreign type** (e.g., `.join_arrow()` on `&[i32]`) | **Extension trait**: define local `trait JoinArrowExt` and implement for `[i32]` | Trait belongs to your crate; any module importing it gains the method |
+| **Unify multiple source errors** (avoiding `impl<T: Display> From<T>` `E0119`) | **Implement `From` per concrete error type** | Enumerates known error types explicitly without overlapping reflexive `From` |
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/orphan-rule.rs</code></small>
+<Code code={orphanRule} lang="rust" collapse={10} />
+
+<small class="code-source">Program output</small>
+```text
+uncovered generic impl: [42]
+newtype Display: [#1, #2, #3]
+extension trait: 10 -> 20 -> 30
+```
+
+<Aside type="note" title="Sibling crates in one workspace are still foreign crates">
+Splitting a repository into workspace crates—say `core-domain` for models and `http-api` for web handlers—does not bypass `E0117`. Each workspace member is a separate crate, so `http-api` cannot implement an external web trait for a `core-domain` type directly (feature-gating patterns for multi-crate setups are covered in [Cargo workspaces, feature flags, and dependency management](/guide/architecture/cargo-and-features/)).
+</Aside>
+
+Having traced generics, trait bounds, conversions, and the orphan rule down to machine code and crate boundaries, the final section steps back to survey the architecture of Rust itself: why features built directly into other compilers live as ordinary library traits here.

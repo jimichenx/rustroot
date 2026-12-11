@@ -1,0 +1,75 @@
+---
+title: "How small is Rust: kernel mechanisms and library policy"
+description: See how separating mechanism from policy lets minimal traits carry operators, conversions, and async state machines, splitting Rust's standard library cleanly across core, alloc, and std for #![no_std] targets.
+share: "The kernel handles checking and monomorphization; traits carry library policy, letting `#![no_std]` drop OS and heap dependencies."
+sidebar:
+  label: Kernel and library
+  order: 9
+---
+
+Look back across everything we have covered so far, and one architectural pattern stands out: features that C++, Java, Python, or Go hardcode inside the compiler or runtime appear in Rust as ordinary types and traits inside standard or third-party libraries:
+
+| Built-in compiler feature in other languages | Library counterpart in Rust |
+| --- | --- |
+| Null pointers `null` / `nil` | Generic enum `Option<T>` |
+| Exception handling `try / catch / throw` | Generic enum `Result<T, E>` |
+| Heap allocation keyword `new` | Library types `Vec<T>`, `String`, and `Box<T>` |
+| Function overloading by parameter types | Generic `<T>` + `From`, `Into`, and `AsRef` traits |
+| Value copy and deep-clone semantics | Traits `Copy`, `Clone`, and `ToOwned` |
+| Operator overloading and formatting | Traits `Add`, `PartialEq`, `Display`, and `Debug` |
+| Built-in async scheduler (e.g., Go runtime) | Compiler emits state machines; crates like `tokio` schedule tasks |
+
+This closing section pulls together the thread behind the entire chapter using a classic systems principle—**separating mechanism from policy**—to see how a three-line trait design handles so much of the language and how the tiny compiler kernel collaborates with `core`, `alloc`, and `std`.
+
+## Mechanisms in the kernel, policy in libraries
+
+Systems architecture separates invariant **mechanisms** (kept in a tiny, stable kernel) from environment-specific **policies** (delegated to user-space libraries). Hardcoding a tracing garbage collector or thread scheduler directly into a language runtime simplifies everyday business services, yet leaves developers unable to swap those choices out for bare-metal firmware, real-time audio, or custom high-throughput I/O servers.
+
+Rust draws that line explicitly:
+
+1. **The language kernel keeps only primitives that libraries cannot bootstrap**: built-in primitive representations (scalars, references, arrays, slices, tuples), ownership and borrow checking, `struct` / `enum` with exhaustive pattern matching, generic monomorphization, trait resolution, and the orphan rule.
+2. **Standard and ecosystem libraries supply policy**: how vectors grow (`Vec<T>`), how text is encoded (`String`), how types convert (`From`, `AsRef`, `Borrow`), and how async tasks are scheduled (`tokio`) evolve as ordinary library crates.
+
+## Why a few trait signatures carry so much weight
+
+Java and Go have `interface`, yet neither delegates `+`, value copying, error propagation, or parameter adaptation to `interface` definitions. Why?
+
+In traditional OO languages, calling an `interface` method implies heap boxing and runtime vtable indirection, and every class must list its interfaces at definition time. Making `a + b` or primitive widening go through traditional interfaces would attach boxing and indirect calls to every arithmetic instruction while preventing libraries from extending existing types—forcing language designers to build each feature into compiler syntax instead.
+
+In Rust, three mechanisms from this chapter converge inside traits to remove those limits:
+
+- **Monomorphization eliminates runtime call overhead**: as shown in [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/), `<T: Trait>` expands and inlines per concrete type at compile time. Implementing `+`, `?`, or view projections via traits produces the same machine instructions as hardcoded special cases—giving Rust the performance margin to move operators into libraries.
+- **Retroactive impls and the orphan rule balance openness with uniqueness**: as shown in [Traits and generic bounds](/guide/abstraction/traits-and-bounds/) and the previous section, separating data layout from `impl Trait for Type` lets any crate add new capabilities to existing types while crate-level coherence prevents cross-dependency collisions.
+- **Associated types and blanket impls enable type-level derivation**: as shown in [Generic traits and associated types](/guide/abstraction/associated-types/) and [From, Into, and blanket implementations](/guide/abstraction/conversions-and-from/), traits express one-to-one output relationships, accept unsized targets via `?Sized`, and distribute capabilities in bulk through `impl<T>` blankets.
+
+<span class="rr-keypoint">Zero-cost monomorphization, decoupled retroactive extension under coherence, and type-level derivation via associated types and blankets converge so a single lightweight trait syntax replaces whole families of built-in language features.</span>
+
+Connecting back to the two camps in [The standard-library trait landscape](/guide/abstraction/trait-landscape/), the boundary between kernel and library stays razor-thin: `rustc` recognizes only the handful of `#[lang = "..."]` hooks connecting operators and bitwise `Copy` to user types, while remaining completely unaware of ecosystem conventions like `From`, `AsRef`, `Borrow`, and `TryFrom`.
+
+## Direct proof: `#![no_std]` and the three-tier library split
+
+That decoupling shows up directly in how Rust splits its standard library into three layered crates by runtime environment dependencies:
+
+1. **`core` (no OS, no heap allocator)**: depends on nothing external. `Option<T>`, `Result<T, E>`, slice methods, and core traits—`Copy`, `Add`, `From`, `TryFrom`, `AsRef`, `Borrow`, `Default`—all live in `core`.
+2. **`alloc` (adds heap allocation only)**: on bare-metal hardware or kernels with an allocator but no OS, enabling `alloc` unlocks `Vec<T>`, `String`, slice-to-owned `ToOwned`, and heap smart pointers.
+3. **`std` (full OS services)**: enabled by default for desktop and server targets, re-exporting `core` and `alloc` while adding OS interfaces such as filesystems (`std::fs`, `std::path::Path`), networking (`std::net`), and threads (`std::thread`).
+
+That layering explains every module path across the past three sections: allocation-free `AsRef` lives in `core::convert`, heap-allocating `ToOwned` lives in `alloc::borrow`, and OS-backed `File::open` lives in `std::fs`. Writing `std::convert::From` in an application accesses the exact same `core` trait through a `std` re-export.
+
+When writing an OS kernel, microcontroller firmware, or minimal WebAssembly module, adding `#![no_std]` at the crate root strips away `std` while the language kernel and `core` continue running unchanged:
+
+```rust
+#![no_std]
+use core::ops::Add;
+
+pub fn add_checked<T>(a: Option<T>, b: Option<T>) -> Option<T::Output>
+where
+    T: Add,
+{
+    Some(a? + b?) // No OS, no heap allocator: matching, ?, monomorphization, and Add all work as usual
+}
+```
+
+Stepping back across all nine sections, Rust builds expressiveness not by piling special cases into the compiler, but by composing a small set of orthogonal rules (see [Rust's three design trade-offs](/guide/appendix/comparisons/design-philosophy/)). In everyday engineering and code review, knowing that split simplifies unfamiliar libraries: instead of guessing hidden compiler rules, you read the `impl Trait` signatures to inspect capabilities, ownership flow, and heap allocation cost directly.
+
+Every generic feature in this chapter still shares one premise: **the compiler knows the concrete type at every site at compile time**, allowing static monomorphization. As soon as a function must return different concrete structs depending on runtime input, or a single `Vec` needs to hold a mix of distinct types implementing the same trait, static monomorphization hits its limit. The next chapter, **[Static dispatch, dynamic dispatch, and choosing polymorphism](/guide/abstraction/dispatch-and-architecture/)**, crosses that boundary to see how Rust recovers erased type metadata at runtime.

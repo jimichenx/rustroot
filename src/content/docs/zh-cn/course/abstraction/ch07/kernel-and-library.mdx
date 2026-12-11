@@ -2,13 +2,9 @@
 title: "Rust 语言到底有多小：内核机制、语言项与库策略"
 description: 从「机制与策略分离」原则出发，总结为什么几行签名的 Trait 能撑起全语言的行为扩展，以及极小内核如何与 core、alloc、std 三层标准库分工协作。
 share: "内核只管基础检查与单态化。Trait 凭借零开销展开与事后扩展挑起库策略，`#![no_std]` 即可剥离系统依赖。"
-draft: true
 sidebar:
   label: 语言有多小：内核与库
   order: 9
-  badge:
-    text: 草稿
-    variant: caution
 ---
 
 回看迄今接触的核心机制，可以发现一个贯穿全语言的结构特征：在 C++、Java、Python 或 Go 中由编译器硬编码处理的内置特性，在 Rust 中大多只是写在标准库甚至第三方库里的普通类型与 Trait：
@@ -48,16 +44,32 @@ Rust 将这两层明确拆开：
 
 <span class="rr-keypoint">编译期单态化消除了调用成本，事后实现与孤儿规则打通了跨包扩展，关联类型与一揽子实现补齐了类型推导——三者合流，才让语法极简的 Trait 足以替代其他语言里成套的内置特性。</span>
 
-回扣[标准库 Trait 全景](/guide/abstraction/trait-landscape/)确立的两大阵营分工，极小内核与标准库的协同边界非常清晰：编译器内核只认 `#[lang = "..."]` 绑定的少数系统钩子标识，把原生运算符与拷贝标记开放给自定义类型；至于 `From`、`AsRef`、`Borrow` 与 `TryFrom` 等公共约定，编译器则完全不感知，纯粹交由标准库与第三方包围绕同一套 Trait 协作。
+回扣[标准库 Trait 全景](/guide/abstraction/trait-landscape/)确立的两大阵营分工，极小内核与标准库的协同边界非常清晰：编译器内核只认 `#[lang = "..."]` 绑定的少数系统钩子标识，把原生运算符与按位复制标记开放给自定义类型；至于 `From`、`AsRef`、`Borrow` 与 `TryFrom` 等公共约定，编译器则完全不感知，纯粹交由标准库与第三方包围绕同一套 Trait 协作。
 
 ## 直接证据：`#![no_std]` 与标准库三层拆分
 
-内核与库解耦的直接体现，是官方标准库按环境依赖拆分为三个递进的独立 `crate`：
+内核与库解耦的直接体现，是官方标准库按运行环境依赖拆分为三个递进的独立 `crate`：
 
 1. **`core`（零操作系统、零堆分配）**：不依赖操作系统 API 与堆分配器。`Option<T>`、`Result<T, E>`、切片操作以及 `Copy`、`Add`、`From`、`TryFrom`、`AsRef`、`Borrow`、`Default` 等核心 Trait 全部位于 `core` 中；
 2. **`alloc`（接入堆分配器即可使用）**：在无操作系统但提供堆分配器的硬件上，引入 `alloc` 即可获得 `Vec<T>`、`String`、需要将切片复制上堆的 `ToOwned` 以及各类堆智能指针；
-3. **`std`（依赖操作系统服务）**：桌面与服务端默认启用，封装文件（`std::fs`）、网络（`std::net`）、线程（`std::thread`）等系统调用。这套极小内核取舍的横向对比可参阅附录「[Rust 的三条设计取舍](/guide/appendix/comparisons/design-philosophy/)」。
+3. **`std`（依赖操作系统服务）**：桌面与服务端默认启用，在重新导出 `core` 与 `alloc` 全部内容的基础上，补充文件系统（`std::fs`、`std::path::Path`）、网络（`std::net`）与线程（`std::thread`）等操作系统接口。
 
-开发操作系统内核、单片机固件或精简 WebAssembly 模块时，只需在入口写一行 `#![no_std]` 卸下 `std`，所有权检查、模式匹配、泛型单态化与 `core` 中的全部 Trait 依然原样工作。
+这就解释了前三节源码路径的分布规律：不涉及堆分配的 `AsRef` 定义在 `core::convert`，需要申请堆内存的 `ToOwned` 落在 `alloc::borrow`，而依赖系统路径的 `File::open` 则属于 `std::fs`；日常在应用层写 `std::convert::From`，只是通过 `std` 重新导出的别名访问 `core` 中的同一个 Trait。
 
-本章沿着「编译期静态单态化」走完了泛型与 Trait 的主干规则。但当函数的不同分支需要在运行期返回不同的具体结构体，或者同一个 `Vec` 需要混装十几种实现了同一 Trait 的不同类型时，编译期单态化便会触及边界。下一章进入**[静态分发、动态分发与多态选型](/guide/abstraction/dispatch-and-architecture/)**，拆解 16 字节虚表胖指针 `dyn Trait`。
+开发操作系统内核、单片机裸机固件或精简 WebAssembly 模块时，只需在包根部写一行 `#![no_std]` 卸下 `std`，语言内核与 `core` 库依然原样工作：
+
+```rust
+#![no_std]
+use core::ops::Add;
+
+pub fn add_checked<T>(a: Option<T>, b: Option<T>) -> Option<T::Output>
+where
+    T: Add,
+{
+    Some(a? + b?) // 无操作系统、无堆分配器：模式匹配、? 传播、泛型单态化与 Add 照常运行
+}
+```
+
+回望本章九节，Rust 没有靠堆砌复杂的编译器特例来扩充表达力，而是凭极少数正交规则撑起了上层生态（横向设计对照可参阅附录「[Rust 的三条设计取舍](/guide/appendix/comparisons/design-philosophy/)」）。对日常开发与代码审查而言，看懂这套分工能直接简化阅读陌生库的心智：遇到未见过的类型或接口，不必猜测编译器暗藏了什么特殊规则，顺着它的 `impl Trait` 签名就能读出能力边界、所有权流向与内存分配成本。
+
+同时也要看清本章所有泛型能力共享的前提：**编译期能够确定每一个位置对应的具体类型**，进而完成静态单态化。一旦函数的不同分支需要在运行期根据输入返回不同的具体结构体，或者同一个 `Vec` 需要混装多种实现了同一 Trait 的不同类型，编译期单态化就会触及边界。下一章进入**[静态分发、动态分发与多态选型](/guide/abstraction/dispatch-and-architecture/)**，看清静态单态化的边界，以及如何在运行期补回被擦除的类型信息。

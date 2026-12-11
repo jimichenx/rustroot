@@ -1,0 +1,107 @@
+---
+title: "Generics and monomorphization: on-demand compile-time expansion"
+description: Trace <T> across custom type constructors and generic functions, derive compile-time monomorphization from headerless stack data, and see why bare <T> permits only moves, borrows, and drops.
+share: "Runtime data has no object header. Rust monomorphizes generics at compile time into separate machine code per concrete type."
+sidebar:
+  label: Generics and monomorphization
+  order: 1
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import MonomorphizationDiagram from '../../../../../../components/diagrams/MonomorphizationDiagram.astro';
+import pairConstructor from '../../../../../../../examples/types/generics/src/bin/pair-constructor.rs?raw';
+import monomorphizedAddresses from '../../../../../../../examples/types/generics/src/bin/monomorphized-addresses.rs?raw';
+import bareGenericLimit from '../../../../../../../examples/types/generics/src/bin/bare-generic-limit.rs?raw';
+
+Every struct and function we defined in the previous part hardcoded concrete types on every field and parameter. If you wanted to bundle two values of the same type and swap them, writing `PairU8` and a swap helper for `u8` meant duplicating the exact same layout and logic all over again for `String`.
+
+We have already relied on the standard library's built-in solution to that duplication: `Vec<T>`, `Option<T>`, and `Result<T, E>`. Recall the generation formula from [Type constructors](/guide/types/type-constructors/) (`type constructor + compile-time arguments → concrete type`). **Generics** move you from consuming standard-library constructors to declaring your own compile-time type parameters `<T>`, applying the same on-demand generation to both **data structures** and **functions**.
+
+## Defining generics: the four positions of `<T>`
+
+Angle brackets `<T>` reserve a compile-time slot to be filled with a concrete type later. By convention, single uppercase letters name type parameters, separated by commas when a definition takes more than one (`<T, E>`). The program below shows `<T>` in all four syntactic positions and instantiates each with `u8` and `String`:
+
+<small class="code-source">Source: <code>examples/types/generics/src/bin/pair-constructor.rs</code></small>
+<Code code={pairConstructor} lang="rust" />
+
+<small class="code-source">Program output</small>
+```text
+Pair<u8>: 2B, Pair<String>: 48B
+texts.first = rust
+```
+
+Those four `<T>` placements split into two distinct roles:
+
+- **Custom type constructors (`struct Pair<T>` and `enum Maybe<T>`)**: turn a struct or enum into a constructor parameterized by `T`. A bare, unfilled `Pair` is not a concrete type (uncommenting the final line triggers `E0107`); `rustc` synthesizes the 2-byte `Pair<u8>` and the 48-byte `Pair<String>` on demand only for combinations the program actually uses.
+- **Generic functions and methods (`fn first_item<T>` and `impl<T> Pair<T>`)**: bring `<T>` into executable code. A function declares its type parameter right after its name before using `T` in parameter or return types.
+
+Pay close attention to the two `<T>`s in `impl<T> Pair<T>`: the first `<T>` right after `impl` **declares that this block introduces a type parameter `T`**, while the second `Pair<T>` plugs that `T` into the struct constructor. Omitting the first `<T>` (`impl Pair<T>`) fails because the compiler looks for an existing concrete type literally named `T`; conversely, filling in a concrete type such as `impl Pair<u8>` drops the leading `<T>` and attaches methods exclusively to `Pair<u8>`.
+
+Look at the call sites inside `main`. When constructing `Pair { first: 1u8, second: 2u8 }` or calling `first_item(bytes)`, `rustc` infers `T = u8` straight from the arguments without extra angle brackets. When no argument contains `T` and surrounding context cannot pin it down, you supply the type explicitly with `::<Type>`—known as the **turbofish** operator—as in `size_of::<Pair<u8>>()` above or `"42".parse::<u16>()` in [Errors as values: `Result<T, E>` and the `?` operator](/guide/types/result-and-try/).
+
+Filling concrete types into a struct fixes its memory layout. What happens when a generic function executes on values of different sizes?
+
+## Monomorphization: emitting machine code per concrete type
+
+Consider a generic swap function: `fn swap_tuple<T>(a: T, b: T) -> (T, T)`.
+
+Managed OO languages such as Java implement generics with **type erasure**. Objects live on the heap behind an object header, and stack variables pass uniform pointer-sized references, so the compiler emits **a single** bytecode body that moves references around—at the cost of boxing primitives onto the heap.
+
+As established in [The two sides of a type](/guide/types/representation-and-constraints/) and [Structs](/guide/types/structs/), Rust lays values flat on the stack with zero runtime object headers. A `u8` occupies 1 byte and needs no cleanup; a `String` occupies 24 bytes and must drop its heap buffer on scope exit.
+
+Because passing values on the stack requires knowing each slot's exact byte width at compile time, every Rust generic parameter `<T>` carries an implicit **`T: Sized`** bound by default. Unsized types such as `[u8]` or `str` (see [Slices and fat pointers](/guide/types/slices/)) cannot fill a bare `<T>` directly.
+
+Given headerless raw bytes of varying widths on the stack, the zero-overhead strategy is to scan every call site at compile time and emit specialized machine code for each concrete type actually used. That compile-time expansion from one generic definition into separate machine-code routines is called **monomorphization**—and matching type constructors, an unused generic function produces zero copies in the binary.
+
+The next program calls `swap_tuple` with `u8`, `u64`, and `String`, then stores each concrete instantiation's address in a function pointer (`fn(u8, u8) -> (u8, u8)` holds a code address) and prints them. Adding `#[inline(never)]` keeps `rustc` from inlining these tiny routines into `main` so their distinct addresses remain observable:
+
+<small class="code-source">Source: <code>examples/types/generics/src/bin/monomorphized-addresses.rs</code></small>
+<Code code={monomorphizedAddresses} lang="rust" />
+
+<small class="code-source">Program output (hex addresses vary per run, but all three are distinct)</small>
+```text
+u8     (1B) -> (2, 1), code addr = 0x102c79690
+u64    (8B) -> (20, 10), code addr = 0x102c796b0
+String (24B) -> (b, a), code addr = 0x102c79668
+distinct addresses? true
+```
+
+The output confirms the result directly: <span class="rr-keypoint">the compiled binary contains no generic `swap_tuple` function—only three separate machine-code routines at three distinct addresses.</span>
+
+<MonomorphizationDiagram />
+
+<Aside type="note" title="Monomorphization through the hard triangle">
+Monomorphization delivers zero-cost abstraction at runtime: calling `swap_tuple(1u8, 2u8)` produces the same machine instructions as a hand-written `swap_u8(a: u8, b: u8)`, with no heap boxing and no indirect jumps. The cost moves to **compile time and binary size**: instantiating a large generic function across a dozen concrete types compiles and embeds a dozen copies of its machine code.
+
+When a program must decide concrete types at runtime or keep only one copy of a function in the binary, Rust uses a separate dynamic dispatch mechanism rather than `<T>`—covered in [From static to dynamic: runtime limits of monomorphization](/guide/abstraction/static-and-dynamic/).
+</Aside>
+
+## Why bare `<T>` cannot even add two values
+
+First encountering monomorphization, programmers often picture it as compile-time text substitution and expect `fn add_values<T>(a: T, b: T) -> T { a + b }` to compile as long as callers only pass integers. Compare what a bare `<T>` permits and rejects in the example below:
+
+<small class="code-source">Source: <code>examples/types/generics/src/bin/bare-generic-limit.rs</code></small>
+<Code code={bareGenericLimit} lang="rust" />
+
+As written, the program prints `n = 20, s = new`: `keep_second<T>` drops `_first` at scope exit and moves `second` out by value, working identically for integers and `String`. Uncomment lines 6–8 (`add_values<T>`), however, and `rustc` immediately rejects the file with `error[E0369]`, even though `main` never calls `add_values`:
+
+<small class="code-source">Compiler output (after uncommenting lines 6–8 in bare-generic-limit.rs)</small>
+```text
+error[E0369]: cannot add `T` to `T`
+ --> types/generics/src/bin/bare-generic-limit.rs:7:7
+  |
+7 |     a + b
+  |     - ^ - T
+  |     |
+  |     T
+  |
+help: consider restricting type parameter `T` with trait `Add`
+```
+
+Why doesn't the compiler wait until a call site passes `i32` before checking `a + b`? Recall the rule established in [Tuples, functions, and expressions](/guide/types/functions-and-expressions/): **a function signature is an independent compile-time checking boundary.**
+
+In C++ templates, the compiler defers type-checking operations inside a template body until a caller substitutes concrete types. Passing an unsupported `Pair<u8>` surfaces errors deep inside library internals, and changing one line inside a library body can silently break downstream callers.
+
+<span class="rr-keypoint">Rust type-checks and borrow-checks a generic function once against its signature alone, before monomorphization expands anything.</span> Writing an unconstrained `<T>` promises the compiler that the body works for **every sized concrete type**. Without knowing which concrete type `T` will be, only three operations hold across all sized types: **moving by value, taking a reference (`&T` or `&mut T`), and dropping at scope exit**. That suffices for containers like `Pair<T>` and `Vec<T>` that store and shuttle values, while `+`, `==`, printing, and custom methods are all rejected.
+
+To perform domain operations on `T` without giving up signature-level checking, we must attach a compile-time capability constraint to `<T>`—a **trait**, such as the `Add` trait suggested in the error above. That is the subject of the next section.

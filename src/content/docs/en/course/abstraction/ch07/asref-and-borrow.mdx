@@ -1,0 +1,121 @@
+---
+title: "AsRef, AsMut, and Borrow: view traits and read-only APIs"
+description: Unpack AsRef, AsMut, and Borrow alongside ?Sized bounds to accept multiple borrowed input types, expose custom buffers with zero heap allocation, and uphold HashMap key equivalence.
+share: "`AsRef` and `AsMut` lend zero-allocation views across types; `Borrow` adds hash and equality equivalence."
+sidebar:
+  label: AsRef, AsMut, and Borrow
+  order: 6
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import asrefAndBorrow from '../../../../../../../examples/types/traits/src/bin/asref-and-borrow.rs?raw';
+
+`From` and `Into` in the previous section handle **by-value conversions**: the function takes ownership, often invalidating the caller's binding or allocating on the heap. Far more functions never need ownership—they need only **temporary read-only or mutable access** to inspect or update existing bytes.
+
+Think of checking a file path. A caller might hold a string literal, an owned `String`, or a `PathBuf`. Converting every input into an owned path solely to read an extension wastes allocations or consumes the caller's variable; to accept all of them with **zero heap allocation and without moving the caller's value**, the standard library provides **`AsRef`**, **`AsMut`**, and **`Borrow`**.
+
+## `AsRef<T>` and `AsMut<T>`: zero-allocation views and `?Sized`
+
+`core::convert` defines these two view traits as a matched pair:
+
+```rust
+pub trait AsRef<T: ?Sized> {
+    fn as_ref(&self) -> &T;
+}
+
+pub trait AsMut<T: ?Sized> {
+    fn as_mut(&mut self) -> &mut T;
+}
+```
+
+Neither method takes ownership or allocates heap memory. `as_ref(&self) -> &T` and `as_mut(&mut self) -> &mut T` project a shared or exclusive reference (an 8-byte thin pointer or a 16-byte fat pointer) out of the receiver while leaving the caller's variable completely intact.
+
+Notice **`T: ?Sized`** inside the angle brackets. As seen in [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/), generic parameters default to `T: Sized` so values fit in fixed stack slots. Yet borrowed views most often target dynamically sized types (DSTs) like `str`, `[u8]`, or `Path`.
+
+In `AsRef<T>`, `T` never stands alone by value—it always sits behind a reference `&T`. Because `&str`, `&[u8]`, and `&Path` are fixed 16-byte fat pointers (see [Slices and fat pointers](/guide/types/slices/)), adding Rust's lone relaxation bound `?Sized` ("size need not be known at compile time") lets `T` be `str`, `[u8]`, or `Path`. That single bound is how `std::fs::File::open<P: AsRef<Path>>(path: P)` accepts `"Cargo.toml"` and `&PathBuf` alike.
+
+## Multi-carrier inputs and custom buffers
+
+In practice, `AsRef` and `AsMut` connect two sides: generic functions accepting flexible borrowed inputs, and custom types lending views into internal buffers without exposing raw fields.
+
+### Path inputs and generic slices
+
+Two common parameter patterns appear in the excerpt below:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/asref-and-borrow.rs</code> (excerpt)</small>
+<Code code={asrefAndBorrow} lang="rust" anchor="path_and_slice" />
+
+First, `has_toml_ext` accepts any value that can lend a `&Path`. Notice the standard library's **"thin generic wrapper + non-generic core"** pattern: the public generic function holds a single call `has_toml_ext_inner(path.as_ref())` (normally inlined by the optimizer), while all parsing lives inside the non-generic `has_toml_ext_inner(path: &Path)`. Calling `has_toml_ext` with `&str`, `String`, `&Path`, and `PathBuf` emits only one copy of the real logic, avoiding the monomorphization bloat noted in the previous section.
+
+Second, `join_hosts` handles collections. Because a 24-byte `String` and a 16-byte `&str` have different element strides in contiguous memory, `&Vec<String>` cannot pass where `&[&str]` is expected. Accepting a slice `&[S]` with `S: AsRef<str>` lets both a literal slice `&[&str]` and a heap vector `&Vec<String>` share one zero-allocation loop.
+
+### The by-value trap and knowing when plain `&str` suffices
+
+Looking at `fn has_toml_ext<P: AsRef<Path>>(path: P)`, a natural question arises: if the function only reads the path, why take `path: P` by value instead of `path: &P`?
+
+The answer lies in the blanket impl for references and the default `Sized` bound. The standard library provides a blanket impl `impl<T: ?Sized, U: ?Sized> AsRef<U> for &T where T: AsRef<U>`, which is how `&str` elements satisfy `S: AsRef<str>` in `join_hosts` above. If `has_toml_ext` wrote `path: &P` instead, passing `"Cargo.toml"` (`&str`) would infer `P = str`, violating the implicit `P: Sized` bound (`E0277`) unless the signature added `+ ?Sized`.
+
+Taking `path: P` by value keeps the signature clean: `&str` and `&PathBuf` unify directly as sized `P = &str` and `P = &PathBuf`, and freshly built temporary `PathBuf`s pass right in. The catch is on the caller: **if you still need an owned variable afterward, pass `&` explicitly**:
+
+```rust
+let owned_path = PathBuf::from("config/service.toml");
+has_toml_ext(&owned_path); // infers P = &PathBuf; copies the reference, owned_path stays valid
+has_toml_ext(owned_path);  // infers P = PathBuf; moves ownership and drops on return (E0382 if reused)
+```
+
+From the API author's side, resist sprinkling `AsRef` on every read-only parameter. When a function only needs text, follow the rule from [Strings](/guide/types/strings/) and take plain `fn parse(s: &str)`. Passing `&String` converts automatically via [Deref coercion, method resolution, and API boundaries](/guide/pointers/deref-coercion/) with zero monomorphization bloat and crisp inference. Reach for `AsRef` only to cross unrelated target views (`&Path`, `&[u8]`) or bridge heterogeneous slice element strides (`&[S]`).
+
+### Implementing `AsRef` and `AsMut` on custom buffers
+
+On the data-provider side, wrapping a private buffer such as `struct FrameBuf(Vec<u8>)` does not require making the inner `Vec<u8>` public. Implementing `AsRef<[u8]>` and `AsMut<[u8]>` (the standard library supplies an analogous blanket `AsMut<U> for &mut T`) lets `FrameBuf` flow straight into `xor_mask` right alongside a stack array `[u8; 2]`:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/asref-and-borrow.rs</code> (excerpt)</small>
+<Code code={asrefAndBorrow} lang="rust" anchor="frame_buf" />
+
+## `Borrow<T>`: semantic equivalence and the reflexive trade-off
+
+In `core::borrow`, `Borrow` looks nearly identical to `AsRef`:
+
+```rust
+pub trait Borrow<Borrowed: ?Sized> {
+    fn borrow(&self) -> &Borrowed;
+}
+```
+
+Why does the standard library keep both? Two deliberate design splits separate them.
+
+First is a **hash, equality, and ordering guarantee**. `AsRef` promises only a cheap reference conversion—`String` implements `AsRef<str>`, `AsRef<[u8]>`, and `AsRef<Path>` without claiming those views compare or hash identically to `String`. `Borrow` adds a strict invariant: <span class="rr-keypoint">the borrowed `&Borrowed` must produce the exact same `Hash`, `Eq`, and `Ord` outcomes as the owning type.</span>
+
+Second is the **trade-off between a reflexive blanket and a reference blanket**. Look at `HashMap<K, V>::get`, whose signature constrains the map's key type `K`: `fn get<Q: ?Sized>(&self, k: &Q) where K: Borrow<Q>`. It must let callers look up `HashMap<String, u16>` with `&str` (`String: Borrow<str>`) *and* look up `HashMap<u64, u16>` with `&u64` (`u64: Borrow<u64>`). That requires every key type `K` to satisfy `K: Borrow<K>`, so the standard library defines the reflexive blanket `impl<T: ?Sized> Borrow<T> for T`.
+
+`AsRef`, by contrast, already ships the reference blanket `impl<T: ?Sized, U: ?Sized> AsRef<U> for &T where T: AsRef<U>`. Adding a reflexive `impl<T: ?Sized> AsRef<T> for T` on top would collide at `AsRef<&U> for &U` and fail with `E0119`. Hence `AsRef` omits the global reflexive blanket and adds self-implementations per concrete type (`str`, `Path`, `[T]`) instead.
+
+| Comparison | `AsRef<T>` (view conversion) | `Borrow<T>` (equivalent borrow) |
+| --- | --- | --- |
+| **Hash and equality guarantee** | **None** (one type may expose unrelated views) | **Strict equivalence** (`Hash`, `Eq`, and `Ord` must match) |
+| **Blanket strategy** | Bridges `&T` / `&mut T` (no global reflexive impl) | Global reflexive **`impl<T: ?Sized> Borrow<T> for T`** |
+| **Typical API role** | Flexible read-only inputs like paths and byte slices (`File::open`) | Associative lookups (`HashMap::get`) and `ToOwned` |
+
+This resolves the detail noted back in [Key-value maps](/guide/types/hashmaps/): why does `HashMap<String, u16>::get("gateway")` accept a `&str` without allocating a `String`? Because `get` bounds `K: Borrow<Q>`: passing `&String` hits the reflexive impl, while passing `"gateway"` hits `String: Borrow<str>` with guaranteed identical bucket hashing. `RouteEntry::match_port` below demonstrates the same `K: Borrow<Q>` pattern:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/asref-and-borrow.rs</code> (excerpt)</small>
+<Code code={asrefAndBorrow} lang="rust" anchor="borrow_lookup" />
+
+<Aside type="caution" title="The Borrow invariant on custom map keys">
+Suppose you define a case-insensitive key `CaseInsensitiveKey(String)` whose `Hash` and `Eq` lowercase the text. Implementing `AsRef<str>` to read its string bytes is fine, yet **implementing `Borrow<str>` is a bug**: `str`'s standard `Hash` is case-sensitive, so `map.get("Gateway")` hashes to a different bucket than the inserted key and silently misses existing entries.
+</Aside>
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/asref-and-borrow.rs</code></small>
+<Code code={asrefAndBorrow} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+toml? literal=true, borrowed=true
+owned_path still valid: config/service.toml
+static  = db-primary, db-replica
+dynamic = cache-01, cache-02
+masked frame=[254, 253, 252], hdr=[239, 223]
+borrow lookup: entry=Some(8443), map=Some(8443)
+```
+
+`AsRef` and `Borrow` lend views downward from owners without allocating. What about going the other way—promoting a borrowed `&str` back into a heap-allocated owner—or narrowing untrusted input that might fail? The next section finishes the standard conversion map with `TryFrom`, `ToOwned`, `Default`, and cost-signaling method prefixes.
