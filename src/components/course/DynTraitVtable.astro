@@ -34,7 +34,8 @@ const t = en
 			rodata: 'read-only data · vtable',
 			vtableCode: '<Article as Summary> vtable',
 			vtDrop: 'drop_in_place',
-			vtLayout: 'size: 24, align: 8',
+			vtSize: 'size: 24',
+			vtAlign: 'align: 8',
 			vtMethod1: 'summarize',
 			vtMethod2: '-> Article::summarize',
 		}
@@ -63,7 +64,8 @@ const t = en
 			rodata: '只读静态段 · 虚表',
 			vtableCode: '<Article as Summary> vtable',
 			vtDrop: 'drop_in_place',
-			vtLayout: 'size: 24, align: 8',
+			vtSize: 'size: 24',
+			vtAlign: 'align: 8',
 			vtMethod1: 'summarize',
 			vtMethod2: '-> Article::summarize',
 		};
@@ -117,8 +119,10 @@ const t = en
 		<rect class="panel" x="420" y="272" width="188" height="36" rx="6"></rect>
 		<text class="code" x="514" y="295" text-anchor="middle">{t.vtDrop}</text>
 
-		<rect class="panel" x="420" y="316" width="188" height="36" rx="6"></rect>
-		<text class="code" x="514" y="339" text-anchor="middle">{t.vtLayout}</text>
+		<rect class="panel" x="420" y="316" width="90" height="36" rx="6"></rect>
+		<text class="code" x="465" y="339" text-anchor="middle">{t.vtSize}</text>
+		<rect class="panel" x="518" y="316" width="90" height="36" rx="6"></rect>
+		<text class="code" x="563" y="339" text-anchor="middle">{t.vtAlign}</text>
 
 		<rect class="slot" x="420" y="360" width="188" height="48" rx="6"></rect>
 		<text class="code" x="514" y="381" text-anchor="middle">{t.vtMethod1}</text>

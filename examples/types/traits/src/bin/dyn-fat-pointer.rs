@@ -9,7 +9,7 @@ struct Article {
 }
 
 struct Metric {
-    name: &'static str,
+    code: u32,
     value: u64,
 }
 
@@ -21,35 +21,40 @@ impl Summary for Article {
 
 impl Summary for Metric {
     fn summarize(&self) -> String {
-        format!("Metric: {}={}", self.name, self.value)
+        format!("code #{} = {}", self.code, self.value)
     }
 }
 
-// ANCHOR: solve_boundaries
+// ANCHOR: choose_item
 fn choose_item(is_article: bool) -> Box<dyn Summary> {
     if is_article {
         Box::new(Article { title: String::from("Breaking") })
     } else {
-        Box::new(Metric { name: "mem_mb", value: 512 })
+        Box::new(Metric { code: 500, value: 512 })
     }
 }
+// ANCHOR_END: choose_item
 
 fn main() {
+    // ANCHOR: pointer_sizes
     let post = Article { title: String::from("News") };
-    let cpu = Metric { name: "cpu", value: 42 };
+    let r1: &Article = &post;
+    let r2: &dyn Summary = &post;
+    println!("size of Article / Metric = {} / {} bytes", size_of::<Article>(), size_of::<Metric>());
+    println!("size of &Article         = {} bytes", size_of::<&Article>());
+    println!("size of &dyn Summary     = {} bytes", size_of::<&dyn Summary>());
+    println!("size of Box<dyn Summary> = {} bytes", size_of::<Box<dyn Summary>>());
+    println!("r1 = {}, r2 = {}", r1.summarize(), r2.summarize());
+    // ANCHOR_END: pointer_sizes
 
-    let thin_ref: &Article = &post;
-    let fat_ref: &dyn Summary = &post;
-    println!("size of &Article      = {} bytes", size_of::<&Article>());
-    println!("size of &dyn Summary  = {} bytes", size_of::<&dyn Summary>());
-    println!("thin = {}, fat = {}", thin_ref.summarize(), fat_ref.summarize());
-
-    let dashboard: Vec<&dyn Summary> = vec![&post, &cpu];
+    // ANCHOR: solve_boundaries
+    let status = Metric { code: 200, value: 42 };
+    let dashboard: Vec<&dyn Summary> = vec![&post, &status];
     for widget in dashboard {
         println!("dashboard item -> {}", widget.summarize());
     }
 
     let dynamic_choice = choose_item(false);
     println!("chosen at runtime -> {}", dynamic_choice.summarize());
+    // ANCHOR_END: solve_boundaries
 }
-// ANCHOR_END: solve_boundaries

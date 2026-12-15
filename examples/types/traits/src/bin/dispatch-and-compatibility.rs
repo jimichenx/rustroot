@@ -8,7 +8,7 @@ struct Article {
 }
 
 struct Metric {
-    name: &'static str,
+    code: u32,
     value: u64,
 }
 
@@ -20,7 +20,7 @@ impl Summary for Article {
 
 impl Summary for Metric {
     fn summarize(&self) -> String {
-        format!("Metric: {}={}", self.name, self.value)
+        format!("code #{} = {}", self.code, self.value)
     }
 }
 
@@ -45,10 +45,10 @@ trait NotDynCompatible {
 
 fn main() {
     let post = Article { title: String::from("Rust") };
-    let cpu = Metric { name: "cpu", value: 99 };
+    let status = Metric { code: 200, value: 99 };
 
-    println!("static:  {} | {}", notify_static(&post), notify_static(&cpu));
-    println!("dynamic: {} | {}", notify_dynamic(&post), notify_dynamic(&cpu));
+    println!("static:  {} | {}", notify_static(&post), notify_static(&status));
+    println!("dynamic: {} | {}", notify_dynamic(&post), notify_dynamic(&status));
 
     // let _bad: &dyn NotDynCompatible;
 }

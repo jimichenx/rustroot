@@ -1,0 +1,156 @@
+---
+/**
+ * 8.1「静态单态化的两道运行时边界：Vec 连续槽位与 impl Trait 返回槽位」。
+ * 上面板：边界一 vec![Article, Metric] —— 步长锁死为 24B（Vec<Article>），16B 的 Metric 留下 8B 空缺且释放逻辑不匹配，触发 E0308。
+ * 中面板：边界二 choose_item(is_article) -> impl Summary —— 运行期两支分别产出 24B Article 与 16B Metric，调用方 main 栈帧无法在编译期锁定单一返回槽位宽度、summarize 入口与 drop 路径，触发 E0308。
+ * 下栏：物理收束 —— 按值存放撞上尺寸不一与裸字节无身份，唯一出路是退回定长指针并补回运行时元数据（衔接 8.2 的 16B 胖指针）。
+ * 变量与类型对齐 examples/types/traits/src/bin/static-boundaries.rs。
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'无论是在堆上按固定步长排布的 Vec，还是在调用方栈帧上预留的 -> impl Summary 返回槽位，编译期都必须锁定唯一字节宽与释放逻辑；24 字节的 Article 与 16 字节的 Metric 物理上装不进同一个裸槽位。',
+		title: '静态单态化的两道运行时边界：异构 Vec 与 impl Trait 跨分支返回',
+		desc: '图分三层。上面板展示边界一：连续数组 Vec 步长锁死（vec![Article, Metric] -> E0308）。槽位 [0] 放入 24 字节的 Article（含堆上 String，离开作用域需 drop），将容器锁定为 Vec<Article>、步长 24B 且无对象头；槽位 [1] 试图放入 16 字节的 Metric（纯标量，无堆释放），在 24B 虚线框内空出 8B 且释放逻辑冲突。中面板展示边界二：impl Trait 栈帧返回槽位锁死（-> impl Summary -> E0308）。左侧两条运行期分支 if true -> Article（24B，需释放堆串）与 else -> Metric（16B，无堆释放）经虚线箭头汇向右侧 main 栈帧中的单一返回槽位，编译期无法决定预留 24B 还是 16B，也无法写死 summarize 入口与 drop 路径。底栏收束物理出路：按值存放卡在尺寸不一与裸字节无身份，必须退回定长指针并补回运行时元数据（见下节 16B 胖指针）。',
+		p1Title: '边界一：连续数组 Vec 步长锁死',
+		p1Code: 'vec![Article, Metric] -> E0308',
+		p1Sub: '首元素把容器锁定为 Vec<Article>（步长 24B，无对象头）',
+		slot0Code: '[0] Article · 24B',
+		slot0Sub: '含堆上 String · 离开作用域需 drop',
+		slot1Code: '[1] Metric · 16B',
+		slot1Sub: '纯标量 · 无堆释放',
+		gapCode: '空缺 8B',
+		gapSub: '类型冲突',
+		p1Foot: '步长对不上（16B ≠ 24B），且释放路径不同 → 无法混装进同一块连续内存',
+		p2Title: '边界二：impl Trait 栈帧返回槽位锁死',
+		p2Code: '-> impl Summary -> E0308',
+		p2Sub: 'impl Summary 只向调用方隐藏类型名，底层仍是静态单态化，必须锁定唯一返回类型',
+		br1Code: 'if true -> Article',
+		br1Sub: '24B · 需释放堆串',
+		br2Code: 'else -> Metric',
+		br2Sub: '16B · 无堆释放',
+		midTop: '运行期二选一',
+		midBot: '编译期未知',
+		retTitle: 'main 栈帧的单一返回槽位',
+		retQuestion: '预留 24B 还是 16B？',
+		retSub1: '编译期无法写死 summarize 入口',
+		retSub2: '也无法写死离开作用域的 drop 路径',
+		footLeftSub: '按值存放的死胡同',
+		footLeftCode: '尺寸不一 + 裸字节无身份',
+		footRightSub: '运行期多态的物理出路（下节展开）',
+		footRightCode: '定长指针 + 运行时元数据',
+	},
+	en: {
+		caption:
+			'Both a contiguous heap Vec and a stack return slot for -> impl Summary require one fixed byte width and drop path at compile time; a 24-byte Article and a 16-byte Metric cannot share the same bare slot.',
+		title: 'Two runtime limits of monomorphization: heterogeneous Vec and branching impl Trait return',
+		desc: 'Three stacked bands. Top band shows Boundary 1: Vec fixes one element stride (vec![Article, Metric] -> E0308). Slot [0] holds a 24B Article (owns heap String, needs drop), locking the container to Vec<Article> with a 24B stride and no object header. Slot [1] tries to store a 16B Metric (scalars only, no drop), leaving an 8B dashed gap inside the 24B slot with mismatched drop logic. Middle band shows Boundary 2: impl Trait fixes one return slot (-> impl Summary -> E0308). Two runtime branches on the left, if true -> Article (24B, drops heap String) and else -> Metric (16B, no heap drop), point via dashed arrows to a single return slot in main on the right that cannot reserve both 24B and 16B or hardcode summarize() and drop. Bottom band summarizes the physical escape: by-value storage hits varied size and bare bytes, so runtime polymorphism requires a fixed-width pointer plus runtime metadata (next lesson).',
+		p1Title: 'Boundary 1: Vec fixes one element stride',
+		p1Code: 'vec![Article, Metric] -> E0308',
+		p1Sub: 'First item locks Vec<Article> (24B stride, no object header)',
+		slot0Code: '[0] Article · 24B',
+		slot0Sub: 'owns heap String · needs drop',
+		slot1Code: '[1] Metric · 16B',
+		slot1Sub: 'scalars only · no drop',
+		gapCode: '8B gap',
+		gapSub: 'mismatch',
+		p1Foot: 'Stride (16B ≠ 24B) and drop logic disagree → cannot share one contiguous array',
+		p2Title: 'Boundary 2: impl Trait fixes one return slot',
+		p2Code: '-> impl Summary -> E0308',
+		p2Sub: 'impl Summary only hides the name; monomorphization still requires one concrete type',
+		br1Code: 'if true -> Article',
+		br1Sub: '24B · drops heap String',
+		br2Code: 'else -> Metric',
+		br2Sub: '16B · no heap drop',
+		midTop: 'chosen at runtime',
+		midBot: 'unknown now',
+		retTitle: 'Single return slot in main',
+		retQuestion: 'reserve 24B or 16B?',
+		retSub1: 'cannot hardcode summarize()',
+		retSub2: 'or the scope-exit drop path',
+		footLeftSub: 'By-value dead end',
+		footLeftCode: 'varied size + bare bytes',
+		footRightSub: 'Runtime polymorphism (next)',
+		footRightCode: 'fixed ptr + runtime metadata',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 432" role="img" aria-labelledby="sdb-title sdb-desc">
+		<title id="sdb-title">{t.title}</title>
+		<desc id="sdb-desc">{t.desc}</desc>
+
+		{/* 先画所有矩形框 */}
+		<rect class="panel" x="10" y="12" width="620" height="142" rx="10"></rect>
+		<rect class="slot" x="26" y="66" width="288" height="58" rx="6"></rect>
+		<rect class="freed" x="326" y="66" width="288" height="58" rx="6"></rect>
+		<rect class="object" x="326" y="66" width="192" height="58" rx="6"></rect>
+
+		<rect class="panel" x="10" y="166" width="620" height="178" rx="10"></rect>
+		<rect class="slot" x="26" y="220" width="216" height="48" rx="6"></rect>
+		<rect class="slot" x="26" y="280" width="216" height="48" rx="6"></rect>
+		<rect class="freed" x="354" y="220" width="260" height="108" rx="8"></rect>
+
+		<rect class="panel" x="10" y="356" width="620" height="64" rx="10"></rect>
+		<rect class="freed" x="26" y="368" width="256" height="40" rx="6"></rect>
+		<rect class="slot" x="346" y="368" width="268" height="40" rx="6"></rect>
+
+		{/* 再画箭头 */}
+		<path class="arrow danger" d="M 244 244 L 348 262" marker-end="url(#sdb-head-muted)"></path>
+		<path class="arrow danger" d="M 244 304 L 348 286" marker-end="url(#sdb-head-muted)"></path>
+		<path class="arrow" d="M 288 388 H 338" marker-end="url(#sdb-head)"></path>
+
+		{/* 最后画文字 */}
+		<text class="edge-label" x="24" y="34">{t.p1Title}</text>
+		<text class="code" x="616" y="34" text-anchor="end">{t.p1Code}</text>
+		<text class="edge-sub" x="24" y="53">{t.p1Sub}</text>
+		<text class="code" x="170" y="91" text-anchor="middle">{t.slot0Code}</text>
+		<text class="edge-sub" x="170" y="111" text-anchor="middle">{t.slot0Sub}</text>
+		<text class="code" x="422" y="91" text-anchor="middle">{t.slot1Code}</text>
+		<text class="edge-sub" x="422" y="111" text-anchor="middle">{t.slot1Sub}</text>
+		<text class="code" x="566" y="91" text-anchor="middle">{t.gapCode}</text>
+		<text class="edge-sub" x="566" y="111" text-anchor="middle">{t.gapSub}</text>
+		<text class="edge-sub" x="320" y="143" text-anchor="middle">{t.p1Foot}</text>
+
+		<text class="edge-label" x="24" y="188">{t.p2Title}</text>
+		<text class="code" x="616" y="188" text-anchor="end">{t.p2Code}</text>
+		<text class="edge-sub" x="24" y="207">{t.p2Sub}</text>
+		<text class="code" x="134" y="241" text-anchor="middle">{t.br1Code}</text>
+		<text class="edge-sub" x="134" y="259" text-anchor="middle">{t.br1Sub}</text>
+		<text class="code" x="134" y="301" text-anchor="middle">{t.br2Code}</text>
+		<text class="edge-sub" x="134" y="319" text-anchor="middle">{t.br2Sub}</text>
+		<text class="edge-sub" x="296" y="232" text-anchor="middle">{t.midTop}</text>
+		<text class="edge-sub" x="296" y="324" text-anchor="middle">{t.midBot}</text>
+		<text class="edge-label" x="484" y="244" text-anchor="middle">{t.retTitle}</text>
+		<text class="code" x="484" y="270" text-anchor="middle">{t.retQuestion}</text>
+		<text class="edge-sub" x="484" y="294" text-anchor="middle">{t.retSub1}</text>
+		<text class="edge-sub" x="484" y="314" text-anchor="middle">{t.retSub2}</text>
+
+		<text class="edge-sub" x="154" y="384" text-anchor="middle">{t.footLeftSub}</text>
+		<text class="code" x="154" y="401" text-anchor="middle">{t.footLeftCode}</text>
+		<text class="edge-sub" x="480" y="384" text-anchor="middle">{t.footRightSub}</text>
+		<text class="code" x="480" y="401" text-anchor="middle">{t.footRightCode}</text>
+
+		<defs>
+			<marker id="sdb-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="sdb-head-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

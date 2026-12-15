@@ -2,9 +2,13 @@
 title: "没有 class 和 extends，如何组织代码与选型多态？"
 description: 拆开传统面向对象 class 的三合一耦合结构，用结构体组合与 Trait 替代继承树，确立「闭合集合用 enum、开放集合用泛型或 dyn Trait」的架构选型判据。
 share: "结构体组合管复用。变体固定选 `enum`，向外部开放扩展才选泛型或 `dyn Trait`。"
+draft: true
 sidebar:
   label: 多态架构选型与 OOP 对照
   order: 4
+  badge:
+    text: 草稿
+    variant: caution
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -22,14 +26,14 @@ Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨
 <ClassUnbundling />
 
 - **定义物理内存布局 → `struct` 或 `enum`**：只决定栈/堆字节如何排列，不附带隐藏对象头或虚表；
-- **复用字段与内部逻辑 → 结构体组合（Composition）**：若 `AdminUser` 与 `NormalUser` 都需要基础账号字段，直接定义 `struct AccountCore { id: u64, email: String }` 并作为普通字段内嵌进 `AdminUser { core: AccountCore, role_level: u8 }`，内存连续平铺；
+- **复用字段与通用逻辑 → 结构体组合与 Trait 默认方法**：若 `AdminUser` 与 `NormalUser` 都需要基础账号字段，直接定义 `struct AccountCore { id: u64, email: String }` 并作为普通字段内嵌进 `AdminUser { core: AccountCore, role_level: u8 }`，内存连续平铺；若要跨不同类型复用通用行为逻辑，则使用[Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)中的 Trait 默认方法，两者均无需继承树；
 - **承诺跨类型多态行为 → 按需实现 Trait**：不需要多态的类型不承担任何虚表成本；需要时再通过 `<T: Trait>` 或 `dyn Trait` 接入。
 
 ## 多态选型判据：闭合集合与开放集合
 
 当业务出现「多种形态执行同一项操作」的需求时，不少刚转向 Rust 的开发者（及缺乏约束提示的 AI 代码）会顺着 OOP 接口惯性，把固定业务状态也定义成 `trait State` 加 `Box<dyn State>`——在 Rust 中，这通常属于引入无谓堆分配与虚表跳转的反模式。
 
-<span class="rr-keypoint">在 `enum` 与 `Trait` 之间做架构选型的首要判据，是看这组类型的集合对外部扩展是闭合的（Closed）还是开放的（Open）：</span>
+<span class="rr-keypoint">在 `enum` 与 Trait 之间做架构选型的首要判据，是看这组类型的集合对外部扩展是闭合的（Closed）还是开放的（Open）：</span>
 
 ### 变体集合已知且闭合 → 选 `enum`
 
@@ -38,11 +42,17 @@ Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/closed-vs-open.rs</code>（节选）</small>
 <Code code={closedVsOpen} lang="rust" anchor="closed_enum" />
 
-选用 `enum` 同时兼顾三项收益：① **栈上连续内联**（`PaymentMethod` 固定占 24 字节，装入 `Vec<PaymentMethod>` 无独立堆分配与 `vtable` 跳转）；② **编译期穷尽保护**（日后新增第 4 种变体时，全项目漏改的 `match` 自动报 `E0004`）；③ **新增操作轻量**（补充 `refund(&self)` 方法只需新增一个 `match` 函数，不改动各变体结构）。
+选用 `enum` 同时兼顾三项收益：
 
-### 允许外部自由扩展新类型 → 选 `Trait`
+- **栈上连续内联**：`PaymentMethod` 固定占 24 字节，装入 `Vec<PaymentMethod>` 时无需独立堆分配，也没有 `vtable` 跳转；
+- **编译期穷尽保护**：日后新增第 4 种变体时，全项目漏改的 `match` 自动报 `E0004`；
+- **新增操作轻量**：补充 `refund(&self)` 方法只需新增一个 `match` 函数，不改动各变体结构。
 
-反过来，若你在编写基础告警框架 `Notifier`，除内置邮件与 Webhook 外，**要求外部业务团队能在不修改框架源码的前提下自行定义 `SlackNotifier` 接入**，这类**开放集合**无法用闭合的 `enum` 表达，应选用 **`Trait`**：
+使用 `enum` 时要留意一条内存边界：它的实例按最大变体定长。如果某个极少出现的变体远大于其他变体，整组 `Vec` 都会按这个最大尺寸占位；此时不必退回 `dyn Trait`，只需把那个超大变体单独装进 `Box<T>`，就能在保留闭合穷尽检查的同时把栈尺寸压回指针大小。
+
+### 允许外部自由扩展新类型 → 选 Trait
+
+反过来，若你在编写基础告警框架 `Notifier`，除内置邮件与 Webhook 外，**要求外部业务团队能在不修改框架源码的前提下自行定义 `SlackNotifier` 接入**，这类**开放集合**无法用闭合的 `enum` 表达，应选用 **Trait**：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/closed-vs-open.rs</code>（节选）</small>
 <Code code={closedVsOpen} lang="rust" anchor="open_trait" />
@@ -52,8 +62,14 @@ Rust 将这三项职责拆分为彼此正交的独立机制，按需取用（跨
 | 选型方案 | 适用前提 | 新增操作 | 新增数据类型/变体 | 内存与运行期成本 |
 | --- | --- | --- | --- | --- |
 | **闭合和类型 `enum`** | **变体种类已知且固定**（订单状态、AST/JSON 节点） | 仅新增一个 `match` 函数 | 修改 `enum` 定义，编译器提示所有 `match` 补齐分支 | **栈内联**，零额外堆分配，零 `vtable`，可内联 |
-| **静态泛型 `<T: Trait>`** | **开放集合 + 同质调用**（编译期确定当次具体类型） | 在 `Trait` 新增无默认方法需各实现者补写 | 外部模块写 `impl Trait for NewType` 即可接入 | **8B 瘦指针**，直接跳转可内联；二进制体积随类型数增长 |
+| **静态泛型 `<T: Trait>`** | **开放集合 + 同质调用**（编译期确定当次具体类型） | 在 Trait 新增无默认方法需各实现者补写 | 外部模块写 `impl Trait for NewType` 即可接入 | **8B 瘦指针**，直接跳转可内联；二进制体积随类型数增长 |
 | **动态分发 `dyn Trait`** | **开放集合 + 异构集合或运行期分支**（插件列表） | 同上，且须遵守 `dyn` 兼容性三条限制 | 外部新类型实现后可直接混装进同一容器 | **16B 胖指针**，查 `vtable` 间接跳转，无法内联 |
+
+在架构设计或代码审查（包括审查 AI 生成的接口代码）时，可以按下面三步顺次敲定方案：
+
+1. **先问扩展边界**：变体集合是否需要向外部开放？只要种类已知且固定，直接选 `enum`，不要顺手写成 `trait State` 加 `Box<dyn State>`；
+2. **再问调用形态**：开放集合里，每次调用是否只面对单一具体类型？如果是，默认选静态泛型 `<T: Trait>` 保留内联优化；
+3. **最后才开动态分发**：确认需要异构容器混装、运行期跨分支返回，或刻意隔离单态化带来的编译耗时与代码体积膨胀，再选 `&dyn Trait` 或 `Box<dyn Trait>`。
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/closed-vs-open.rs</code></small>
 <Code code={closedVsOpen} lang="rust" collapse={12} />
@@ -68,4 +84,4 @@ Email to ops@example.com: deploy finished
 POST https://hooks.internal/alert: deploy finished
 ```
 
-掌握了接收者三件套、`Option<T>`、关联类型、一揽子实现与静态单态化之后，下一章进入本篇收官——**[迭代器与闭包](/guide/abstraction/iterators-and-closures/)**，剥开日常最高频的 `for` 循环与 `|x| ...` 闭包外壳，看这些基础机制如何在标准库中合流为零成本流水线。
+掌握了泛型、Trait、动静态分发与多态选型之后，下一章进入本篇收官——**[迭代器与闭包](/guide/abstraction/iterators-and-closures/)**，剥开日常最高频的 `for` 循环与 `|x| ...` 闭包外壳，看这些基础机制如何在标准库中合流为零成本流水线。

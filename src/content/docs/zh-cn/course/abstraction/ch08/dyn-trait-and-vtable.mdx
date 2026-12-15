@@ -2,30 +2,40 @@
 title: "dyn Trait 与 vtable：16 字节胖指针的物理真相"
 description: 从 dyn Trait 与 &(dyn Trait) 的两层类型构造出发，说明为什么 dyn Trait 是动态大小类型，拆解 16 字节胖指针 (data_ptr, vtable_ptr) 与只读虚表的布局，化解异构集合与运行期分支返回问题。
 share: "`dyn Trait` 擦除具体类型。`&dyn Trait` 用 16 字节并存数据地址与只读虚表指针。"
+draft: true
 sidebar:
   label: dyn Trait 与 16 字节胖指针
   order: 2
+  badge:
+    text: 草稿
+    variant: caution
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
 import DynTraitVtable from '../../../../../../components/course/DynTraitVtable.astro';
 import dynFatPointer from '../../../../../../../examples/types/traits/src/bin/dyn-fat-pointer.rs?raw';
 
-上一节定位了静态单态化的两处边界：无法将 `Article` 与 `Metric` 直接混装进同一个 `Vec`，也无法在 `if / else` 运行期分支中按值返回不同的具体结构体。顺着[切片与胖指针](/guide/types/slices/)建立的「动态大小类型 + 胖指针」模型，本节分三步推导出动态多态的内存结构。
+上一节定位了静态单态化的两处边界：无法将 `Article` 与 `Metric` 混装进同一个 `Vec`，也无法在 `if / else` 运行期分支中通过 `-> impl Summary` 返回不同的具体结构体。顺着[切片与胖指针](/guide/types/slices/)建立的「动态大小类型 + 胖指针」模型，本节分三步推导出动态多态的内存结构。
 
 ## 从 `Summary` Trait 到动态大小类型 `dyn Summary`
 
-在[Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)中确认过，裸 `Summary` 只是 Trait 而非类型（报 `E0782`）。要把所有实现了 `Summary` 的实例归入同一种类型，先用关键字 **`dyn`**（Dynamic 缩写）充当类型构造器，合成出擦除具体类型身份的新类型——**`dyn Summary`**。
+在[Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)中确认过，裸 `Summary` 只是 Trait 而非具体类型（报 `E0782`）。要把所有实现了 `Summary` 的实例归入同一种类型，需要用关键字 **`dyn`**（Dynamic 缩写）充当类型构造器，合成出擦除具体类型身份的新类型——**`dyn Summary`**。
 
-一旦擦除了底层具体类型，`dyn Summary` 在编译期占多少字节便无从确定：底层可能是 24 字节的 `Article`、24 字节但布局不同的 `Metric`，也可能是其他模块定义的 1 字节 `TinyBadge(u8)`。因此，与擦除了长度的裸切片 `[i32]` 一样，**`dyn Summary` 是编译期大小未知的动态大小类型（DST，未实现 `Sized`）**，不能直接作为局部变量或参数按值放在栈上。
+一旦擦除底层具体类型，编译器就无从知道 `dyn Summary` 究竟对应谁：底层可能是占 24 字节且携带堆字符串的 `Article`，也可能是占 16 字节、无需堆释放的 `Metric`。因此，与擦除了长度的裸切片 `[i32]` 一样，**`dyn Summary` 是编译期大小未知的动态大小类型（DST，未实现 `Sized`）**，不能直接作为局部变量或参数按值放在栈上。
 
 ## 套上指针构造器：16 字节胖指针 `&dyn Summary`
 
 要使用 DST，必须在外层再套一层引用或堆指针构造器，合成出 **`&dyn Summary`**（语法优先级等价于 **`&(dyn Summary)`**，堆独占版本则是 **`Box<dyn Summary>`**）。
 
-再按信息守恒核对指针大小：普通引用 `&Article` 在 64 位栈上只占 **8 字节**（仅存数据起始地址 `data_ptr`）。但 `Article` 实例在内存中是不含对象头的裸字节；若擦除具体类型后的 `&dyn Summary` 依然只存 `data_ptr`，运行期调用 `item.summarize()` 时 CPU 面对裸字节将无处查找 `<Article as Summary>::summarize` 的函数地址。
+再按信息守恒核对运行时需要的元数据。普通引用 `r1: &Article` 在 64 位栈上只占 **8 字节**（仅存数据起始地址 `data_ptr`），因为具体类型 `Article` 保留在编译期类型信息里。但内存里的 `Article` 实例是不含对象头的裸字节，如果擦除具体类型后的 `r2: &dyn Summary` 依然只存 `data_ptr`，运行期调用 `r2.summarize()` 时，CPU 将无处查找 `<Article as Summary>::summarize` 的入口地址，也无从得知实例的大小与释放方式。
 
-为了不把 Trait 中所有方法的函数指针都塞进栈变量里造成膨胀，编译器在可执行文件的**只读静态数据段（Read-Only Data Segment）**中为每份具体实现（如 `impl Summary for Article`）生成唯一一张只读的**虚表（Virtual Method Table，简称 `vtable`）**，而在栈上的 `&dyn Summary` 变量中固定并列存放**两个 8 字节地址（共 16 字节）**：
+这些补回来的元数据该放在哪里？物理上有三条路，前两条都行不通：
+
+1. **直接塞进栈上的指针变量**：一个 Trait 可能包含十几个方法，把所有函数地址连同大小、对齐全塞进栈变量，指针体积会随方法数量膨胀，不同 Trait 的指针尺寸也无法统一。
+2. **塞进实例内部的对象头（C++ 与 Java 的常见做法）**：每个 `Article` 实例都要额外携带一个虚表指针，哪怕程序全程只做静态分发也要承担这笔内存开销；同时，Rust 允许事后为第三方结构体实现新 Trait，无法回头改写已有结构体的内存布局。
+3. **外置到只读静态段的虚表（Virtual Method Table，简称 `vtable`）**：编译器在可执行文件的**只读静态数据段（Read-Only Data Segment）**中，为每份具体实现（如 `impl Summary for Article`）生成唯一一张只读的 `vtable`。栈上的 `&dyn Summary` 则固定并列存放**两个 8 字节地址（共 16 字节）**。
+
+<span class="rr-keypoint">Rust 不在结构体内部附加对象头，而是把虚表指针外置到胖指针里，只在真正需要动态分发时才承担这 8 字节开销。</span>
 
 <DynTraitVtable />
 
@@ -33,33 +43,63 @@ import dynFatPointer from '../../../../../../../examples/types/traits/src/bin/dy
 
 1. **第 1 个机器字 `data_ptr`（8 字节）**：指向栈上或堆上的真实实例裸数据（如 `post: Article`）；
 2. **第 2 个机器字 `vtable_ptr`（8 字节）**：指向只读静态段中的 `<Article as Summary> vtable`（程序中即使有上千个 `Article` 转成的 `&dyn Summary`，它们的 `vtable_ptr` 也共享指向这同一张静态表）；
-3. **只读虚表 `vtable` 的固定槽位**：依次记录释放函数指针 **`drop_in_place`**（供 `Box<dyn Summary>` 释放底层堆资源时调用）、具体类型的字节大小 **`size`** 与对齐 **`align`**，以及各 Trait 方法的机器码入口地址（如 `summarize -> Article::summarize`）。
+3. **只读虚表 `vtable` 的固定槽位**：依次记录释放函数指针 **`drop_in_place`**、具体类型的字节大小 **`size`** 与对齐 **`align`**，以及各 Trait 方法的机器码入口地址（如 `summarize -> Article::summarize`）。
+
+图中展示的是 64 位平台上虚表的典型构成，Rust 不将胖指针与虚表内部字段的排列顺序作为稳定 ABI 保证。同一套「具体指针壳 + `vtable_ptr`」的组合也适用于可变引用与堆智能指针：`&dyn Summary`、`&mut dyn Summary` 与 `Box<dyn Summary>` 在 64 位平台上统一占 **16 字节**。
+
+可以直接用 `size_of` 在代码里核对这几个尺寸：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code>（节选）</small>
+<Code code={dynFatPointer} lang="rust" anchor="pointer_sizes" />
 
 ## 化解两道静态边界
 
-由于任意实现了 `Summary` 的类型一旦包成 `&dyn Summary` 或 `Box<dyn Summary>`，在栈/容器槽位中都统一为固定 **16 字节**的同一个具体类型，上一节的两处 `E0308` 随即迎刃而解：
+由于任意实现了 `Summary` 的类型一旦包成 `&dyn Summary` 或 `Box<dyn Summary>`，在栈与容器槽位中都统一为固定 **16 字节**的同一个具体类型，上一节的两处 `E0308` 随即迎刃而解：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code>（节选）</small>
-<Code code={dynFatPointer} lang="rust" anchor="solve_boundaries" />
+<Code code={dynFatPointer} lang="rust" anchor="choose_item,solve_boundaries" />
 
-1. **异构集合 `Vec<&dyn Summary>`**：`&post` 与 `&cpu` 自动转为 16 字节的 `&dyn Summary` 胖指针，类型与步长完全统一，可直接装入同一个 `Vec` 循环调用；
-2. **运行期分支返回 `Box<dyn Summary>`**：`choose_item` 在函数内部新构造实例并需移交所有权（局部变量离开栈帧即释放，不能返回 `&dyn Summary`），用堆独占指针 `Box::new(...)` 将数据置于堆上，两个分支向调用方统一返回 16 字节的 `Box<dyn Summary>`。
+### 异构集合 `Vec<&dyn Summary>` 与去定长转换
+
+在 `dashboard` 一行，目标类型显式写明为 `Vec<&dyn Summary>`。编译器识别到目标槽位期待的是 `&dyn Summary` 后，会自动为 8 字节的 `&post` 与 `&status` 补上各自对应的静态虚表地址，完成向 16 字节胖指针的**去定长转换（Unsize Coercion）**（与 `&[i32; 4]` 自动转为 `&[i32]` 同理）。容器元素类型与步长完全统一，即可混装并循环调用。
+
+若漏掉左边的类型标注，直接写下面这行，依然会触发 `E0308`：
+
+```rust
+// 首元素 &post 让编译器将容器推断为 Vec<&Article>，次元素 &status 报错
+let dashboard = vec![&post, &status];
+```
+
+原因在于去定长转换只在**目标类型明确要求 `dyn Trait` 的位置**触发（如变量类型标注、函数参数签名或显式写成 `&post as &dyn Summary`）。没有任何目标提示时，编译器会直接按首元素的具体类型推断，不会主动把瘦指针升级为胖指针。
+
+### 运行期分支返回 `Box<dyn Summary>` 与虚表驱动的堆回收
+
+`choose_item` 在函数内部新构造实例并向调用方移交所有权。局部变量离开栈帧即销毁，因此不能返回 `&dyn Summary`，而要使用标准库的堆独占指针 `Box::new(...)` 把实例放到堆上，并在外层组合成同样占 16 字节的 **`Box<dyn Summary>`**（`Box<T>` 详述见[单一所有权的堆智能指针：`Box<T>`](/guide/pointers/box-smart-pointer/)）。
+
+此时，虚表里那三个非方法槽位就派上了直接用场。当 `dynamic_choice` 在 `main` 末尾离开作用域时，编译器并不知道它里面装的是 `Article` 还是 `Metric`，只能顺着 `vtable_ptr` 查表完成堆回收：
+
+- 若运行期走的是 `Article` 分支，先调用虚表里的 `drop_in_place` 释放内部 `String` 持有的堆缓冲，再按虚表记录的 `size = 24`、`align = 8` 把 `Article` 所在的堆块归还给分配器；
+- 若运行期走的是 `Metric` 分支，`drop_in_place` 无需释放额外堆字段，直接按 `size = 16`、`align = 8` 归还堆块。
+
+以下是本节可编译运行的完整示例与 64 位平台输出：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code></small>
 <Code code={dynFatPointer} lang="rust" collapse={12} />
 
 <small class="code-source">运行输出（64 位平台）</small>
 ```text
-size of &Article      = 8 bytes
-size of &dyn Summary  = 16 bytes
-thin = Article: News, fat = Article: News
+size of Article / Metric = 24 / 16 bytes
+size of &Article         = 8 bytes
+size of &dyn Summary     = 16 bytes
+size of Box<dyn Summary> = 16 bytes
+r1 = Article: News, r2 = Article: News
 dashboard item -> Article: News
-dashboard item -> Metric: cpu=42
-chosen at runtime -> Metric: mem_mb=512
+dashboard item -> code #200 = 42
+chosen at runtime -> code #500 = 512
 ```
 
 <Aside type="note" title="与其他语言 interface 变量的对应关系">
-其他语言中的接口类型变量，在 Rust 中对应的并非裸 `Trait`，而是显式拼装出的胖指针：Go 语言的 `interface` 底层（`iface`）同样是 16 字节双指针（`tab` 表指针 + `data` 数据指针）；Java 的接口引用则通过堆对象头查找方法表。在 Rust 中，函数参数临时只读传参写 **`&dyn Trait`**，作为返回值、结构体字段或装入 `Vec` 长期持有所有权则写 **`Box<dyn Trait>`**。
+其他语言中的接口类型变量，在 Rust 中对应的并非裸 Trait，而是显式拼装出的胖指针：Go 语言的 `interface` 底层（`iface`）同样是 16 字节双指针（`tab` 表指针 + `data` 数据指针）；Java 的接口引用则通过堆对象头查找方法表。在 Rust 中，函数参数临时只读传参写 **`&dyn Trait`**，作为返回值、结构体字段或装入 `Vec` 长期持有所有权则写 **`Box<dyn Trait>`**。
 </Aside>
 
-看清 `&dyn Summary` 的内存结构后，接下来核对函数调用的执行成本：`<T: Summary>` 与 `&dyn Summary` 在 CPU 寻址和编译器优化上有何差异？是不是任意 `Trait` 都能在前面加上 `&dyn`？下一节拆解静态分发、动态分发与 `dyn` 兼容性边界。
+看清 `&dyn Summary` 的内存结构后，接下来核对函数调用的执行成本：`<T: Summary>` 与 `&dyn Summary` 在 CPU 寻址和编译器优化上有何差异？是不是任意 Trait 都能在前面加上 `&dyn`？下一节拆解静态分发、动态分发与 `dyn` 兼容性边界。

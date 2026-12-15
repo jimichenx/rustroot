@@ -1,0 +1,159 @@
+---
+/**
+ * 8.3「静态分发 vs 动态分发：机器码份数、寻址路径与内联边界」。
+ * 上面板：静态分发 notify_static<T: Summary> —— 按 Article / Metric 各自单态化出一份独立机器码，栈上只传 8B 瘦指针，编译期写死目标地址并支持内联展开。
+ * 下面板：动态分发 notify_dynamic(&dyn Summary) —— 全二进制只保留 1 份通用机器码；16B 胖指针的两半在调用点分头配合：vtable_ptr 查只读虚表取 summarize 地址（①），data_ptr 作为 &self 随间接跳转进入运行期目标（②），优化器无法内联。
+ * 变量与函数名对齐 examples/types/traits/src/bin/dispatch-and-compatibility.rs。
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'静态分发按具体类型各自生成独立机器码，栈上只传 8 字节瘦指针且编译期写死跳转目标（可内联）；动态分发全二进制只保留唯一 1 份通用函数，调用时把 16 字节胖指针拆成两路——vtable_ptr 查表取地址，data_ptr 作为 &self 间接跳转，优化器无法内联。',
+		title: '静态分发直接跳转与内联，对比动态分发单份机器码与虚表两步间接寻址',
+		desc: '图分上下两面板。上面板为静态分发（fn notify_static<T: Summary>）：左侧两个 8B 瘦指针 &post 与 &status 分别进入中间两份单态化专用机器码 notify_static::<Article> 与 notify_static::<Metric>，再经实线直跳箭头命中右侧 Article::summarize 与 Metric::summarize（支持直接跳转或内联展开）。下面板为动态分发（fn notify_dynamic(&dyn Summary)）：左侧 16B 胖指针包含 data_ptr（8B）与 vtable_ptr（8B）。上路 data_ptr 进入中间唯一 1 份通用机器码 notify_dynamic，再作为 &self 传向右方；下路 vtable_ptr 指向只读段 vtable.summarize（步骤 ① 查表取出目标地址），再经步骤 ② 间接跳转进入右侧虚线框内的运行期落点（Article::summarize 或 Metric::summarize）。因编译期不知具体目标，优化器无法内联。',
+		sTitle: '静态分发：编译期写死地址（可内联）',
+		sCode: 'fn notify_static<T: Summary>',
+		sSub: '按具体类型各生成一份独立机器码；栈上只传 8 字节瘦指针',
+		sThin: '8B 瘦指针',
+		sCopy1: '专用机器码 #1',
+		sCopy2: '专用机器码 #2',
+		sDirect: '直跳',
+		sInline: '直接跳转 / 内联展开',
+		sFoot: 'N 种类型生成 N 份机器码 · 目标地址编译期已知，优化器可直接内联',
+		dTitle: '动态分发：运行期查表间接跳转（无法内联）',
+		dCode: 'fn notify_dynamic(&dyn Summary)',
+		dSub: '全二进制只保留 1 份通用机器码；16 字节胖指针的两半在调用点分头配合',
+		dFatHead: '16B 胖指针',
+		dSingle: '唯一 1 份通用机器码',
+		dLookup: '① 查表取出目标地址',
+		dCall: '② 间接跳',
+		dTargetHead: '运行期按表决定目标',
+		dFoot: '省去多份机器码并支持异构集合 · 但编译期不知具体落点，优化器无法内联',
+	},
+	en: {
+		caption:
+			'Static dispatch emits one specialized copy per type, passes an 8-byte thin pointer, and fixes the call target at compile time (inlinable). Dynamic dispatch keeps a single shared function and splits the 16-byte fat pointer at the call site: vtable_ptr loads the method address while data_ptr passes &self into an indirect jump that cannot be inlined.',
+		title: 'Static dispatch direct calls and inlining vs dynamic dispatch single copy and vtable indirection',
+		desc: 'Two stacked panels. Top panel shows static dispatch (fn notify_static<T: Summary>): two 8B thin pointers &post and &status enter two specialized machine-code copies notify_static::<Article> and notify_static::<Metric>, each making a direct call or inlining Article::summarize and Metric::summarize. Bottom panel shows dynamic dispatch (fn notify_dynamic(&dyn Summary)): a 16B fat pointer splits into two lanes. The upper lane sends data_ptr into the single shared notify_dynamic copy and passes &self to the target; the lower lane follows vtable_ptr to vtable.summarize (step 1: load fn addr from table) and performs an indirect jump (step 2: call) into the runtime-resolved target (Article::summarize or Metric::summarize), preventing inlining.',
+		sTitle: 'Static dispatch: fixed at compile time (inlinable)',
+		sCode: 'fn notify_static<T: Summary>',
+		sSub: 'Emits one machine-code copy per type; passes an 8B thin pointer',
+		sThin: '8B thin ptr',
+		sCopy1: 'specialized copy #1',
+		sCopy2: 'specialized copy #2',
+		sDirect: 'direct',
+		sInline: 'direct call / inlined',
+		sFoot: 'N types emit N copies · target known at compile time, optimizer can inline',
+		dTitle: 'Dynamic dispatch: vtable lookup (no inline)',
+		dCode: 'fn notify_dynamic(&dyn Summary)',
+		dSub: 'One shared machine-code copy; the two halves of the 16B fat pointer split roles',
+		dFatHead: '16B fat ptr',
+		dSingle: 'single shared copy',
+		dLookup: '1. load fn addr from table',
+		dCall: '2. call',
+		dTargetHead: 'target resolved at runtime',
+		dFoot: 'Saves code size & allows mixed collections · target unknown at compile time, no inlining',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 440" role="img" aria-labelledby="sdd-title sdd-desc">
+		<title id="sdd-title">{t.title}</title>
+		<desc id="sdd-desc">{t.desc}</desc>
+
+		{/* 先画所有矩形框 */}
+		<rect class="panel" x="10" y="12" width="620" height="188" rx="10"></rect>
+		<rect class="panel" x="24" y="66" width="124" height="46" rx="6"></rect>
+		<rect class="panel" x="24" y="122" width="124" height="46" rx="6"></rect>
+		<rect class="slot" x="178" y="66" width="214" height="46" rx="6"></rect>
+		<rect class="slot" x="178" y="122" width="214" height="46" rx="6"></rect>
+		<rect class="object" x="444" y="66" width="172" height="46" rx="6"></rect>
+		<rect class="object" x="444" y="122" width="172" height="46" rx="6"></rect>
+
+		<rect class="panel" x="10" y="212" width="620" height="216" rx="10"></rect>
+		<rect class="panel" x="24" y="270" width="140" height="112" rx="8"></rect>
+		<rect class="slot" x="32" y="296" width="124" height="34" rx="6"></rect>
+		<rect class="slot" x="32" y="338" width="124" height="34" rx="6"></rect>
+		<rect class="slot" x="200" y="270" width="192" height="56" rx="6"></rect>
+		<rect class="panel" x="200" y="338" width="192" height="44" rx="6"></rect>
+		<rect class="freed" x="444" y="270" width="172" height="112" rx="8"></rect>
+		<rect class="object" x="454" y="298" width="152" height="32" rx="6"></rect>
+		<rect class="panel" x="454" y="338" width="152" height="32" rx="6"></rect>
+
+		{/* 再画箭头 */}
+		<path class="arrow" d="M 148 89 H 174" marker-end="url(#sdd-head)"></path>
+		<path class="arrow" d="M 148 145 H 174" marker-end="url(#sdd-head)"></path>
+		<path class="arrow" d="M 392 89 H 440" marker-end="url(#sdd-head)"></path>
+		<path class="arrow" d="M 392 145 H 440" marker-end="url(#sdd-head)"></path>
+
+		<path class="arrow" d="M 156 313 H 196" marker-end="url(#sdd-head)"></path>
+		<path class="arrow" d="M 156 355 H 196" marker-end="url(#sdd-head)"></path>
+		<path class="arrow" d="M 392 298 H 440" marker-end="url(#sdd-head)"></path>
+		<path class="arrow" d="M 392 360 H 440" marker-end="url(#sdd-head)"></path>
+
+		{/* 最后画文字 */}
+		<text class="edge-label" x="24" y="34">{t.sTitle}</text>
+		<text class="code" x="616" y="34" text-anchor="end">{t.sCode}</text>
+		<text class="edge-sub" x="24" y="53">{t.sSub}</text>
+
+		<text class="code" x="86" y="86" text-anchor="middle">&amp;post</text>
+		<text class="edge-sub" x="86" y="103" text-anchor="middle">{t.sThin}</text>
+		<text class="code" x="86" y="142" text-anchor="middle">&amp;status</text>
+		<text class="edge-sub" x="86" y="159" text-anchor="middle">{t.sThin}</text>
+
+		<text class="code" x="285" y="86" text-anchor="middle">notify_static::&lt;Article&gt;</text>
+		<text class="edge-sub" x="285" y="103" text-anchor="middle">{t.sCopy1}</text>
+		<text class="code" x="285" y="142" text-anchor="middle">notify_static::&lt;Metric&gt;</text>
+		<text class="edge-sub" x="285" y="159" text-anchor="middle">{t.sCopy2}</text>
+
+		<text class="edge-sub" x="418" y="82" text-anchor="middle">{t.sDirect}</text>
+		<text class="edge-sub" x="418" y="138" text-anchor="middle">{t.sDirect}</text>
+
+		<text class="code" x="530" y="86" text-anchor="middle">Article::summarize</text>
+		<text class="edge-sub" x="530" y="103" text-anchor="middle">{t.sInline}</text>
+		<text class="code" x="530" y="142" text-anchor="middle">Metric::summarize</text>
+		<text class="edge-sub" x="530" y="159" text-anchor="middle">{t.sInline}</text>
+		<text class="edge-sub" x="320" y="188" text-anchor="middle">{t.sFoot}</text>
+
+		<text class="edge-label" x="24" y="234">{t.dTitle}</text>
+		<text class="code" x="616" y="234" text-anchor="end">{t.dCode}</text>
+		<text class="edge-sub" x="24" y="253">{t.dSub}</text>
+
+		<text class="edge-sub" x="94" y="288" text-anchor="middle">{t.dFatHead}</text>
+		<text class="code" x="94" y="317" text-anchor="middle">data_ptr · 8B</text>
+		<text class="code" x="94" y="359" text-anchor="middle">vtable_ptr · 8B</text>
+
+		<text class="code" x="296" y="293" text-anchor="middle">notify_dynamic</text>
+		<text class="edge-sub" x="296" y="313" text-anchor="middle">{t.dSingle}</text>
+
+		<text class="code" x="296" y="357" text-anchor="middle">vtable.summarize</text>
+		<text class="edge-sub" x="296" y="374" text-anchor="middle">{t.dLookup}</text>
+
+		<text class="edge-sub" x="418" y="290" text-anchor="middle">&amp;self</text>
+		<text class="edge-sub" x="418" y="352" text-anchor="middle">{t.dCall}</text>
+
+		<text class="edge-sub" x="530" y="289" text-anchor="middle">{t.dTargetHead}</text>
+		<text class="code" x="530" y="318" text-anchor="middle">Article::summarize</text>
+		<text class="code" x="530" y="358" text-anchor="middle">Metric::summarize</text>
+		<text class="edge-sub" x="320" y="412" text-anchor="middle">{t.dFoot}</text>
+
+		<defs>
+			<marker id="sdd-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

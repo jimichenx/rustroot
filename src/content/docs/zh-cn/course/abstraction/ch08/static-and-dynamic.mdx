@@ -1,79 +1,124 @@
 ---
 title: "从静态到动态：编译期单态化的运行时边界"
-description: 从异构集合与运行期跨分支返回两处编译失败出发，厘清 impl Trait 简写语法的静态本质，定位编译期单态化的物理边界，并拉通「编译期静态 vs 运行时动态」的构造器脉络。
-share: "`impl Trait` 仍是静态单态化。异构集合与运行期多态分支需要切换到动态构造器。"
+description: 从异构集合混装与运行期分支返回两项日常任务碰壁出发，用栈尺寸实测与报错戳破 impl Trait 的静态单态化本质，推导出动态多态退回指针加元数据的物理必然性。
+share: "`impl Trait` 仍是静态单态化。运行期多态必须退到固定指针后，再补回类型元数据。"
 sidebar:
   label: 从静态到动态的边界
   order: 1
 ---
 
-import { Aside, Code } from '@astrojs/starlight/components';
+import { Code } from '@astrojs/starlight/components';
+import StaticDispatchBoundariesDiagram from '../../../../../../components/diagrams/StaticDispatchBoundariesDiagram.astro';
 import staticBoundaries from '../../../../../../../examples/types/traits/src/bin/static-boundaries.rs?raw';
 
-上一章建立的泛型 `<T: Summary>` 在编译期按每个调用点传入的具体类型生成独立机器码：编译结束时，所有类型的栈尺寸与函数跳转地址均已确定，这类机制称为**静态分发（Static Dispatch）**。
+沿用上一章已经实现 `Summary` Trait 的两个结构体：包含堆上字符串的 `Article`（64 位下栈上占 24 字节，离开作用域需释放堆内存），以及只含纯标量字段的 `Metric`（占 16 字节，无堆释放负担）。把它们分别传给 `fn notify<T: Summary>(item: &T)` 之所以顺利编译，是因为每个调用点传入的具体类型在编译期唯一确定，编译器按类型各自生成一份专用函数。
 
-当具体类型的选择无法在编译期定死、必须等到程序运行期根据外部输入或混合列表决定时，静态单态化就会遇到两道明确的物理边界。
+现在把业务需求往前推半步，写两段在其他语言里只需三行就能完成的日常代码：
 
-## `impl Trait` 与两道静态边界
+1. **混装列表**：把几条文章卡片 `Article` 与监控指标 `Metric` 放进同一个仪表盘 `Vec` 中统一遍历刷新；
+2. **运行期按条件返回**：写一个函数 `choose_item(is_article: bool)`，根据运行期传入的布尔开关，分别返回 `Article` 或 `Metric`。
 
-沿用已实现 `Summary` Trait 的两个不同结构体 `Article` 与 `Metric`。日常编写单次使用的泛型参数或对外隐藏返回具体类型名时，Rust 支持用 **`impl Trait`** 省略 `<T>` 声明：
+这两个任务的共同特征是：**同一个容器槽位或返回位置上，编译期无法锁定唯一一种具体类型。** 拿现有的静态泛型工具去写，会接连撞上两道明确边界。
+
+## 边界一：同一个集合装不下不同具体类型
+
+先试第一个任务，把 `Article` 与 `Metric` 直接放进同一个 `vec!`（源码第 58～61 行取消注释后）：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
-<Code code={staticBoundaries} lang="rust" anchor="impl_trait_and_branch" />
+<Code code={staticBoundaries} lang="rust" anchor="hetero_vec" />
 
-- **参数位置 `&impl Summary`**：`fn notify(item: &impl Summary)` 是 `fn notify<T: Summary>(item: &T)` 的语法简写（注意若写两个 `&impl Summary` 形参，各自对应独立的类型参数，允许传入不同具体类型；而 `fn pair<T: Summary>(a: &T, b: &T)` 要求两者为同一类型）；
-- **返回位置 `-> impl Summary`**：如 `make_default_metric` 所示，表示返回某个实现了 `Summary` 的单一具体类型，向调用方隐藏 `Metric` 这个名字。
+编译器当场报出 `error[E0308]`：
 
-<span class="rr-keypoint">无论写在参数还是返回值位置，`impl Trait` 底层依然是编译期静态单态化。</span>正因如此，一旦尝试以下两种动态场景，编译器均会以 `error[E0308]` 拦截：
-
-### 边界一：运行期分支返回不同具体类型
-
-取消上面第 35～41 行 `choose_item(is_article: bool) -> impl Summary` 的注释，试图在 `if` 分支返回 `Article`、在 `else` 分支返回 `Metric`：
-
-<small class="code-source">编译器输出摘要（取消 static-boundaries.rs 第 35～41 行注释后）</small>
-```text
-error[E0308]: `if` and `else` have incompatible types
-  --> types/traits/src/bin/static-boundaries.rs:39:9
-   |
-36 | /     if is_article {
-37 | |         Article { title: String::from("News") }
-   | |         --------------------------------------- expected because of this
-38 | |     } else {
-39 | |         Metric { name: "cpu", value: 10 }
-   | |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
-```
-
-布尔参数 `is_article` 的值到运行期才揭晓，而静态单态化要求在编译期为 `-> impl Summary` 锁定**唯一一个**具体类型，以便在调用方栈帧预留固定大小的返回槽位并写死后续 `.summarize()` 的跳转地址。两个分支返回不同结构体时，这一静态前提无法成立。
-
-### 边界二：同一集合混装不同具体类型（异构集合）
-
-再看 `main` 末尾被注释掉的 `vec![Article { ... }, Metric { ... }]`（第 49～52 行）：
-
-<small class="code-source">编译器输出摘要（取消 static-boundaries.rs 第 49～52 行注释后）</small>
+<small class="code-source">编译器输出摘要（取消 static-boundaries.rs 第 58～61 行注释后）</small>
 ```text
 error[E0308]: mismatched types
-  --> types/traits/src/bin/static-boundaries.rs:51:9
+  --> types/traits/src/bin/static-boundaries.rs:61:9
    |
-51 |         Metric { name: "cpu", value: 10 },
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
+61 |         Metric { code: 200, value: 10 },
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
 ```
 
-回顾[动态数组：`Vec<T>` 与堆上连续内存](/guide/types/vectors/)的布局：`Vec<T>` 在堆上按固定步长 `size_of::<T>()` 紧挨排列元素。首元素为 `Article` 时，整个容器即单态化为 `Vec<Article>`，第二个槽位无法装入另一个结构体 `Metric`。
+回看[动态数组：`Vec<T>` 与堆上连续内存](/guide/types/vectors/)的物理布局，`Vec<T>` 在堆上按固定步长紧挨排列不含对象头的裸字节。首元素填入 24 字节的 `Article` 时，整个容器即被单态化锁定为 `Vec<Article>`。
+
+第二个元素无论是字节大小（16 字节 vs 24 字节），还是离开作用域时需不需要释放堆内存，都与第一个槽位对不上。没有统一的对象头或固定槽位，连续数组在物理上装不下异构结构体。
+
+## 边界二：`impl Trait` 与运行期跨分支返回
+
+集合装不下，那第二个任务呢？函数 `choose_item(is_article: bool)` 每次只返回其中一个值。
+
+返回值既不能写死 `Article`，也没法写成 `fn choose_item<T: Summary>(...) -> T`。泛型 `<T>` 是让**调用方**在编译期指定具体类型，而不是让函数体内部在运行期二选一。
+
+为了简化单次泛型参数并隐藏返回值的具体类型名，Rust 提供了 **`impl Trait`** 语法（源码第 30～36 行）：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
+<Code code={staticBoundaries} lang="rust" anchor="impl_trait_sugar" />
+
+这两处 `impl Summary` 在日常编码中十分常见：
+
+- **参数位置 `&impl Summary`**：它是 `fn notify<T: Summary>(item: &T)` 的简写。仅有一点区别：若参数表里写两个 `&impl Summary`，两者各自对应独立的泛型参数，允许传入不同类型；而 `fn pair<T: Summary>(a: &T, b: &T)` 要求两个实参必须是同一种类型。
+- **返回位置 `-> impl Summary`**：如 `make_default_metric` 所示，它表示返回某个实现了 `Summary` 的具体类型，同时向调用方隐藏 `Metric` 这个名字。这在下一章返回复杂迭代器或匿名闭包时非常实用。
+
+在 `main` 中接收 `make_default_metric()` 返回值时，直接用 `size_of_val(&status)` 核对它在栈上的真实大小（源码第 49～54 行）：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
+<Code code={staticBoundaries} lang="rust" anchor="opaque_size" />
+
+<small class="code-source">运行输出</small>
+```text
+opaque return size on stack = 16 bytes
+Article: Rust 1.0
+code #200 = 10
+```
+
+调用方虽然在签名里看不到 `Metric` 这个名字，但 `status` 在 `main` 的栈帧上直接占了 **16 字节**内联空间，既没有指针包装，也没有对象头。这个数字已经给出线索：**`-> impl Summary` 只是向调用方隐藏名字，编译器内部仍然牢牢记着真实类型。**
+
+于是，当试图借着 `-> impl Summary` 在 `choose_item` 的 `if / else` 两支分别返回 `Article` 与 `Metric`（取消第 40～46 行注释）时：
+
+<small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
+<Code code={staticBoundaries} lang="rust" anchor="branch_impl_trait" />
+
+编译器依然给出 `error[E0308]`：
+
+<small class="code-source">编译器输出摘要（取消 static-boundaries.rs 第 40～46 行注释后）</small>
+```text
+error[E0308]: `if` and `else` have incompatible types
+  --> types/traits/src/bin/static-boundaries.rs:44:9
+   |
+41 | /     if is_article {
+42 | |         Article { title: String::from("News") }
+   | |         --------------------------------------- expected because of this
+43 | |     } else {
+44 | |         Metric { code: 200, value: 10 }
+   | |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
+```
+
+原因落在栈帧与机器码的物理约束上。布尔参数 `is_article` 到运行期才揭晓，而调用方在编译期就必须知道返回值占 24 字节还是 16 字节以便预留栈槽位，也必须写死后续调用 `.summarize()` 的函数入口地址与释放逻辑。
+
+因此，<span class="rr-keypoint">`impl Trait` 只是向调用方隐藏了类型名字，底层依然是编译期静态单态化。</span>只要编译器要求在生成机器码前锁定唯一一种具体类型，这种机制就统称为**静态分发（Static Dispatch）**，而运行期才决定具体类型的两个分支必然撞上边界。
+
+以下是本节可编译运行的完整示例源码（包含默认注释掉的两处边界对照）：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code></small>
 <Code code={staticBoundaries} lang="rust" collapse={12} />
 
-## 编译期静态与运行时动态的显式开关
+## 从静态到动态的显式切换
 
-把这两处 `E0308` 放到全站视角下对照，就能看清 Rust 贯穿各篇的设计主线：
+把两处 `E0308` 放到一起，就能看清问题为什么无法靠编译器「通融一下」解决。只要具体类型推迟到运行期决定，按值存放就会同时卡在两件物理事实上：
 
-在 Java、Python 或 Go 中，语言默认把大多数机制做成了运行时动态的（对象默认上堆带对象头、方法默认动态查表、回收默认靠 GC），即便业务中九成场景在编译期已知，仍要普遍承担运行时开销。Rust 则相反：**以编译期静态确定为默认起点；仅当信息确需推迟到运行期决定时，才通过成对的动态类型构造器显式开启运行时机制，并将编译期擦除的元信息补入运行时内存中：**
+- **尺寸不统一**：24 字节的 `Article` 与 16 字节的 `Metric` 无法共用同一个定长栈槽位，也无法排进按固定步长索引的连续数组；
+- **裸字节无身份**：实例内存里没有对象头，运行期只看到一串字节，既不知该跳往哪份 `.summarize()` 实现，也不知离开作用域要不要释放堆内存。
 
-| 决策维度 | 编译期静态版（默认起点，零额外运行时元数据） | 运行时动态版（按需开启，缺失信息补入运行时） | 机制落点 |
+因此，任何运行期多态在物理上只有一条出路：**先把真实数据放到固定字长的指针背后以抹平尺寸差异，再把编译期擦除的身份信息补进运行时的指针或目标内存中。**
+
+<StaticDispatchBoundariesDiagram />
+
+在 Java、Python 或 Go 中，对象默认上堆或接口默认动态查表，即便九成场景在编译期类型已知，语言也默认预付了这笔运行时开销。Rust 则把**编译期静态确定**设为默认起点（零额外运行时元数据），仅在信息确实要到运行期才揭晓时，才通过动态类型构造器显式开启切换：
+
+| 决策维度 | 编译期静态版（零运行时元数据） | 运行时动态版（缺失信息补入胖指针） | 机制落点 |
 | --- | --- | --- | --- |
-| **连续序列长度** | **定长数组引用 `&[T; N]`**：长度 `N` 留在编译期类型中，栈上占 **8 字节瘦指针** | **切片引用 `&[T]` / `&str`**：擦除长度 `N`，补入第 2 个机器字，占 **16 字节胖指针 `(ptr, len)`** | [切片与胖指针](/guide/types/slices/) |
-| **跨类型多态分发** | **泛型 `<T: Trait>` / `impl Trait`**：具体类型在编译期单态化定死，`&T` 占 **8 字节瘦指针** | **动态 `&dyn Trait`**：擦除具体类型，补入虚表指针，占 **16 字节胖指针 `(ptr, vtable)`** | 下一节展开 |
-| **值大小与存放位置** | **栈内联值 `T`**：编译期定长（`Sized`），随栈帧自动收回 | **堆指针 `Box<T>` / `Vec<T>`**：栈存固定指针，堆承载动态或递归数据 | [单一所有权的堆智能指针：`Box<T>`](/guide/pointers/box-smart-pointer/) |
-| **所有者与借用检查** | **唯一所有者 `T` 与静态借用 `&T` / `&mut T`**：编译期追踪移动与读写排他 | **引用计数 `Rc` / `Arc` 与内部可变 `RefCell` / `Mutex`**：计数或锁移入运行时内存维护 | [`Rc<T>` 与 `Weak<T>`](/guide/concurrency/rc-and-weak/) |
+| **连续序列长度** | **`&[T; N]`**：长度 `N` 留在编译期类型中，栈上占 **8 字节瘦指针** | **`&[T]` / `&str`**：擦除长度 `N`，补入第 2 个机器字，占 **16 字节胖指针 `(ptr, len)`** | [切片与胖指针](/guide/types/slices/) |
+| **跨类型多态分发** | **`<T: Trait>` / `impl Trait`**：具体类型在编译期单态化定死，`&T` 占 **8 字节瘦指针** | **`&dyn Trait`**：擦除具体类型，补入虚表指针，占 **16 字节胖指针 `(data_ptr, vtable_ptr)`** | 下一节展开 |
 
-对比表中前两行：擦除数组长度 `; N` 把 `&[i32; 4]` 变成了 16 字节的 `&[i32]`；同理，擦除具体类型 `Article` 也会把 8 字节的 `&Article` 变成 16 字节的 **`&dyn Summary`**。下一节拆解这多出来的 8 字节虚表指针如何化解上述两道边界。
+对比表中两行，还能校正一个容易留下的半截印象。<span class="rr-keypoint">在 Rust 中，Trait 定义本身是中立的，同时具备静态与动态两面。</span>不像 Java 或 Go 写下 `interface` 就已经绑死了运行期动态查表，`trait Summary`、`Article` 与 `Metric` 的定义不用改一个字：把 `Summary` 放进 `<T: Summary>` 或 `impl Summary` 是零开销的静态单态化；放进 `dyn Summary` 则是动态分发的入口——动与静完全由使用方的类型构造器显式选择。
+
+不过，切片与多态之间还有一道关键差距。切片 `&[i32]` 擦除的只是一个元素个数，指针里多带一个 8 字节 `len` 就够了；而擦除具体类型后，运行期不仅要找到 `.summarize()`（一个 Trait 里甚至可能有十几个方法），还要知道实例的字节大小、对齐要求与释放函数。如果把这些信息全都塞进栈上的指针变量里，指针岂不是会随方法数量无限膨胀？下一节看 Rust 如何只用 16 字节胖指针配合一张只读静态虚表 `vtable` 解开这个难题。

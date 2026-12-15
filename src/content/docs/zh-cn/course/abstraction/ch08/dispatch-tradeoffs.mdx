@@ -1,16 +1,21 @@
 ---
 title: "静态分发 vs 动态分发：查表寻址、内联成本与 dyn 兼容性边界"
-description: 对比静态分发（单态化直接跳转与编译期内联）与动态分发（经 vtable 间接寻址调用）的执行成本，并从虚表与栈帧的物理限制推导出 dyn 兼容性（E0038）的三条前提。
+description: 对比静态分发（单态化直接跳转与编译期内联）与动态分发（经 vtable 间接寻址调用）的执行成本，并从虚表与栈帧的物理限制推导出 dyn 兼容性（E0038）的前提条件。
 share: "静态分发直接跳转可内联，动态分发查 `vtable` 省代码体积。破坏固定虚表前提报 `E0038`。"
+draft: true
 sidebar:
   label: 静态分发 vs 动态分发
   order: 3
+  badge:
+    text: 草稿
+    variant: caution
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import StaticVsDynamicDispatchDiagram from '../../../../../../components/diagrams/StaticVsDynamicDispatchDiagram.astro';
 import dispatchAndCompatibility from '../../../../../../../examples/types/traits/src/bin/dispatch-and-compatibility.rs?raw';
 
-上一节拆解了 `&dyn Summary` 的 16 字节胖指针布局。本节转向方法调用的执行过程：同样写下一行 `item.summarize()`，泛型约束 `<T: Summary>` 与胖指针 `&dyn Summary` 在机器码生成和优化上发生了什么差异？为什么有些 `Trait` 会被编译器禁止写成 `&dyn Trait`？
+上一节拆解了 `&dyn Summary` 的 16 字节胖指针布局。本节转向方法调用的执行过程：同样写下一行 `item.summarize()`，泛型约束 `<T: Summary>` 与胖指针 `&dyn Summary` 在机器码生成和优化上发生了什么差异？为什么有些 Trait 会被编译器禁止写成 `&dyn Trait`？
 
 ## 静态分发与动态分发的执行对比
 
@@ -26,6 +31,8 @@ import dispatchAndCompatibility from '../../../../../../../examples/types/traits
    - **运行期两步间接寻址**：全二进制中只保留**唯一一份** `notify_dynamic` 机器码。运行期收到 16 字节 `(data_ptr, vtable_ptr)` 后，CPU 先顺着 `vtable_ptr` 读取只读虚表取出 `summarize` 槽位中的函数地址，再将 `data_ptr` 作为首个参数执行间接跳转；
    - **无法内联**：编译 `notify_dynamic` 时无法预知运行期传入的 `vtable_ptr` 指向哪个具体类型，优化器无法将目标方法体内联展开。
 
+<StaticVsDynamicDispatchDiagram />
+
 | 对比维度 | 静态分发：`<T: Trait>` / `impl Trait` | 动态分发：`&dyn Trait` / `Box<dyn Trait>` |
 | --- | --- | --- |
 | **指针大小** | **8 字节瘦指针**（仅 `data_ptr`） | **16 字节胖指针**（`data_ptr + vtable_ptr`） |
@@ -34,35 +41,38 @@ import dispatchAndCompatibility from '../../../../../../../examples/types/traits
 | **机器码份数** | 按传入的 `N` 种具体类型生成 `N` 份机器码 | 无论多少种实现类型，**只生成 1 份机器码** |
 | **异构集合** | 不支持（`Vec<T>` 仅装单一类型） | **支持**（`Vec<&dyn Trait>` / `Vec<Box<dyn Trait>>`） |
 
+这并不意味着工程里应当一律排斥动态分发。在高频数值计算与紧凑热循环内，静态单态化的内联红利非常显著；而在插件注册、I/O 路由或大型模块边界上，一次纳秒级的虚表查表远小于 I/O 本身，选用 `dyn Trait` 换取异构容器能力、更快的编译速度与更小的二进制体积是合理的工程取舍（去单态化膨胀详见[`AsRef`、`AsMut` 与 `Borrow` Trait](/guide/abstraction/asref-and-borrow/)）。
+
 ## 从 `vtable` 物理限制推导 `dyn` 兼容性
 
-尝试将标准库的 `Clone` 或含泛型方法的 `Trait` 写成 `&dyn Clone` 时，编译器会报出 **`error[E0038]: the trait ... is not dyn compatible`**（旧版文献称对象安全 Object Safety）。
+尝试将标准库的 `Clone` 或含泛型方法的 Trait 写成 `&dyn Clone` 时，编译器会报出 **`error[E0038]: the trait ... is not dyn compatible`**（旧版文献称对象安全 Object Safety）。
 
 无需背诵语法条文，直接核对动态分发的物理前提：要让单份通用机器码仅凭 `(data_ptr, vtable_ptr)` 完成调用，必须同时满足**有胖指针查表入口**、**调用方栈帧大小可知**与**静态 `vtable` 槽位数固定**。打破其中任意一条，虚表调用在物理上便无法成立：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code>（节选）</small>
 <Code code={dispatchAndCompatibility} lang="rust" anchor="not_dyn_compatible" />
 
-取消完整源码第 49 行 `// let _bad: &dyn NotDynCompatible;` 的注释，编译器会一次性列出三条对应的物理原因：
+取消完整源码第 53 行 `// let _bad: &dyn NotDynCompatible;` 的注释，编译器会一次性列出三条对应的物理原因：
 
-<small class="code-source">编译器输出摘要（取消 dispatch-and-compatibility.rs 第 49 行注释后）</small>
+<small class="code-source">编译器输出摘要（取消 dispatch-and-compatibility.rs 第 53 行注释后）</small>
 ```text
 error[E0038]: the trait `NotDynCompatible` is not dyn compatible
-  --> types/traits/src/bin/dispatch-and-compatibility.rs:49:20
+  --> types/traits/src/bin/dispatch-and-compatibility.rs:53:20
    |
-49 |     let _bad: &dyn NotDynCompatible;
+53 |     let _bad: &dyn NotDynCompatible;
    |                    ^^^^^^^^^^^^^^^^ `NotDynCompatible` is not dyn compatible
    |
 note: for a trait to be dyn compatible it needs to allow building a vtable
-  --> types/traits/src/bin/dispatch-and-compatibility.rs:37:8
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+  --> types/traits/src/bin/dispatch-and-compatibility.rs:40:8
    |
-36 | trait NotDynCompatible {
+39 | trait NotDynCompatible {
    |       ---------------- this trait is not dyn compatible...
-37 |     fn make_default() -> u32;
+40 |     fn make_default() -> u32;
    |        ^^^^^^^^^^^^ ...because associated function `make_default` has no `self` parameter
-38 |     fn clone_self(&self) -> Self;
+41 |     fn clone_self(&self) -> Self;
    |                             ^^^^ ...because method `clone_self` references the `Self` type in its return type
-39 |     fn tag<U>(&self, extra: U) -> u32;
+42 |     fn tag<U>(&self, extra: U) -> u32;
    |        ^^^ ...because method `tag` has generic type parameters
 ```
 
@@ -71,8 +81,20 @@ note: for a trait to be dyn compatible it needs to allow building a vtable
 | 违反 `dyn` 兼容性的写法 | 物理受阻原因 | 标准库典型案例 |
 | --- | --- | --- |
 | **无 `self` 接收者的关联函数**（`fn make_default() -> u32`） | 调用时手里没有任何胖指针实例，缺失 `vtable_ptr` 查表入口 | `Default::default`、`From::from` |
-| **按值返回或接收 `Self`**（`fn clone_self(&self) -> Self`） | 具体类型已擦除，调用方编译期不知 `Self` 占多少字节，无法在栈帧预留槽位（改为返回固定 16 字节的 `Box<dyn Trait>` 即可恢复兼容） | `Clone`、`PartialEq`（默认比较 `Self`） |
+| **按值返回或按值接收 `Self`**（`fn clone_self(&self) -> Self`） | 具体类型已擦除，调用方编译期不知 `Self` 占多少字节，无法在栈帧预留槽位（改为返回固定 16 字节的 `Box<dyn Trait>` 即可恢复兼容） | `Clone` |
 | **方法自身带泛型 `<U>`**（`fn tag<U>(&self, x: U)`） | 泛型方法会随任意未知 `U` 单态化出不限数量的函数地址，无法装入编译期固定槽位数的静态 `vtable` | `serde::Serializer` |
+
+除了按值返回 `Self`，在非接收者参数中出现 `&Self`（例如标准库 `PartialEq` 默认比较 `fn eq(&self, other: &Self) -> bool`）同样不满足 `dyn` 兼容性。虽然 `&Self` 在栈上固定占 8 字节，但两个 `&dyn PartialEq` 各自独立擦除了具体类型，运行期无法保证传入的 `other` 与 `self` 指向同一种结构体——把 `&Metric` 的数据地址传给 `Article::eq` 会导致内存误读。
+
+如果某个 Trait 大部分方法都适合动态分发，只有个别关联函数或泛型辅助方法不满足上述条件，可以在那个方法签名末尾加上 `where Self: Sized`。编译器会把该方法排除出 `vtable`（仅允许通过具体类型静态调用），其余方法依然可以正常构造 `&dyn Trait` 与 `Box<dyn Trait>`：
+
+```rust
+trait DynFriendly {
+    fn summarize(&self) -> String;
+    fn make_default() -> u32 where Self: Sized;
+    fn tag<U>(&self, extra: U) -> u32 where Self: Sized;
+}
+```
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code></small>
 <Code code={dispatchAndCompatibility} lang="rust" collapse={12} />
