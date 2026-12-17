@@ -11,25 +11,25 @@ import { Code } from '@astrojs/starlight/components';
 import StaticDispatchBoundariesDiagram from '../../../../../../components/diagrams/StaticDispatchBoundariesDiagram.astro';
 import staticBoundaries from '../../../../../../../examples/types/traits/src/bin/static-boundaries.rs?raw';
 
-Keep the two structs that already implement `Summary` from the previous chapter: `Article`, which owns a heap-backed `String` (24 bytes on a 64-bit stack and requires heap cleanup on scope exit), and `Metric`, which holds pure scalars (16 bytes with no heap allocation to free). Passing either one to `fn notify<T: Summary>(item: &T)` compiles cleanly because every call site fixes a single concrete type at compile time, letting `rustc` emit a dedicated routine for each.
+For this chapter, we trim the `Article` struct implementing `Summary` down to a single `title: String` field (24 bytes on a 64-bit stack, requiring heap cleanup on scope exit) and pair it with `Metric`, which holds pure scalars (16 bytes with no heap allocation to free). Passing either one to `fn notify<T: Summary>(item: &T)` compiles cleanly because every call site fixes a single concrete type at compile time, letting `rustc` emit a dedicated routine for each.
 
 Now push the requirement half a step further with two everyday tasks that take three lines in most managed languages:
 
 1. **A heterogeneous list**: store several `Article` cards and `Metric` readings inside the same dashboard `Vec` and iterate over all of them uniformly.
 2. **A runtime branching return**: write `choose_item(is_article: bool)` to return an `Article` when the flag is true and a `Metric` when it is false.
 
-Both tasks share one trait: **at a single container slot or return position, the compiler cannot pin down one unique concrete type ahead of time.** Reaching for static generics runs straight into two walls.
+Both tasks share one property: **at a single container slot or return position, the compiler cannot pin down one unique concrete type ahead of time.** Reaching for static generics runs straight into two walls.
 
 ## Boundary 1: one collection cannot hold mixed concrete types
 
-Start with the first task and put an `Article` and a `Metric` into the same `vec!` (uncommenting lines 58–61 of the source file):
+Start with the first task and put an `Article` and a `Metric` into the same `vec!` (after uncommenting `_items`):
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
 <Code code={staticBoundaries} lang="rust" anchor="hetero_vec" />
 
 The compiler rejects the call immediately with `error[E0308]`:
 
-<small class="code-source">Compiler output (after uncommenting lines 58–61 in static-boundaries.rs)</small>
+<small class="code-source">Compiler output (after uncommenting _items)</small>
 ```text
 error[E0308]: mismatched types
   --> types/traits/src/bin/static-boundaries.rs:61:9
@@ -48,7 +48,7 @@ What about the second task? Calling `choose_item(is_article: bool)` returns only
 
 You cannot hardcode `Article` as the return type, and `fn choose_item<T: Summary>(...) -> T` does not work either: a generic parameter `<T>` lets the **caller** pick the concrete type at compile time, not the function body at runtime.
 
-To shorten single-use generic parameters and hide concrete return type names, Rust offers **`impl Trait`** syntax (lines 30–36 of the source file):
+To shorten single-use generic parameters and hide concrete return type names, Rust offers **`impl Trait`** syntax:
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
 <Code code={staticBoundaries} lang="rust" anchor="impl_trait_sugar" />
@@ -58,7 +58,7 @@ Both positions appear frequently in idiomatic Rust:
 - **Argument position (`&impl Summary`)**: shorthand for `fn notify<T: Summary>(item: &T)`. One subtlety separates them: writing two `&impl Summary` parameters introduces two independent generic parameters that may receive different concrete types, whereas `fn pair<T: Summary>(a: &T, b: &T)` requires both arguments to share the same type.
 - **Return position (`-> impl Summary`)**: as in `make_default_metric`, this states that the function returns some concrete type implementing `Summary` while hiding the name `Metric` from callers—essential later when returning deeply nested iterators or unnameable closures.
 
-Inside `main`, measure the value returned by `make_default_metric()` directly on the stack with `size_of_val(&status)` (lines 49–54):
+Inside `main`, measure the value returned by `make_default_metric()` directly on the stack with `size_of_val(&status)`:
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
 <Code code={staticBoundaries} lang="rust" anchor="opaque_size" />
@@ -72,14 +72,14 @@ code #200 = 10
 
 Even though callers never see the name `Metric` in the signature, `status` sits inline on `main`'s stack frame at **16 bytes**—no pointer indirection, no heap box, and no object header. That number exposes the mechanism: **`-> impl Summary` hides the type name from callers, while the compiler still tracks the exact concrete type underneath.**
 
-Try returning `Article` and `Metric` from the two branches of `choose_item` under `-> impl Summary` (uncommenting lines 40–46):
+Try returning `Article` and `Metric` from the two branches of `choose_item` under `-> impl Summary` (after uncommenting `choose_item`):
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
 <Code code={staticBoundaries} lang="rust" anchor="branch_impl_trait" />
 
 The compiler again stops with `error[E0308]`:
 
-<small class="code-source">Compiler output (after uncommenting lines 40–46 in static-boundaries.rs)</small>
+<small class="code-source">Compiler output (after uncommenting choose_item)</small>
 ```text
 error[E0308]: `if` and `else` have incompatible types
   --> types/traits/src/bin/static-boundaries.rs:44:9

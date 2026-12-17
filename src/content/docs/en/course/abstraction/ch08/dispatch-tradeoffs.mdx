@@ -1,90 +1,111 @@
 ---
-title: "Static vs. dynamic dispatch: vtable lookup, inlining, and dyn compatibility"
-description: Compare direct inlinable static dispatch against single-copy vtable indirection, then derive the dyn compatibility rules (E0038) straight from vtable and stack-frame constraints.
-share: "Static dispatch jumps directly and allows inlining; dynamic dispatch trades indirection for one code copy. Breaking fixed vtables triggers E0038."
+title: "Static vs. dynamic dispatch: vtable lookup, inlining cost, and dyn compatibility"
+description: Compare static and dynamic dispatch from the caller's perspective, weigh single-copy machine code against compile-time inlining, and derive dyn compatibility rules from the 16-byte fat pointer and vtable layout.
+share: "Static dispatch jumps directly and inlines; dynamic dispatch looks up a `vtable` to save code size. Methods that cannot run through a fat pointer trigger `E0038`."
 sidebar:
   label: Static vs. dynamic dispatch
   order: 3
 ---
 
-import { Code } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 import StaticVsDynamicDispatchDiagram from '../../../../../../components/diagrams/StaticVsDynamicDispatchDiagram.astro';
 import dispatchAndCompatibility from '../../../../../../../examples/types/traits/src/bin/dispatch-and-compatibility.rs?raw';
 
-The previous section laid out the 16-byte fat pointer for `&dyn Summary`. Now follow what happens when the program executes `item.summarize()`: how do `<T: Summary>` and `&dyn Summary` differ in emitted machine code and optimization, and why does `rustc` refuse to form `&dyn Trait` for certain traits?
+In the previous section, 16-byte fat pointers (`&dyn Summary` and `Box<dyn Summary>`) lifted the limits on heterogeneous collections and runtime branching returns. Engineers coming from Java, C#, or Go usually hit two opposite questions at this point:
 
-## Comparing static and dynamic dispatch at call time
+Since `&dyn Summary` skips the `<T>` parameter and accepts mixed types, why not use it everywhere? Conversely, given how often the Rust community mentions vtable lookup overhead, should production code avoid `dyn` whenever possible?
 
-When multiple concrete types implement `summarize`, deciding which machine-code routine a call jumps to is called **dispatch**:
+## Static and dynamic dispatch: an explicit choice for the programmer
+
+At the call site, the static generic `notify_static` and the dynamic `notify_dynamic` take arguments and produce output in nearly identical fashion:
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code> (excerpt)</small>
-<Code code={dispatchAndCompatibility} lang="rust" anchor="dispatch_pair" />
+<Code code={dispatchAndCompatibility} lang="rust" anchor="dispatch_pair,call_pair" />
 
-1. **Static dispatch (`<T: Summary>` or `&impl Summary`)**:
-   - **Compile-time direct calls**: monomorphization emits two separate functions for `&Article` and `&Metric`, hardcoding each target address and passing an 8-byte thin pointer on the stack.
-   - **Inlining enabled**: because the target body is known at compile time, the optimizer can inline `Article::summarize` straight into the caller, eliminating call overhead and unlocking register allocation and vectorization inside tight loops.
-2. **Dynamic dispatch (`&dyn Summary` or `Box<dyn Summary>`)**:
-   - **Two-step runtime indirection**: the binary keeps **one** shared `notify_dynamic` routine. Given the 16-byte `(data_ptr, vtable_ptr)`, the CPU first reads the `summarize` slot through `vtable_ptr` to load the target function address, then jumps indirectly while passing `data_ptr` as `&self`.
-   - **No inlining**: while compiling `notify_dynamic`, the compiler cannot predict which concrete type's `vtable_ptr` will arrive at runtime, so the optimizer cannot inline the callee.
+`notify_dynamic` looks closest to interface polymorphism in other languages, and it brings real engineering strengths. Regardless of how many concrete structs implement `Summary`, the compiler emits **one single copy** of `notify_dynamic`'s machine code.
+
+At plugin boundaries, web routers, logging sinks, and storage drivers, that decoupling pays off: adding a new implementation type does not force callers to recompile extra monomorphized copies, keeping compile times and binary size under control in larger codebases.
+
+Where other languages wire dynamic lookup permanently into interface syntax, Rust hands the switch directly to the programmer. Deciding which concrete method body a call jumps to is called **dispatch**, and the two mechanisms trade off code generation and execution paths in opposite directions:
+
+1. **Static dispatch (`<T: Summary>` or `&impl Summary`)**: monomorphization emits a dedicated function for `Article` and another for `Metric`. Each call passes an 8-byte thin pointer and hardcodes the target address at compile time, unlocking **compile-time inlining**—the optimizer folds the instructions of `Article::summarize` directly into the caller, eliminating call and stack-frame overhead.
+2. **Dynamic dispatch (`&dyn Summary` or `Box<dyn Summary>`)**: the binary keeps one shared copy of the function. At runtime, receiving the 16-byte `(data_ptr, vtable_ptr)` takes two steps: read the `summarize` address from the read-only vtable through `vtable_ptr`, then jump indirectly with `data_ptr` as `&self`. Because the target is unknown at compile time, the optimizer cannot inline across the call.
 
 <StaticVsDynamicDispatchDiagram />
 
-| Dimension | Static dispatch (`<T: Trait>` / `impl Trait`) | Dynamic dispatch (`&dyn Trait` / `Box<dyn Trait>`) |
+| Dimension | Static dispatch: `<T: Trait>` / `impl Trait` | Dynamic dispatch: `&dyn Trait` / `Box<dyn Trait>` |
 | --- | --- | --- |
-| **Pointer width** | **8-byte thin pointer** (`data_ptr` only) | **16-byte fat pointer** (`data_ptr + vtable_ptr`) |
-| **Resolution timing** | **Compile time** (hardcoded direct address) | **Runtime** (`vtable` lookup + indirect jump) |
-| **Inlining** | **Supported** (can eliminate call overhead) | **Blocked** |
-| **Machine-code copies** | `N` copies for `N` concrete types | **1 copy** regardless of how many types implement the trait |
+| **Pointer size** | **8-byte thin pointer** (`data_ptr` only) | **16-byte fat pointer** (`data_ptr + vtable_ptr`) |
+| **Target resolution** | **Compile time** via monomorphization | **Runtime** via `vtable` lookup and indirect jump |
+| **Inlining** | **Supported**, removing call overhead | **Cannot inline** |
+| **Machine-code copies** | `N` copies for `N` concrete types | **1 copy** regardless of implementation count |
 | **Heterogeneous collections** | Unsupported (`Vec<T>` holds one type) | **Supported** (`Vec<&dyn Trait>` / `Vec<Box<dyn Trait>>`) |
 
-Dynamic dispatch is not a second-class fallback to avoid everywhere. In hot numerical loops, static monomorphization and inlining make a measurable difference; at plugin registries, I/O routers, or coarse module boundaries, a nanosecond vtable hop disappears behind I/O latency, and `dyn Trait` buys heterogeneous containers, faster compilation, and smaller binaries (see [AsRef, AsMut, and Borrow](/guide/abstraction/asref-and-borrow/) for curbing monomorphization bloat in generic APIs).
+<span class="rr-keypoint">The cost of dynamic dispatch is not a flaw to flee from, but an engineering trade-off you choose deliberately.</span> In tight hot loops executing millions of tiny calls per second—such as numerical kernels or protocol parsers—static monomorphization and inlining deliver measurable gains. At plugin registries, request routers, or I/O boundaries, a nanosecond vtable lookup disappears beside disk or network latency, making `dyn Trait` a pragmatic choice for heterogeneous containers, faster builds, and leaner binaries (see [`AsRef`, `AsMut`, and `Borrow`](/guide/abstraction/asref-and-borrow/) for trimming monomorphization bloat).
 
-## Deriving `dyn` compatibility from `vtable` physics
+## Why not every trait can be written as `dyn Trait`
 
-Try writing `&dyn Clone` or forming a trait object from a trait with a generic method, and `rustc` rejects it with **`error[E0038]: the trait ... is not dyn compatible`** (formerly called object safety).
-
-There is no rule list to memorize. For one shared machine-code routine to execute a call using only `(data_ptr, vtable_ptr)`, three physical preconditions must hold at once: **a fat pointer must exist at the call site to reach the `vtable`**, **the caller's stack-frame slot size must be known at compile time**, and **the static `vtable` must have a fixed number of slots**. Break any of the three and vtable dispatch cannot work:
+In Java, `Cloneable` works as an interface type directly. In Rust, trying to duplicate a value behind a trait object by writing `&dyn Clone` is rejected by the compiler. Not every trait can sit behind `dyn`: whenever a trait includes a method returning `Self`, an associated function with no `self` receiver, or a generic method, no fat pointer can be constructed for it:
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code> (excerpt)</small>
 <Code code={dispatchAndCompatibility} lang="rust" anchor="not_dyn_compatible" />
 
-Uncomment line 53 (`// let _bad: &dyn NotDynCompatible;`) in the full source, and the compiler lists all three physical blockers in one diagnostic:
+Uncommenting `// let _bad: &dyn NotDynCompatible;` near the end of the file produces **`error[E0038]`** (older documentation calls this *object safety*):
 
-<small class="code-source">Compiler output (after uncommenting line 53 in dispatch-and-compatibility.rs)</small>
+<small class="code-source">Compiler output (after uncommenting _bad)</small>
 ```text
 error[E0038]: the trait `NotDynCompatible` is not dyn compatible
-  --> types/traits/src/bin/dispatch-and-compatibility.rs:53:20
+  --> types/traits/src/bin/dispatch-and-compatibility.rs:55:20
    |
-53 |     let _bad: &dyn NotDynCompatible;
+55 |     let _bad: &dyn NotDynCompatible;
    |                    ^^^^^^^^^^^^^^^^ `NotDynCompatible` is not dyn compatible
    |
 note: for a trait to be dyn compatible it needs to allow building a vtable
       for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
-  --> types/traits/src/bin/dispatch-and-compatibility.rs:40:8
+  --> types/traits/src/bin/dispatch-and-compatibility.rs:40:29
    |
 39 | trait NotDynCompatible {
    |       ---------------- this trait is not dyn compatible...
-40 |     fn make_default() -> u32;
-   |        ^^^^^^^^^^^^ ...because associated function `make_default` has no `self` parameter
-41 |     fn clone_self(&self) -> Self;
+40 |     fn clone_self(&self) -> Self;
    |                             ^^^^ ...because method `clone_self` references the `Self` type in its return type
+41 |     fn make_default() -> u32;
+   |        ^^^^^^^^^^^^ ...because associated function `make_default` has no `self` parameter
 42 |     fn tag<U>(&self, extra: U) -> u32;
    |        ^^^ ...because method `tag` has generic type parameters
 ```
 
-<span class="rr-keypoint">Each `because` line maps one-to-one onto a physical constraint of vtable dispatch:</span>
+Instead of memorizing a checklist, ask one physical question from the caller's machine code: **with the concrete type erased and only a 16-byte `(data_ptr, vtable_ptr)` in hand, where does the call get stuck?** The three `because` notes map directly to three physical constraints:
 
-| Disallowed pattern | Physical blocker | Standard-library example |
+1. **Returning `Self` by value (`fn clone_self(&self) -> Self`) → how large is the caller's stack slot?**
+   Java's `clone` returns a fixed-width heap reference, whereas Rust's `-> Self` writes the value straight back into the caller's stack frame. With the concrete type erased, the caller cannot know at compile time whether to reserve 24 bytes for an `Article` or 16 bytes for a `Metric`. Returning a fixed 16-byte `-> Box<dyn Summary>` restores a known stack width and makes the method `dyn` compatible.
+2. **No `self` receiver (`fn make_default() -> u32`) → where does `vtable_ptr` come from?**
+   The `vtable_ptr` lives inside the fat pointer passed with `&dyn Trait` or `Box<dyn Trait>`. Calling an associated function such as `Default::default` or `From::from` supplies no fat pointer at all, leaving runtime code with no vtable to inspect.
+3. **Generic method parameters (`fn tag<U>(&self, extra: U)`) → how many slots go into the static vtable?**
+   As shown in [Generics and monomorphization](/guide/abstraction/generics-and-monomorphization/), a generic method expands into a distinct machine-code address for every type `U` callers supply. A read-only static `vtable` must lock down a finite slot count at compile time and cannot hold an unbounded family of generic instantiations.
+
+| Pattern breaking `dyn` compatibility | Physical bottleneck | Standard library example |
 | --- | --- | --- |
-| **Associated function without `self`** (`fn make_default() -> u32`) | No fat pointer instance exists at the call site, so there is no `vtable_ptr` to inspect | `Default::default`, `From::from` |
-| **Taking or returning `Self` by value** (`fn clone_self(&self) -> Self`) | With the concrete type erased, the caller cannot know how many bytes to reserve on the stack (returning a fixed 16-byte `Box<dyn Trait>` restores compatibility) | `Clone` |
-| **Generic method parameter `<U>`** (`fn tag<U>(&self, x: U)`) | An unbounded set of unknown `U` types would generate infinitely many monomorphized addresses that cannot fit into a fixed-slot static `vtable` | `serde::Serializer` |
+| **Taking or returning `Self` by value** (`fn clone_self(&self) -> Self`) | Concrete type is erased; compile-time stack frame cannot reserve `Self`'s byte width | `Clone` |
+| **Associated function without `self`** (`fn make_default() -> u32`) | No fat pointer is passed at the call site, so no `vtable_ptr` exists | `Default::default`, `From::from` |
+| **Method with its own generic `<U>`** (`fn tag<U>(&self, x: U)`) | Unbounded monomorphizations for unknown `U` cannot fit in a fixed static `vtable` | `serde::Serializer` |
 
-Using `&Self` in a non-receiver parameter (such as `PartialEq::eq(&self, other: &Self) -> bool`) breaks `dyn` compatibility for a related reason. Even though `&Self` is a fixed 8-byte pointer, two `&dyn PartialEq` values erase their concrete types independently, so runtime code cannot verify that `other` points to the same struct type as `self`—passing a `&Metric` address into `Article::eq` would misread raw memory.
+When most methods on a trait work dynamically and only a few constructors or generic helpers break compatibility—like `Iterator` in the next chapter, which has dozens of generic adapters yet still supports `Box<dyn Iterator>`—you do not have to abandon `dyn Trait`. Adding `where Self: Sized` to a restricted method excludes that method from the `vtable`: it remains callable statically on concrete types, while the rest of the trait stays usable through `&dyn Trait` and `Box<dyn Trait>`:
 
-When most methods on a trait fit dynamic dispatch and only one helper associated function or generic method violates these constraints, append `where Self: Sized` to that individual method. The compiler excludes that method from the `vtable` (limiting it to static calls on concrete types) while keeping the rest of the trait usable through `&dyn Trait` and `Box<dyn Trait>`.
+```rust
+trait DynFriendly {
+    fn summarize(&self) -> String;
+    fn clone_self(&self) -> Self where Self: Sized;
+    fn tag<U>(&self, extra: U) -> u32 where Self: Sized;
+}
+```
+
+<Aside type="note" title="Why taking &Self (such as PartialEq) also breaks dyn compatibility">
+`PartialEq` defines `fn eq(&self, other: &Self) -> bool`. Although `&Self` occupies a fixed 8 bytes on the stack, the signature requires both sides to share the exact same concrete type. Two `&dyn PartialEq` pointers erase their types independently; passing a `&Metric` into `Article::eq` at runtime would read `Metric`'s bytes under `Article`'s layout and corrupt the comparison, so `&dyn PartialEq` is rejected as well.
+</Aside>
+
+Here is the complete runnable source for this section, with the `E0038` check commented out by default:
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code></small>
 <Code code={dispatchAndCompatibility} lang="rust" collapse={12} />
 
-All three core tools for polymorphism and branching—closed `enum` types, static generics `<T: Trait>`, and dynamic `dyn Trait` fat pointers—are now on the table. The final section of this chapter shows how to organize code without `class` or `extends` and choose cleanly among the three.
+All three core tools for polymorphism—closed `enum`s, static generics `<T: Trait>`, and dynamic fat pointers `dyn Trait`—are now in place. The closing section brings them together to answer how to organize code without `class` or `extends` and choose cleanly among the three.

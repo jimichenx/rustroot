@@ -1,7 +1,7 @@
 ---
-title: "dyn Trait and vtables: inside the 16-byte fat pointer"
-description: Build &(dyn Trait) from the dyn type constructor, explain why dyn Trait is a dynamically sized type, unpack the 16-byte fat pointer (data_ptr, vtable_ptr) and read-only vtable layout, and resolve mixed collections and branching returns.
-share: "`dyn Trait` erases the concrete type. `&dyn Trait` packs a data address and a read-only vtable pointer into 16 bytes."
+title: "dyn Trait and vtable: 16-byte fat pointers and static virtual tables"
+description: Start from E0277 on bare dyn Summary, derive the 16-byte fat pointer and read-only static vtable layout from measured sizes, and compare how &dyn Trait and Box<dyn Trait> handle heterogeneous collections, runtime returns, and heap cleanup.
+share: "`dyn Trait` erases the concrete type. `&dyn Trait` pairs the data address with a read-only vtable pointer in 16 bytes."
 sidebar:
   label: dyn Trait and 16-byte fat pointers
   order: 2
@@ -11,58 +11,119 @@ import { Aside, Code } from '@astrojs/starlight/components';
 import DynTraitVtable from '../../../../../../components/course/DynTraitVtable.astro';
 import dynFatPointer from '../../../../../../../examples/types/traits/src/bin/dyn-fat-pointer.rs?raw';
 
-The previous section pinned down two limits of static monomorphization: a single `Vec` cannot hold both `Article` and `Metric` by value, and `-> impl Summary` cannot return both from an `if / else` branch. Applying the same dynamically sized type and fat pointer model from [Slices and fat pointers](/guide/types/slices/), this section constructs the memory layout of dynamic polymorphism in three steps.
+The previous section left two `E0308` walls and one physical question: once the concrete type is erased, runtime code needs not only method entry points, but also the instance's byte size, alignment, and drop routine. If a trait declares a dozen methods, stuffing all of that directly into a pointer variable would bloat stack pointers with the trait's method count.
+
+Following the dynamically sized type plus fat pointer model from [Slices and fat pointers](/guide/types/slices/), let us unpack the real memory layout behind dynamic polymorphism.
 
 ## From `Summary` to the dynamically sized type `dyn Summary`
 
-As established in [Traits and generic bounds](/guide/abstraction/traits-and-bounds/), a bare trait name like `Summary` is not a concrete type (using it directly triggers `E0782`). To group every type that implements `Summary` under one type, Rust uses the **`dyn`** keyword (short for dynamic) as a type constructor, forming a type-erased type—**`dyn Summary`**.
+As established in [Traits and generic bounds](/guide/abstraction/traits-and-bounds/), a bare `Summary` names a trait rather than a concrete type (`E0782`). To group every type that implements `Summary` under one type, Rust uses the keyword **`dyn`** (short for dynamic) as a type constructor that erases the concrete type identity and forms **`dyn Summary`**.
 
-Once the concrete type is erased, the compiler has no way to tell what sits behind `dyn Summary`: it might be a 24-byte `Article` owning a heap `String`, or a 16-byte `Metric` with no heap cleanup. Like a bare slice `[i32]` with its length erased, **`dyn Summary` is a dynamically sized type (DST, lacking `Sized`)** and cannot live directly on the stack as a bare local variable or parameter.
-
-## Wrapping a pointer constructor: the 16-byte fat pointer `&dyn Summary`
-
-Using a DST requires wrapping it in a reference or heap-pointer constructor, producing **`&dyn Summary`** (parsed as **`&(dyn Summary)`**, with **`Box<dyn Summary>`** as the heap-owning counterpart).
-
-Apply information conservation to check the pointer width. On a 64-bit target, an ordinary reference `&Article` occupies **8 bytes** on the stack (storing only the data address `data_ptr`). Because `Article` in memory is headerless raw bytes, an 8-byte `&dyn Summary` holding only `data_ptr` would leave the CPU with no way to locate `<Article as Summary>::summarize` at runtime.
-
-Rather than bloating every stack variable with every method address, the compiler emits a single read-only **virtual method table (`vtable`)** in the executable's **read-only data segment** for each concrete implementation (such as `impl Summary for Article`). On the stack, `&dyn Summary` stores **two 8-byte addresses side by side (16 bytes total)**:
-
-<DynTraitVtable />
-
-Matching the layout above, the 16-byte fat pointer and read-only `vtable` divide responsibility into three parts:
-
-1. **First machine word `data_ptr` (8 bytes)**: points to the raw instance bytes on the stack or heap (such as `post: Article`).
-2. **Second machine word `vtable_ptr` (8 bytes)**: points to the read-only `<Article as Summary> vtable` in static memory. Even if a program constructs a thousand `&dyn Summary` pointers from different `Article` values, all of them share that same static `vtable`.
-3. **Fixed slots inside the read-only `vtable`**: hold the cleanup function pointer **`drop_in_place`**, the concrete type's byte **`size`** and **`align`**, followed by the machine-code entry point of each trait method (such as `summarize -> Article::summarize`).
-
-The diagram illustrates a typical 64-bit layout; Rust does not stabilize the exact field order inside fat pointers or vtables as an ABI guarantee.
-
-## Resolving both static boundaries
-
-Because any type implementing `Summary` becomes the same fixed **16-byte** concrete type once wrapped as `&dyn Summary` or `Box<dyn Summary>`, both `E0308` errors from the previous section disappear:
+With `dyn Summary` in hand, the first instinct is to place it directly in a function parameter (or write `Vec<dyn Summary>`). Uncommenting `bad_take` in the example triggers `error[E0277]`:
 
 <small class="code-source">Source: <code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code> (excerpt)</small>
-<Code code={dynFatPointer} lang="rust" anchor="solve_boundaries" />
+<Code code={dynFatPointer} lang="rust" anchor="bare_dyn_dst" />
 
-1. **Heterogeneous collection (`Vec<&dyn Summary>`)**: when the target element type is `&dyn Summary`, the compiler automatically coerces the 8-byte `&post` and `&status` into 16-byte fat pointers by attaching each type's static `vtable` address (the exact unsizing coercion that turns `&[i32; 4]` into `&[i32]`). Every element now shares the same type and 16-byte stride.
-2. **Runtime branching return (`Box<dyn Summary>`)**: `choose_item` constructs a fresh value inside the function and transfers ownership to the caller, so it cannot return a borrowed `&dyn Summary` pointing into a dying stack frame. Wrapping each value with `Box::new(...)` moves the instance onto the heap and exposes it through the 16-byte owning fat pointer **`Box<dyn Summary>`** (see [`Box<T>`](/guide/pointers/box-smart-pointer/) for the full ownership model). When the returned `Box<dyn Summary>` leaves scope in the caller, Rust reads `drop_in_place`, `size`, and `align` from the `vtable` to run the right destructor and free the heap allocation.
+<small class="code-source">Compiler output (after uncommenting bad_take)</small>
+```text
+error[E0277]: the size for values of type `(dyn Summary + 'static)` cannot be known at compilation time
+  --> types/traits/src/bin/dyn-fat-pointer.rs:30:20
+   |
+30 | fn bad_take(_item: dyn Summary) {}
+   |                    ^^^^^^^^^^^ doesn't have a size known at compile-time
+   |
+   = help: the trait `Sized` is not implemented for `(dyn Summary + 'static)`
+help: function arguments must have a statically known size, borrowed types always have a known size
+   |
+30 | fn bad_take(_item: &dyn Summary) {}
+   |                    +
+```
 
-<small class="code-source">Source: <code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code></small>
-<Code code={dynFatPointer} lang="rust" collapse={12} />
+The diagnostic points straight to the cause: once the concrete type is erased, the compiler has no way to know whether a `dyn Summary` is a 24-byte `Article` holding a heap string or a 16-byte `Metric`. Like a bare `[i32]` with its length erased in [Slices and fat pointers](/guide/types/slices/), `dyn Summary` is a **dynamically sized type (DST)** that does not implement `Sized`, so it cannot live by value in a stack slot, function parameter, or contiguous array.
 
-<small class="code-source">Program output (64-bit target)</small>
+To hold or pass a `dyn Summary`, wrap it in a fixed-width pointer constructor chosen by ownership:
+
+- **Borrowing an existing value without taking ownership**: wrap with `&` or `&mut` to write **`&dyn Summary`**, which parses as `&(dyn Summary)`.
+- **Owning a value across function returns or long-lived containers**: wrap with the standard heap-owning smart pointer `Box<T>` to write **`Box<dyn Summary>`**. Calling `Box::new(val)` places values of varying sizes on the heap and keeps a single owning pointer on the stack, freeing the heap block automatically on scope exit (see [Single-ownership heap pointer: `Box<T>`](/guide/pointers/box-smart-pointer/)).
+
+## From 8 bytes to 16 bytes: why the vtable pointer lives outside the struct
+
+Measure the byte width of an ordinary reference `&Article` alongside both dynamic pointer forms on a 64-bit machine, and verify their `.summarize()` output:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code> (excerpt)</small>
+<Code code={dynFatPointer} lang="rust" anchor="pointer_sizes" />
+
+<small class="code-source">Program output (64-bit platform)</small>
 ```text
 size of Article / Metric = 24 / 16 bytes
 size of &Article         = 8 bytes
 size of &dyn Summary     = 16 bytes
-thin = Article: News, fat = Article: News
+size of Box<dyn Summary> = 16 bytes
+r1 = Article: News, r2 = Article: News
+```
+
+The ordinary reference `r1: &Article` occupies 8 bytes (only `data_ptr`) because the concrete type `Article` remains in compile-time type information. In memory, however, an `Article` instance consists of headerless raw bytes. Once the type is erased, `r2: &dyn Summary` and `Box<dyn Summary>` must locate `.summarize()` at runtime and know the instance's size, alignment, and drop behavior.
+
+Why does all of that metadata add only **8 bytes** to the stack pointer? Physically, three designs exist, and the first two break down:
+
+1. **Pack everything into the stack pointer**: placing every method address, size, and alignment directly inside the pointer variable makes pointer size grow with a trait's method count, eliminating any uniform pointer width across traits.
+2. **Embed an object header inside every instance (the C++ and Java approach)**: every `Article` carries a hidden vtable pointer even when the program uses static dispatch exclusively. Worse, Rust lets you implement a new trait for an external struct retroactively, without altering that struct's existing memory layout.
+3. **Place a read-only virtual method table (`vtable`) in static memory**: for each concrete implementation (such as `impl Summary for Article`), the compiler emits one shared read-only `vtable` in the binary's read-only data segment. On the stack, `&dyn Summary` and `Box<dyn Summary>` hold **two 8-byte addresses side by side (16 bytes total)**.
+
+<span class="rr-keypoint">Rust never attaches an object header inside a struct; it places the vtable pointer in a fat pointer so you pay those 8 bytes only when you opt into dynamic dispatch.</span>
+
+<DynTraitVtable />
+
+Reading the layout diagram, the 16-byte fat pointer and read-only `vtable` split responsibilities cleanly:
+
+- **First machine word `data_ptr` (8 bytes)**: points to the raw instance bytes on the stack or heap (such as `post: Article`).
+- **Second machine word `vtable_ptr` (8 bytes)**: points to `<Article as Summary> vtable` in read-only static memory. Even if a program holds thousands of `&dyn Summary` pointers to `Article` values, all of their `vtable_ptr` fields point to that single static table.
+- **Fixed slots inside the read-only `vtable`**: store the cleanup function pointer **`drop_in_place`**, the concrete type's byte **`size`** and **`align`**, and the machine-code entry point for each trait method.
+
+The diagram illustrates a typical 64-bit layout; Rust does not guarantee the internal field order of fat pointers or vtables as a stable ABI.
+
+## Crossing both static boundaries
+
+Once any type implementing `Summary` is wrapped in `&dyn Summary` or `Box<dyn Summary>`, every element takes the exact same **16-byte** concrete type in stack slots and containers. Both `E0308` errors from the previous section disappear:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code> (excerpt)</small>
+<Code code={dynFatPointer} lang="rust" anchor="choose_item,solve_boundaries" />
+
+<small class="code-source">Program output</small>
+```text
 dashboard item -> Article: News
 dashboard item -> code #200 = 42
 chosen at runtime -> code #500 = 512
 ```
 
+### Heterogeneous collections and unsize coercion
+
+In the `dashboard` binding, the explicit type annotation `Vec<&dyn Summary>` tells the compiler what each slot expects. The compiler automatically pairs the 8-byte `&post` and `&status` references with their respective static vtable addresses—the same **unsize coercion** that turns `&[i32; 4]` into `&[i32]`.
+
+Dropping the type annotation on the left brings `E0308` right back:
+
+```rust
+let dashboard = vec![&post, &status];
+```
+
+Unsize coercion fires only at sites where the target type explicitly expects `dyn Trait` (a variable annotation, a function parameter signature, or an explicit cast such as `&post as &dyn Summary`). Without that cue, the compiler infers `Vec<&Article>` from the first element `&post`. Reach for `Vec<&dyn Summary>` when borrowing values that already live in the current scope, and `Vec<Box<dyn Summary>>` when the container must own heterogeneous values across scopes.
+
+### Returning `Box<dyn Summary>` from runtime branches and vtable-driven cleanup
+
+`choose_item` constructs a fresh value inside the function and transfers ownership to the caller. Because local variables vanish when the stack frame returns, `&dyn Summary` cannot leave the function; wrapping the value in `Box::new(...)` moves it onto the heap and returns a 16-byte **`Box<dyn Summary>`**.
+
+Here the non-method slots of the `vtable` do real work. When `dynamic_choice` goes out of scope at the end of `main`, the compiler does not know whether it holds an `Article` or a `Metric`, so it reads `vtable_ptr` to tear down the allocation:
+
+- If the runtime branch produced an `Article`, cleanup calls `drop_in_place` from the vtable to free the inner `String` buffer, then deallocates the heap block using the vtable's `size = 24` and `align = 8`.
+- If the runtime branch produced a `Metric`, `drop_in_place` has no inner heap fields to release, and deallocation returns the heap block using `size = 16` and `align = 8`.
+
+Here is the complete runnable source for this section, with the `bad_take` comparison commented out by default:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/dyn-fat-pointer.rs</code></small>
+<Code code={dynFatPointer} lang="rust" collapse={12} />
+
 <Aside type="note" title="Mapping interface variables from other languages">
-An interface variable in other languages corresponds in Rust not to a bare trait, but to an explicit fat pointer: Go's `interface` (`iface`) is likewise a 16-byte pair (`tab` + `data`), while a Java interface reference looks up the method table through a heap object header. In Rust, borrow temporarily with **`&dyn Trait`** for read-only parameters, and own values across returns, struct fields, or containers with **`Box<dyn Trait>`**.
+An interface variable in another language corresponds in Rust not to a bare trait, but to an explicit fat pointer. Go's `interface` (`iface`) likewise uses a 16-byte pair (`tab` table pointer plus `data` pointer), while Java interface references look up method tables through a heap object header. In Rust, write **`&dyn Trait`** for temporary read-only borrows in parameters, and **`Box<dyn Trait>`** for return values, struct fields, or `Vec` elements that own their data.
 </Aside>
 
-With the memory layout of `&dyn Summary` settled, the next question is execution cost: how do `<T: Summary>` and `&dyn Summary` differ in CPU addressing and compiler optimization, and can every trait be placed behind `&dyn`? The next section examines dispatch trade-offs and `dyn` compatibility.
+With the memory layout of `&dyn Summary` pinned down, the next step is execution cost: how do `<T: Summary>` and `&dyn Summary` differ in generated machine code and optimization, and why can some traits never be written behind `dyn`? The next section examines static dispatch, dynamic dispatch, and `dyn` compatibility boundaries.
