@@ -11,7 +11,7 @@ import { Code } from '@astrojs/starlight/components';
 import StaticDispatchBoundariesDiagram from '../../../../../../components/diagrams/StaticDispatchBoundariesDiagram.astro';
 import staticBoundaries from '../../../../../../../examples/types/traits/src/bin/static-boundaries.rs?raw';
 
-沿用上一章已经实现 `Summary` Trait 的两个结构体：包含堆上字符串的 `Article`（64 位下栈上占 24 字节，离开作用域需释放堆内存），以及只含纯标量字段的 `Metric`（占 16 字节，无堆释放负担）。把它们分别传给 `fn notify<T: Summary>(item: &T)` 之所以顺利编译，是因为每个调用点传入的具体类型在编译期唯一确定，编译器按类型各自生成一份专用函数。
+本章将实现 `Summary` Trait 的 `Article` 精简为只含一个 `title: String` 字段（64 位下栈上占 24 字节，离开作用域需释放堆内存），搭配只含纯标量字段的 `Metric`（占 16 字节，无堆释放负担）。把它们分别传给 `fn notify<T: Summary>(item: &T)` 之所以顺利编译，是因为每个调用点传入的具体类型在编译期唯一确定，编译器按类型各自生成一份专用函数。
 
 现在把业务需求往前推半步，写两段在其他语言里只需三行就能完成的日常代码：
 
@@ -22,14 +22,14 @@ import staticBoundaries from '../../../../../../../examples/types/traits/src/bin
 
 ## 边界一：同一个集合装不下不同具体类型
 
-先试第一个任务，把 `Article` 与 `Metric` 直接放进同一个 `vec!`（源码第 58～61 行取消注释后）：
+先试第一个任务，把 `Article` 与 `Metric` 直接放进同一个 `vec!`（取消 `_items` 注释后）：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
 <Code code={staticBoundaries} lang="rust" anchor="hetero_vec" />
 
 编译器当场报出 `error[E0308]`：
 
-<small class="code-source">编译器输出摘要（取消 static-boundaries.rs 第 58～61 行注释后）</small>
+<small class="code-source">编译器输出摘要（取消 _items 注释后）</small>
 ```text
 error[E0308]: mismatched types
   --> types/traits/src/bin/static-boundaries.rs:61:9
@@ -48,7 +48,7 @@ error[E0308]: mismatched types
 
 返回值既不能写死 `Article`，也没法写成 `fn choose_item<T: Summary>(...) -> T`。泛型 `<T>` 是让**调用方**在编译期指定具体类型，而不是让函数体内部在运行期二选一。
 
-为了简化单次泛型参数并隐藏返回值的具体类型名，Rust 提供了 **`impl Trait`** 语法（源码第 30～36 行）：
+为了简化单次泛型参数并隐藏返回值的具体类型名，Rust 提供了 **`impl Trait`** 语法：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
 <Code code={staticBoundaries} lang="rust" anchor="impl_trait_sugar" />
@@ -58,7 +58,7 @@ error[E0308]: mismatched types
 - **参数位置 `&impl Summary`**：它是 `fn notify<T: Summary>(item: &T)` 的简写。仅有一点区别：若参数表里写两个 `&impl Summary`，两者各自对应独立的泛型参数，允许传入不同类型；而 `fn pair<T: Summary>(a: &T, b: &T)` 要求两个实参必须是同一种类型。
 - **返回位置 `-> impl Summary`**：如 `make_default_metric` 所示，它表示返回某个实现了 `Summary` 的具体类型，同时向调用方隐藏 `Metric` 这个名字。这在下一章返回复杂迭代器或匿名闭包时非常实用。
 
-在 `main` 中接收 `make_default_metric()` 返回值时，直接用 `size_of_val(&status)` 核对它在栈上的真实大小（源码第 49～54 行）：
+在 `main` 中接收 `make_default_metric()` 返回值时，直接用 `size_of_val(&status)` 核对它在栈上的真实大小：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
 <Code code={staticBoundaries} lang="rust" anchor="opaque_size" />
@@ -72,14 +72,14 @@ code #200 = 10
 
 调用方虽然在签名里看不到 `Metric` 这个名字，但 `status` 在 `main` 的栈帧上直接占了 **16 字节**内联空间，既没有指针包装，也没有对象头。这个数字已经给出线索：**`-> impl Summary` 只是向调用方隐藏名字，编译器内部仍然牢牢记着真实类型。**
 
-于是，当试图借着 `-> impl Summary` 在 `choose_item` 的 `if / else` 两支分别返回 `Article` 与 `Metric`（取消第 40～46 行注释）时：
+于是，当试图借着 `-> impl Summary` 在 `choose_item` 的 `if / else` 两支分别返回 `Article` 与 `Metric`（取消 `choose_item` 注释后）时：
 
 <small class="code-source">源文件：<code>examples/types/traits/src/bin/static-boundaries.rs</code>（节选）</small>
 <Code code={staticBoundaries} lang="rust" anchor="branch_impl_trait" />
 
 编译器依然给出 `error[E0308]`：
 
-<small class="code-source">编译器输出摘要（取消 static-boundaries.rs 第 40～46 行注释后）</small>
+<small class="code-source">编译器输出摘要（取消 choose_item 注释后）</small>
 ```text
 error[E0308]: `if` and `else` have incompatible types
   --> types/traits/src/bin/static-boundaries.rs:44:9

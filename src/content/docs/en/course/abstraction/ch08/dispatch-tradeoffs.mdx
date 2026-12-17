@@ -1,0 +1,90 @@
+---
+title: "Static vs. dynamic dispatch: vtable lookup, inlining, and dyn compatibility"
+description: Compare direct inlinable static dispatch against single-copy vtable indirection, then derive the dyn compatibility rules (E0038) straight from vtable and stack-frame constraints.
+share: "Static dispatch jumps directly and allows inlining; dynamic dispatch trades indirection for one code copy. Breaking fixed vtables triggers E0038."
+sidebar:
+  label: Static vs. dynamic dispatch
+  order: 3
+---
+
+import { Code } from '@astrojs/starlight/components';
+import StaticVsDynamicDispatchDiagram from '../../../../../../components/diagrams/StaticVsDynamicDispatchDiagram.astro';
+import dispatchAndCompatibility from '../../../../../../../examples/types/traits/src/bin/dispatch-and-compatibility.rs?raw';
+
+The previous section laid out the 16-byte fat pointer for `&dyn Summary`. Now follow what happens when the program executes `item.summarize()`: how do `<T: Summary>` and `&dyn Summary` differ in emitted machine code and optimization, and why does `rustc` refuse to form `&dyn Trait` for certain traits?
+
+## Comparing static and dynamic dispatch at call time
+
+When multiple concrete types implement `summarize`, deciding which machine-code routine a call jumps to is called **dispatch**:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code> (excerpt)</small>
+<Code code={dispatchAndCompatibility} lang="rust" anchor="dispatch_pair" />
+
+1. **Static dispatch (`<T: Summary>` or `&impl Summary`)**:
+   - **Compile-time direct calls**: monomorphization emits two separate functions for `&Article` and `&Metric`, hardcoding each target address and passing an 8-byte thin pointer on the stack.
+   - **Inlining enabled**: because the target body is known at compile time, the optimizer can inline `Article::summarize` straight into the caller, eliminating call overhead and unlocking register allocation and vectorization inside tight loops.
+2. **Dynamic dispatch (`&dyn Summary` or `Box<dyn Summary>`)**:
+   - **Two-step runtime indirection**: the binary keeps **one** shared `notify_dynamic` routine. Given the 16-byte `(data_ptr, vtable_ptr)`, the CPU first reads the `summarize` slot through `vtable_ptr` to load the target function address, then jumps indirectly while passing `data_ptr` as `&self`.
+   - **No inlining**: while compiling `notify_dynamic`, the compiler cannot predict which concrete type's `vtable_ptr` will arrive at runtime, so the optimizer cannot inline the callee.
+
+<StaticVsDynamicDispatchDiagram />
+
+| Dimension | Static dispatch (`<T: Trait>` / `impl Trait`) | Dynamic dispatch (`&dyn Trait` / `Box<dyn Trait>`) |
+| --- | --- | --- |
+| **Pointer width** | **8-byte thin pointer** (`data_ptr` only) | **16-byte fat pointer** (`data_ptr + vtable_ptr`) |
+| **Resolution timing** | **Compile time** (hardcoded direct address) | **Runtime** (`vtable` lookup + indirect jump) |
+| **Inlining** | **Supported** (can eliminate call overhead) | **Blocked** |
+| **Machine-code copies** | `N` copies for `N` concrete types | **1 copy** regardless of how many types implement the trait |
+| **Heterogeneous collections** | Unsupported (`Vec<T>` holds one type) | **Supported** (`Vec<&dyn Trait>` / `Vec<Box<dyn Trait>>`) |
+
+Dynamic dispatch is not a second-class fallback to avoid everywhere. In hot numerical loops, static monomorphization and inlining make a measurable difference; at plugin registries, I/O routers, or coarse module boundaries, a nanosecond vtable hop disappears behind I/O latency, and `dyn Trait` buys heterogeneous containers, faster compilation, and smaller binaries (see [AsRef, AsMut, and Borrow](/guide/abstraction/asref-and-borrow/) for curbing monomorphization bloat in generic APIs).
+
+## Deriving `dyn` compatibility from `vtable` physics
+
+Try writing `&dyn Clone` or forming a trait object from a trait with a generic method, and `rustc` rejects it with **`error[E0038]: the trait ... is not dyn compatible`** (formerly called object safety).
+
+There is no rule list to memorize. For one shared machine-code routine to execute a call using only `(data_ptr, vtable_ptr)`, three physical preconditions must hold at once: **a fat pointer must exist at the call site to reach the `vtable`**, **the caller's stack-frame slot size must be known at compile time**, and **the static `vtable` must have a fixed number of slots**. Break any of the three and vtable dispatch cannot work:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code> (excerpt)</small>
+<Code code={dispatchAndCompatibility} lang="rust" anchor="not_dyn_compatible" />
+
+Uncomment line 53 (`// let _bad: &dyn NotDynCompatible;`) in the full source, and the compiler lists all three physical blockers in one diagnostic:
+
+<small class="code-source">Compiler output (after uncommenting line 53 in dispatch-and-compatibility.rs)</small>
+```text
+error[E0038]: the trait `NotDynCompatible` is not dyn compatible
+  --> types/traits/src/bin/dispatch-and-compatibility.rs:53:20
+   |
+53 |     let _bad: &dyn NotDynCompatible;
+   |                    ^^^^^^^^^^^^^^^^ `NotDynCompatible` is not dyn compatible
+   |
+note: for a trait to be dyn compatible it needs to allow building a vtable
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+  --> types/traits/src/bin/dispatch-and-compatibility.rs:40:8
+   |
+39 | trait NotDynCompatible {
+   |       ---------------- this trait is not dyn compatible...
+40 |     fn make_default() -> u32;
+   |        ^^^^^^^^^^^^ ...because associated function `make_default` has no `self` parameter
+41 |     fn clone_self(&self) -> Self;
+   |                             ^^^^ ...because method `clone_self` references the `Self` type in its return type
+42 |     fn tag<U>(&self, extra: U) -> u32;
+   |        ^^^ ...because method `tag` has generic type parameters
+```
+
+<span class="rr-keypoint">Each `because` line maps one-to-one onto a physical constraint of vtable dispatch:</span>
+
+| Disallowed pattern | Physical blocker | Standard-library example |
+| --- | --- | --- |
+| **Associated function without `self`** (`fn make_default() -> u32`) | No fat pointer instance exists at the call site, so there is no `vtable_ptr` to inspect | `Default::default`, `From::from` |
+| **Taking or returning `Self` by value** (`fn clone_self(&self) -> Self`) | With the concrete type erased, the caller cannot know how many bytes to reserve on the stack (returning a fixed 16-byte `Box<dyn Trait>` restores compatibility) | `Clone` |
+| **Generic method parameter `<U>`** (`fn tag<U>(&self, x: U)`) | An unbounded set of unknown `U` types would generate infinitely many monomorphized addresses that cannot fit into a fixed-slot static `vtable` | `serde::Serializer` |
+
+Using `&Self` in a non-receiver parameter (such as `PartialEq::eq(&self, other: &Self) -> bool`) breaks `dyn` compatibility for a related reason. Even though `&Self` is a fixed 8-byte pointer, two `&dyn PartialEq` values erase their concrete types independently, so runtime code cannot verify that `other` points to the same struct type as `self`—passing a `&Metric` address into `Article::eq` would misread raw memory.
+
+When most methods on a trait fit dynamic dispatch and only one helper associated function or generic method violates these constraints, append `where Self: Sized` to that individual method. The compiler excludes that method from the `vtable` (limiting it to static calls on concrete types) while keeping the rest of the trait usable through `&dyn Trait` and `Box<dyn Trait>`.
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/dispatch-and-compatibility.rs</code></small>
+<Code code={dispatchAndCompatibility} lang="rust" collapse={12} />
+
+All three core tools for polymorphism and branching—closed `enum` types, static generics `<T: Trait>`, and dynamic `dyn Trait` fat pointers—are now on the table. The final section of this chapter shows how to organize code without `class` or `extends` and choose cleanly among the three.

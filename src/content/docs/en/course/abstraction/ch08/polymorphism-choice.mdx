@@ -1,0 +1,76 @@
+---
+title: "Choosing polymorphism without class and extends"
+description: Unbundle the traditional OOP class into structs, inherent impl blocks, and traits, replace inheritance with composition, and apply the closed-enum versus open-trait rule during architecture design and code review.
+share: "Use struct composition for reuse. Pick enum for closed variant sets, and generics or dyn Trait only when external extension must stay open."
+sidebar:
+  label: Choosing polymorphism
+  order: 4
+---
+
+import { Code } from '@astrojs/starlight/components';
+import ClassUnbundling from '../../../../../../components/course/ClassUnbundling.astro';
+import closedVsOpen from '../../../../../../../examples/types/traits/src/bin/closed-vs-open.rs?raw';
+
+With `struct`, `enum`, inherent `impl` blocks, `<T: Trait>`, and `dyn Trait` all in hand, engineers arriving from Java, C++, or Python face two practical architecture questions: how do you share fields and logic without `class` and `extends`? And when `enum`, `<T: Trait>`, and `dyn Trait` can all model polymorphic behavior, what rule decides which one to pick?
+
+## Unbundling the three-in-one `class`
+
+A traditional OO `class` welds three concerns into one syntax block: (1) defining a type's physical memory layout, (2) attaching inherent methods, and (3) wiring inheritance hierarchies and polymorphic interfaces (`extends Base implements Drawable`). Even when you only want to reuse two fields from a base type, `extends` pulls in an inheritance chain, an object header, and virtual-dispatch coupling.
+
+Rust splits those three concerns into orthogonal mechanisms combined on demand (see [Object-oriented ergonomics without class](/guide/appendix/comparisons/oop/) for a cross-language breakdown):
+
+<ClassUnbundling />
+
+- **Physical memory layout → `struct` or `enum`**: dictates stack and heap byte layout alone, with no hidden object header or vtable.
+- **Reusing fields and shared logic → struct composition and trait default methods**: when `AdminUser` and `NormalUser` share account metadata, extract `struct AccountCore { id: u64, email: String }` and embed it as a flat inline field (`AdminUser { core: AccountCore, role_level: u8 }`). To share reusable behavior across unrelated types, attach default methods to a trait as shown in [Traits and generic bounds](/guide/abstraction/traits-and-bounds/)—neither requires an inheritance tree.
+- **Cross-type polymorphism → opt-in trait implementations**: types that do not need polymorphism pay zero vtable overhead; types that do opt in through `<T: Trait>` or `dyn Trait`.
+
+## The decision rule: closed sets versus open sets
+
+When several domain variants share an operation, developers accustomed to OO interfaces (and unguided AI code generators) often model fixed internal states as `trait State` plus `Box<dyn State>`. In Rust, that usually introduces unnecessary heap allocations and vtable jumps.
+
+<span class="rr-keypoint">The first question when choosing between an `enum` and a trait is whether the set of types is closed or open to external extension:</span>
+
+### Known, fixed variant set → choose `enum`
+
+Consider `PaymentMethod` (cash, card, wallet), protocol states, or JSON value nodes (six fixed kinds). Every valid variant is known inside the defining module, and downstream crates do not need to inject arbitrary new variants. Model any **closed set** with an **`enum`**:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/closed-vs-open.rs</code> (excerpt)</small>
+<Code code={closedVsOpen} lang="rust" anchor="closed_enum" />
+
+Choosing `enum` pays off in three ways at once:
+
+- **Inline stack layout**: `PaymentMethod` occupies a flat 24 bytes, so `Vec<PaymentMethod>` stores elements contiguously with no per-item heap allocation and no `vtable` jump.
+- **Compile-time exhaustiveness**: adding a fourth variant later causes `E0004` at every `match` expression that forgets to handle it.
+- **Low-friction new operations**: adding `refund(&self)` adds one `match` method without modifying individual variant definitions.
+
+### Open to external types → choose a trait
+
+Conversely, suppose you are building an alerting framework `Notifier`. Beyond built-in email and webhook channels, **external teams must be able to plug in `SlackNotifier` without editing the framework's source code**. A closed `enum` cannot express an **open set**—define a **trait** instead:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/closed-vs-open.rs</code> (excerpt)</small>
+<Code code={closedVsOpen} lang="rust" anchor="open_trait" />
+
+Once you choose a trait, split static versus dynamic by whether callers mix types at runtime. When each call site works on a single concrete type, default to static generics **`<T: Notifier>`** to keep compile-time inlining; when one container must hold mixed implementations (`&[&dyn Notifier]` or a UI plugin list `Vec<Box<dyn Widget>>`), opt into **`dyn Notifier`** (for the two-axis trade-off between adding operations and adding data types, see [The expression problem: OOP, FP, and Rust](/guide/appendix/comparisons/oop-and-fp/)).
+
+| Choice | When it fits | Adding an operation | Adding a data type or variant | Memory and runtime cost |
+| --- | --- | --- | --- | --- |
+| **Closed sum type (`enum`)** | **Fixed, known variants** (order states, AST/JSON nodes) | Add one `match` function | Edit the `enum`; compiler flags every incomplete `match` | **Stack-inlined**, zero extra heap allocation, no `vtable`, inlinable |
+| **Static generic (`<T: Trait>`)** | **Open set + homogeneous calls** (one concrete type per call site) | Adding a required trait method updates all implementors | External crate writes `impl Trait for NewType` | **8B thin pointer**, direct inlinable call; binary grows per type |
+| **Dynamic dispatch (`dyn Trait`)** | **Open set + mixed containers or runtime branches** (plugins) | Same as above, plus `dyn` compatibility limits | External type plugs straight into existing containers | **16B fat pointer**, `vtable` indirection, no inlining |
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/closed-vs-open.rs</code></small>
+<Code code={closedVsOpen} lang="rust" collapse={12} />
+
+<small class="code-source">Program output</small>
+```text
+size of PaymentMethod = 24 bytes (stack-inlined)
+paid 1500c in cash
+charged 1500c to card *4242
+paid 1500c via Alipay
+static  -> [ALERT] [ops r=2] Email to ops@example.com: cpu high
+dynamic -> [ALERT] [ops r=2] Email to ops@example.com: deploy finished
+dynamic -> [ALERT] [sec r=3] POST https://hooks.internal/alert: deploy finished
+```
+
+With generics, traits, static and dynamic dispatch, and polymorphism choices in place, the final chapter of this part—**[Iterators and closures](/guide/abstraction/iterators-and-closures/)**—peels back `for` loops and `|x| ...` closures to show how these exact building blocks converge into zero-cost pipelines in the standard library.

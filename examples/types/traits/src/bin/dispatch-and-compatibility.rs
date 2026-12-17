@@ -37,8 +37,8 @@ fn notify_dynamic(item: &dyn Summary) -> String {
 // ANCHOR: not_dyn_compatible
 #[allow(dead_code)]
 trait NotDynCompatible {
-    fn make_default() -> u32;
     fn clone_self(&self) -> Self;
+    fn make_default() -> u32;
     fn tag<U>(&self, extra: U) -> u32;
 }
 // ANCHOR_END: not_dyn_compatible
@@ -47,8 +47,10 @@ fn main() {
     let post = Article { title: String::from("Rust") };
     let status = Metric { code: 200, value: 99 };
 
+    // ANCHOR: call_pair
     println!("static:  {} | {}", notify_static(&post), notify_static(&status));
     println!("dynamic: {} | {}", notify_dynamic(&post), notify_dynamic(&status));
+    // ANCHOR_END: call_pair
 
     // let _bad: &dyn NotDynCompatible;
 }

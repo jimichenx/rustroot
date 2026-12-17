@@ -1,0 +1,124 @@
+---
+title: "From static to dynamic: runtime limits of monomorphization"
+description: Push static generics against heterogeneous collections and runtime branching returns, measure impl Trait on the stack to prove it remains monomorphized, and derive why runtime polymorphism requires a fixed-width pointer plus metadata.
+share: "`impl Trait` is still static monomorphization. Runtime polymorphism must step back to a fixed-width pointer and restore type metadata."
+sidebar:
+  label: From static to dynamic
+  order: 1
+---
+
+import { Code } from '@astrojs/starlight/components';
+import StaticDispatchBoundariesDiagram from '../../../../../../components/diagrams/StaticDispatchBoundariesDiagram.astro';
+import staticBoundaries from '../../../../../../../examples/types/traits/src/bin/static-boundaries.rs?raw';
+
+Keep the two structs that already implement `Summary` from the previous chapter: `Article`, which owns a heap-backed `String` (24 bytes on a 64-bit stack and requires heap cleanup on scope exit), and `Metric`, which holds pure scalars (16 bytes with no heap allocation to free). Passing either one to `fn notify<T: Summary>(item: &T)` compiles cleanly because every call site fixes a single concrete type at compile time, letting `rustc` emit a dedicated routine for each.
+
+Now push the requirement half a step further with two everyday tasks that take three lines in most managed languages:
+
+1. **A heterogeneous list**: store several `Article` cards and `Metric` readings inside the same dashboard `Vec` and iterate over all of them uniformly.
+2. **A runtime branching return**: write `choose_item(is_article: bool)` to return an `Article` when the flag is true and a `Metric` when it is false.
+
+Both tasks share one trait: **at a single container slot or return position, the compiler cannot pin down one unique concrete type ahead of time.** Reaching for static generics runs straight into two walls.
+
+## Boundary 1: one collection cannot hold mixed concrete types
+
+Start with the first task and put an `Article` and a `Metric` into the same `vec!` (uncommenting lines 58–61 of the source file):
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
+<Code code={staticBoundaries} lang="rust" anchor="hetero_vec" />
+
+The compiler rejects the call immediately with `error[E0308]`:
+
+<small class="code-source">Compiler output (after uncommenting lines 58–61 in static-boundaries.rs)</small>
+```text
+error[E0308]: mismatched types
+  --> types/traits/src/bin/static-boundaries.rs:61:9
+   |
+61 |         Metric { code: 200, value: 10 },
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
+```
+
+Recall the physical layout from [Vectors: `Vec<T>` and contiguous heap memory](/guide/types/vectors/): `Vec<T>` packs headerless raw bytes back-to-back on the heap at one fixed stride. Once the first element places a 24-byte `Article` in slot zero, monomorphization locks the entire container to `Vec<Article>`.
+
+The second element disagrees on both byte width (16 bytes versus 24 bytes) and cleanup behavior (no heap buffer to free versus dropping a `String`). Without an object header or uniform slot width, a contiguous array physically cannot store mixed structs side by side.
+
+## Boundary 2: `impl Trait` and runtime branching returns
+
+What about the second task? Calling `choose_item(is_article: bool)` returns only one value per call.
+
+You cannot hardcode `Article` as the return type, and `fn choose_item<T: Summary>(...) -> T` does not work either: a generic parameter `<T>` lets the **caller** pick the concrete type at compile time, not the function body at runtime.
+
+To shorten single-use generic parameters and hide concrete return type names, Rust offers **`impl Trait`** syntax (lines 30–36 of the source file):
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
+<Code code={staticBoundaries} lang="rust" anchor="impl_trait_sugar" />
+
+Both positions appear frequently in idiomatic Rust:
+
+- **Argument position (`&impl Summary`)**: shorthand for `fn notify<T: Summary>(item: &T)`. One subtlety separates them: writing two `&impl Summary` parameters introduces two independent generic parameters that may receive different concrete types, whereas `fn pair<T: Summary>(a: &T, b: &T)` requires both arguments to share the same type.
+- **Return position (`-> impl Summary`)**: as in `make_default_metric`, this states that the function returns some concrete type implementing `Summary` while hiding the name `Metric` from callers—essential later when returning deeply nested iterators or unnameable closures.
+
+Inside `main`, measure the value returned by `make_default_metric()` directly on the stack with `size_of_val(&status)` (lines 49–54):
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
+<Code code={staticBoundaries} lang="rust" anchor="opaque_size" />
+
+<small class="code-source">Program output</small>
+```text
+opaque return size on stack = 16 bytes
+Article: Rust 1.0
+code #200 = 10
+```
+
+Even though callers never see the name `Metric` in the signature, `status` sits inline on `main`'s stack frame at **16 bytes**—no pointer indirection, no heap box, and no object header. That number exposes the mechanism: **`-> impl Summary` hides the type name from callers, while the compiler still tracks the exact concrete type underneath.**
+
+Try returning `Article` and `Metric` from the two branches of `choose_item` under `-> impl Summary` (uncommenting lines 40–46):
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code> (excerpt)</small>
+<Code code={staticBoundaries} lang="rust" anchor="branch_impl_trait" />
+
+The compiler again stops with `error[E0308]`:
+
+<small class="code-source">Compiler output (after uncommenting lines 40–46 in static-boundaries.rs)</small>
+```text
+error[E0308]: `if` and `else` have incompatible types
+  --> types/traits/src/bin/static-boundaries.rs:44:9
+   |
+41 | /     if is_article {
+42 | |         Article { title: String::from("News") }
+   | |         --------------------------------------- expected because of this
+43 | |     } else {
+44 | |         Metric { code: 200, value: 10 }
+   | |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Article`, found `Metric`
+```
+
+Stack-frame and machine-code physics leave no leeway here. The boolean `is_article` is unknown until runtime, yet the caller must know at compile time whether to reserve 24 bytes or 16 bytes on the stack, which `.summarize()` function address to jump to, and which drop path to run at scope exit.
+
+<span class="rr-keypoint">`impl Trait` hides a type's name from callers, but underneath it remains compile-time static monomorphization.</span> Any dispatch mechanism that requires locking down a single concrete type before emitting machine code is **static dispatch**, and any runtime branch that chooses between distinct concrete types hits this wall.
+
+Here is the complete runnable source for this section, with both boundary examples commented out by default:
+
+<small class="code-source">Source: <code>examples/types/traits/src/bin/static-boundaries.rs</code></small>
+<Code code={staticBoundaries} lang="rust" collapse={12} />
+
+## Switching explicitly from static to dynamic
+
+Putting both `E0308` errors side by side shows why the compiler cannot loosen the rule. Once a value's concrete type is deferred until runtime, storing it by value collides with two physical facts at once:
+
+- **Mismatched sizes**: a 24-byte `Article` and a 16-byte `Metric` cannot share one fixed-width stack slot or one fixed-stride contiguous array.
+- **Headerless raw bytes**: without an object header in memory, runtime code sees bare bytes—it has no way to know which `.summarize()` implementation to call or whether leaving scope requires freeing a heap buffer.
+
+Runtime polymorphism therefore has only one physical escape: **place the underlying data behind a fixed-width pointer to equalize slot size, then restore the erased type identity as runtime metadata alongside the pointer or data.**
+
+<StaticDispatchBoundariesDiagram />
+
+Languages such as Java, Python, and Go allocate objects on the heap or route interfaces through dynamic lookup by default, prepaying that runtime cost even when the concrete type is known at compile time. Rust makes **compile-time static resolution** the zero-metadata baseline and switches to runtime metadata only when you opt in through a dynamic type constructor:
+
+| Dimension | Compile-time static (zero runtime metadata) | Runtime dynamic (missing metadata stored in a fat pointer) | Where it is built |
+| --- | --- | --- | --- |
+| **Contiguous sequence length** | **`&[T; N]`**: length `N` stays in the compile-time type; stack holds an **8-byte thin pointer** | **`&[T]` / `&str`**: erases `N` and adds a second machine word for a **16-byte fat pointer `(ptr, len)`** | [Slices and fat pointers](/guide/types/slices/) |
+| **Polymorphic dispatch** | **`<T: Trait>` / `impl Trait`**: monomorphized to one concrete type; `&T` is an **8-byte thin pointer** | **`&dyn Trait`**: erases the concrete type and adds a vtable pointer for a **16-byte fat pointer `(data_ptr, vtable_ptr)`** | Next section |
+
+Comparing those two rows also corrects a common misconception from OO languages. <span class="rr-keypoint">A trait definition in Rust is neutral—it supports both static and dynamic dispatch.</span> Unlike a Java or Go `interface` that commits to dynamic lookup the moment you declare it, `trait Summary`, `Article`, and `Metric` do not change by a single character: using `Summary` in `<T: Summary>` or `impl Summary` gives zero-overhead static monomorphization, while writing `dyn Summary` opts into dynamic dispatch at the call site.
+
+One key gap separates slices from trait objects. Erasing an array's length leaves a single missing integer, so one extra 8-byte `len` word in `&[i32]` covers everything. Erasing a concrete type loses far more: a trait may declare a dozen methods, plus the runtime needs the value's byte size, alignment, and drop routine. Cramming all of that into a stack pointer would inflate every pointer with the trait's method count. The next section shows how Rust keeps every trait object pointer fixed at 16 bytes by pairing it with a read-only static `vtable`.

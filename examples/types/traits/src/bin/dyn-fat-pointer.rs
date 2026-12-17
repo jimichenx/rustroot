@@ -1,3 +1,4 @@
+// Expect: E0277
 use std::mem::size_of;
 
 trait Summary {
@@ -24,6 +25,10 @@ impl Summary for Metric {
         format!("code #{} = {}", self.code, self.value)
     }
 }
+
+// ANCHOR: bare_dyn_dst
+// fn bad_take(_item: dyn Summary) {}
+// ANCHOR_END: bare_dyn_dst
 
 // ANCHOR: choose_item
 fn choose_item(is_article: bool) -> Box<dyn Summary> {

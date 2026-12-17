@@ -11,10 +11,10 @@ const en = SITE_LOCALE === 'en';
 const t = en
 	? {
 			caption:
-				'Traditional OOP bundles memory layout, inherent methods, and inheritance/polymorphism into a single class construct. Rust unbundles them into three orthogonal mechanisms—struct/enum, impl Type, and Trait—so you only pay for what you use.',
-			title: 'Traditional OOP class 3-in-1 bundle vs Rust orthogonal unbundling',
-			desc: 'Left panel: Traditional OOP class (class Widget extends Base implements Drawable) tightly bundles three responsibilities inside one coupled object box: 1. Fields and memory layout, 2. Inherent methods, and 3. Inheritance and polymorphism contracts (extends / implements); taking one pulls the whole inheritance tree. Right panel: Rust unbundles these into three independent horizontal slots connected by arrows from the left: 1. struct / enum for physical memory layout only (product / sum type, stack-inlined), 2. impl Type for inherent methods only (self / &self / &mut self), and 3. Trait + <T: Trait> / dyn Trait for cross-type contracts and polymorphism (static or dynamic on demand).',
-			leftHead: 'Traditional OOP class · 3-in-1 Bundle',
+				'Traditional OOP bundles memory layout, inherent methods, and inheritance/polymorphism into a single class construct. Rust unbundles them into three orthogonal mechanisms—struct/enum, impl Type, and traits—so you pay only for what you use.',
+			title: 'Traditional OOP class 3-in-1 bundle vs. Rust orthogonal unbundling',
+			desc: 'Left panel: Traditional OOP class (class Widget extends Base implements Drawable) tightly bundles three responsibilities inside one coupled object box: 1. Fields and memory layout, 2. Inherent methods, and 3. Inheritance and polymorphism (extends / implements); taking one pulls the whole inheritance tree. Right panel: Rust unbundles these into three independent horizontal slots connected by arrows from the left: 1. struct / enum for physical memory layout only (product / sum type, stack-inlined), 2. impl Type for inherent methods only (self / &self / &mut self), and 3. Trait + <T: Trait> / dyn Trait for shared behavior and polymorphism (static or dynamic on demand).',
+			leftHead: 'Traditional OOP class · 3-in-1 bundle',
 			leftCode1: 'class Widget extends Base',
 			leftCode2: '  implements Drawable { … }',
 			oop1Title: '1. Fields & memory layout',
@@ -24,14 +24,14 @@ const t = en
 			oop3Title: '3. Inheritance & polymorphism',
 			oop3Sub: 'extends / implements coupled',
 			leftFoot: 'Taking one pulls the whole inheritance tree',
-			rightHead: 'Rust · Orthogonal Unbundling',
+			rightHead: 'Rust · orthogonal unbundling',
 			rightSub: 'Three independent mechanisms, combined on demand',
 			rust1Code: 'struct / enum',
-			rust1Desc: 'Physical memory layout only (product / sum, stack-inlined)',
+			rust1Desc: 'Memory layout only (stack-inlined)',
 			rust2Code: 'impl Type',
-			rust2Desc: 'Inherent methods only (self / &self / &mut self)',
+			rust2Desc: 'Inherent methods (&self / &mut self / self)',
 			rust3Code: 'Trait + <T: Trait> / dyn Trait',
-			rust3Desc: 'Cross-type contract & polymorphism (static or dynamic)',
+			rust3Desc: 'Shared behavior: static or dynamic',
 			rightFoot: 'Pick only what you need · zero extra overhead',
 		}
 	: {

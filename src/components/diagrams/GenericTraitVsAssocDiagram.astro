@@ -1,0 +1,118 @@
+---
+/**
+ * 7.3「泛型 Trait（一对多）vs 关联类型（一对一）」。
+ * 左栏：泛型 Trait MyFrom<T> —— 填入不同 T 生成互不冲突的独立 Trait，同一个 Packet 可以同时实现 MyFrom<usize> 与 MyFrom<&str>。
+ * 右栏：关联类型 MyIterator { type Item; } —— 全局只有唯一一个 Trait，Counter 确定后 type Item = u32 唯一锁定，重复实现报 error[E0119]。
+ * 标识符对齐 examples/types/traits/src/bin/associated-vs-generic.rs。
+ * 样式复用 src/styles/diagrams.css，不写组件内 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'泛型 Trait 填入不同的 <T> 会生成彼此独立的 Trait，同一个类型可以实现多次（一对多）；关联类型全局只有唯一一个 Trait，实现时把 type Item 填死，同一个类型只能实现一次（一对一）。',
+		title: '泛型 Trait 一对多实现对比关联类型一对一锁定',
+		desc: '图分左右两栏。左栏展示泛型 Trait 一对多：顶部是 struct Packet，向下分出两条实线箭头分别指向 MyFrom<usize>（独立 Trait #1）与 MyFrom<&str>（独立 Trait #2），说明填入不同 T 生成独立 Trait，同一个类型可同时实现多次。右栏展示关联类型一对一：顶部是 struct Counter，实线箭头指向唯一的 impl MyIterator for Counter（type Item = u32;），下方虚线箭头指向虚线框中的第二份实现（type Item = String;），标注重复实现报 error[E0119]，底部说明 C 确定即唯一锁定 C::Item。',
+		leftTitle: '泛型 Trait · 一对多',
+		leftSub: '填入不同 T，生成各自独立的 Trait',
+		leftImpl1: '独立 Trait #1',
+		leftImpl2: '独立 Trait #2',
+		leftOk: '可并存实现',
+		leftFoot1: '同一个类型可实现多次',
+		leftFoot2: '不同来源彼此不冲突',
+		rightTitle: '关联类型 · 一对一',
+		rightSub: '全局唯一 Trait，内部锁定输出类型',
+		rightErr: '重复实现报 error[E0119]',
+		rightFoot: '给定类型 C，唯一锁定 C::Item',
+	},
+	en: {
+		caption:
+			'A generic trait creates a separate trait for each T, so one type can implement it many times (one-to-many). An associated type leaves one global trait whose type Item is fixed once per type (one-to-one).',
+		title: 'Generic trait one-to-many implementations vs. associated type one-to-one binding',
+		desc: 'Two side-by-side panels. The left panel shows generic trait one-to-many: struct Packet branches via two solid arrows to MyFrom<usize> (distinct trait #1) and MyFrom<&str> (distinct trait #2), both coexisting because each T creates a separate trait. The right panel shows associated type one-to-one: struct Counter connects by a solid arrow to its single impl MyIterator for Counter with type Item = u32;, while a dashed danger arrow points to a second impl with type Item = String; rejected with error[E0119].',
+		leftTitle: 'Generic trait · one-to-many',
+		leftSub: 'each T creates a distinct trait',
+		leftImpl1: 'distinct trait #1',
+		leftImpl2: 'distinct trait #2',
+		leftOk: 'coexists',
+		leftFoot1: 'One type can implement many',
+		leftFoot2: 'Multiple inputs never conflict',
+		rightTitle: 'Associated type · one-to-one',
+		rightSub: 'one global trait, fixed inside',
+		rightErr: '2nd impl fails: error[E0119]',
+		rightFoot: 'C uniquely fixes C::Item',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 356" role="img" aria-labelledby="gtva-title gtva-desc">
+		<title id="gtva-title">{t.title}</title>
+		<desc id="gtva-desc">{t.desc}</desc>
+
+		{/* 先画所有矩形框 */}
+		<rect class="panel" x="10" y="12" width="298" height="332" rx="10"></rect>
+		<rect class="object" x="59" y="76" width="200" height="44" rx="8"></rect>
+		<rect class="slot" x="22" y="156" width="130" height="84" rx="6"></rect>
+		<rect class="slot" x="166" y="156" width="130" height="84" rx="6"></rect>
+
+		<rect class="panel" x="332" y="12" width="298" height="332" rx="10"></rect>
+		<rect class="object" x="381" y="76" width="200" height="44" rx="8"></rect>
+		<rect class="slot" x="352" y="156" width="258" height="62" rx="6"></rect>
+		<rect class="freed" x="352" y="246" width="258" height="62" rx="6"></rect>
+
+		{/* 再画箭头 */}
+		<path class="arrow" d="M 159 120 V 136 H 87 V 152" marker-end="url(#gtva-head)"></path>
+		<path class="arrow" d="M 159 120 V 136 H 231 V 152" marker-end="url(#gtva-head)"></path>
+
+		<path class="arrow" d="M 481 120 V 152" marker-end="url(#gtva-head)"></path>
+		<path class="arrow danger" d="M 481 218 V 242" marker-end="url(#gtva-head-muted)"></path>
+
+		{/* 最后画文字 */}
+		<text class="edge-label" x="159" y="36" text-anchor="middle">{t.leftTitle}</text>
+		<text class="edge-sub" x="159" y="56" text-anchor="middle">{t.leftSub}</text>
+		<text class="code" x="159" y="103" text-anchor="middle">struct Packet</text>
+
+		<text class="code" x="87" y="184" text-anchor="middle">MyFrom&lt;usize&gt;</text>
+		<text class="edge-sub" x="87" y="205" text-anchor="middle">{t.leftImpl1}</text>
+		<text class="edge-sub" x="87" y="225" text-anchor="middle">{t.leftOk}</text>
+
+		<text class="code" x="231" y="184" text-anchor="middle">MyFrom&lt;&amp;str&gt;</text>
+		<text class="edge-sub" x="231" y="205" text-anchor="middle">{t.leftImpl2}</text>
+		<text class="edge-sub" x="231" y="225" text-anchor="middle">{t.leftOk}</text>
+
+		<text class="edge-sub" x="159" y="282" text-anchor="middle">{t.leftFoot1}</text>
+		<text class="edge-sub" x="159" y="304" text-anchor="middle">{t.leftFoot2}</text>
+
+		<text class="edge-label" x="481" y="36" text-anchor="middle">{t.rightTitle}</text>
+		<text class="edge-sub" x="481" y="56" text-anchor="middle">{t.rightSub}</text>
+		<text class="code" x="481" y="103" text-anchor="middle">struct Counter</text>
+
+		<text class="code" x="481" y="181" text-anchor="middle">impl MyIterator for Counter</text>
+		<text class="code" x="481" y="203" text-anchor="middle">type Item = u32;</text>
+
+		<text class="code" x="481" y="271" text-anchor="middle">type Item = String;</text>
+		<text class="edge-sub" x="481" y="293" text-anchor="middle">{t.rightErr}</text>
+
+		<text class="edge-sub" x="481" y="328" text-anchor="middle">{t.rightFoot}</text>
+
+		<defs>
+			<marker id="gtva-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="gtva-head-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>
