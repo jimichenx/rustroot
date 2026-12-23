@@ -1,7 +1,7 @@
 ---
 title: "for 循环与迭代器：IntoIterator 与遍历三件套"
-description: 从 for 循环的三处现象出发，认识标准库 IntoIterator 与 Iterator Trait，看清极小内核如何仅靠 4 行机械展开与三个独立类型打通遍历三件套并阻止循环内扩容修改。
-share: "`for` 只做四行机械展开。`Vec<T>`、`&Vec<T>`、`&mut Vec<T>` 各用 `type Item` 锁死遍历模式。"
+description: 从 for 循环的基础写法出发，认识标准库 IntoIterator 与 Iterator Trait，看清 4 行等价展开与三个独立类型如何打通遍历三件套并阻止循环内扩容修改。
+share: "`for` 等价于四行循环展开。`Vec<T>`、`&Vec<T>`、`&mut Vec<T>` 各自用 `type Item` 锁死遍历模式。"
 sidebar:
   label: for 循环与迭代器
   order: 1
@@ -12,15 +12,43 @@ import ForThreeModes from '../../../../../../components/course/ForThreeModes.ast
 import forDesugar from '../../../../../../../examples/types/closures-iterators/src/bin/for-desugar.rs?raw';
 import loopPush from '../../../../../../../examples/types/closures-iterators/src/bin/loop-push.rs?raw';
 
-Rust 取消了易因边界计算失误导致越界的 `for (int i = 0; i < n; i++)` 三段式循环，统一采用 **`for 模式 in 目标表达式`** 语法（如 `for i in 0..3` 遍历左闭右开区间，或 `for s in names` 遍历集合）。
+在[元组、函数与表达式](/guide/types/functions-and-expressions/)中，我们曾留下一句预告：遍历集合的 `for` 循环求值类型固定为 `()`。本节从零介绍 `for` 的基础语法，再顺着遍历集合时遇到的三个反直觉现象，掀开背后的标准库协议。
 
-但围绕 `let names = vec![String::from("Rust"), String::from("Root")];` 写几行遍历代码，很快会遇到三处疑问：① 写完 `for s in names` 后再读 `names` 会直接报 `E0382` 移动失效；② 改成 `for s in &names` 后，右边加了 `&`，左边的 `s` 为何也自动变成了 `&String`？③ `s` 前面并未声明 `mut`，为何每轮循环能绑定不同的元素？
+## 从零写 `for` 循环：区间与模式解构
 
-解开这三处疑问，先看核心库 `core::iter` 中的两份基础 Trait。
+Rust 取消了 C、Java 中容易算错边界的三段式循环 `for (int i = 0; i < n; i++)`，统一使用 **`for 模式 in 目标表达式 { 循环体 }`**。范围写作 `0..3`（左闭右开，不含 `3`）或 `1..=3`（闭区间，含 `3`），`in` 左边可以直接写元组等模式做解构：
 
-## `Iterator` 与 `IntoIterator` Trait
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/for-desugar.rs</code>（节选）</small>
+<Code code={forDesugar} lang="rust" anchor="for_basics" />
 
-语言内核并未内置遍历 `Vec` 或 `HashMap` 的逻辑，所有遍历规则均建立在两个标准库 `Trait` 之上：
+这段代码依次打印 `0、1、2`、`1、2、3`，再把每个二元元组拆成 `idx` 与 `port`。循环体内同样支持 `break` 与 `continue` 控制跳转；但与 `loop` 不同，`for` 的 `break` 不能带值，整个 `for` 表达式的类型固定为 `()`。
+
+## 遍历集合时遇到的三处疑问
+
+掌握基础写法后，日常遍历 `Vec<String>` 时，只需在 `names` 前面加或不加 `&` / `&mut`：
+
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/for-desugar.rs</code>（节选）</small>
+<Code code={forDesugar} lang="rust" anchor="three_modes" />
+
+取消末尾注释后，编译器当场报出 `error[E0382]`：
+
+<small class="code-source">编译器输出摘要（取消 for-desugar.rs 第 36 行注释后）</small>
+```text
+error[E0382]: borrow of moved value: `names`
+  --> types/closures-iterators/src/bin/for-desugar.rs:36:28
+   |
+31 |     for s in names {
+   |              ----- `names` moved due to this implicit call to `.into_iter()`
+...
+36 |     println!("still here? {names:?}");
+   |                            ^^^^^ value borrowed here after move
+```
+
+写完这三段循环，很快会撞上三处疑问：① 为什么 `for s in names` 跑完后，`names` 会直接移动失效？② 改成 `for s in &names` 与 `for s in &mut names` 后，右边加了引用，左边的 `s` 为何自动变成了 `&String` 与 `&mut String`？③ `s` 前面没声明 `mut`，为何每轮都能绑定新元素？
+
+## 剥开语法糖：`Iterator`、`IntoIterator` 与 4 行等价展开
+
+语言内核并未硬编码遍历 `Vec` 或 `HashMap` 的逻辑，而是通过[标准库 Trait 全景](/guide/abstraction/trait-landscape/)中的语言项钩子，将 `for` 接到核心库 `core::iter` 的两份 Trait 上：
 
 ```rust
 pub trait Iterator {
@@ -35,18 +63,14 @@ pub trait IntoIterator {
 }
 ```
 
-逐项对照前序章节建立的规则：
-
-- **`Iterator`（推进游标的状态机）**：关联类型 `type Item`（见[泛型 Trait 与关联类型](/guide/abstraction/associated-types/)）唯一锁定每次产出的元素类型；`next(&mut self)` 要求独占可变借用，因为每取走一个元素都要向前推进内部游标；返回值 `Option<Self::Item>` 将 Java 的 `hasNext()` 与 `next()` 合二为一——有元素返回 `Some(v)`，到末尾返回 `None`；
-- **`IntoIterator`（把容器转为游标的入口）**：`into_iter(self)` 按值接手当前目标，产出一个实现了 `Iterator` 的游标实例 `Self::IntoIter`。
+- **`Iterator`（推进游标的状态机）**：关联类型 `type Item`（见[泛型 Trait 与关联类型](/guide/abstraction/associated-types/)）唯一锁定每次产出的元素类型。`next(&mut self)` 要求独占可变借用，返回值 `Option<Self::Item>` 把 Java 的 `hasNext()` 与 `next()` 合二为一——有元素交出 `Some(v)`，到末尾交出 `None`。
+- **`IntoIterator`（把目标转为游标的入口）**：`into_iter(self)` 按值接手 `in` 后面的目标表达式，产出一个实现 `Iterator` 的游标实例。
 
 <Aside type="note" title="为什么不直接让 Vec<T> 实现 Iterator？">
-将「存数据的集合」与「记位置的游标」拆开有两重原因：一是 `Vec<T>` 只有 24 字节 `(ptr, len, cap)`，不遍历时无需白白多存一个游标字段；二是推进游标需要 `&mut self`，若游标直接长在 `Vec` 上，连对同一个数组写双层嵌套只读循环都会因可变借用冲突而无法编译。每次遍历通过 `into_iter` 临时生成独立游标，底层集合即可多处共享只读。
+将「存数据的集合」与「记位置的游标」拆开有两重原因：一是 `Vec<T>` 只有 24 字节 `(ptr, len, cap)`，不遍历时无需多存游标字段；二是 `next` 需要 `&mut self`，若游标长在集合本身，对同一个数组写双层嵌套只读循环都会因可变借用冲突而编译失败。
 </Aside>
 
-## 极小内核的 4 行机械展开
-
-面对任意 `for x in expr { body }`，编译器内核不检查 `expr` 是否带 `&`，只通过 `#[lang = "into_iter"]` 语言项钩子将其机械展开为 4 行普通代码：
+对于任意 `for x in expr { body }`，它在语义上等价于下面 4 行普通代码（`rustc` 实际展开使用 `match` 与 `loop` 以精确控制临时值作用域，核心流程相同）：
 
 ```rust
 {
@@ -57,16 +81,21 @@ pub trait IntoIterator {
 }
 ```
 
-其中 `while let` 是 `if let`（见[模式匹配与穷尽性检查](/guide/types/pattern-matching/)）的循环形式：命中 `Some(x)` 则绑定 `x` 执行循环体，遇到 `None` 则退出。单看这 4 行展开，第 1 个与第 3 个疑问便直接解开：
+其中的 `while let` 是 `if let`（见[模式匹配与穷尽性检查](/guide/types/pattern-matching/)）的循环形式：匹配 `Some(x)` 则绑定 `x` 执行循环体，遇到 `None` 则退出循环。用手动展开对照 `for` 循环，输出完全一致：
 
-1. **为什么 `for s in names` 会移走整个集合**：展开首行 `IntoIterator::into_iter(names)` 是按值传参——在第 1 轮循环开始前，`names` 的所有权就已经整体移交给了 `into_iter`；
-2. **为什么循环变量 `x` 不用加 `mut`**：循环期间不断推进状态的是隐藏游标 **`let mut iter`**；而 `x` 是每轮进入 `while let Some(x)` 时全新声明的局部绑定，上一轮的 `x` 已随单轮块结束销毁。
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/for-desugar.rs</code>（节选）</small>
+<Code code={forDesugar} lang="rust" anchor="manual_expand" />
+
+单看这 4 行展开，第 1 个与第 3 个疑问便当场解开：
+
+1. **为什么 `for s in names` 会移走集合**：展开首行 `IntoIterator::into_iter(names)` 是按值传参。早在第 1 轮循环开始前，`names` 的所有权就已经整体移交给了 `into_iter`。
+2. **为什么 `s` 不用加 `mut`**：循环期间不断推进状态的是隐藏游标 **`let mut iter`**。而 `s` 是每轮进入 `while let Some(s)` 时全新建立的局部绑定，上一轮的 `s` 随单轮块结束即销毁。
 
 ## 三个独立类型打通遍历三件套
 
-再来核对第 2 个核心疑问：既然 `into_iter(self)` 写死了按值接收 `self`，写 `for s in &names` 时为什么没移走 `names`，左边的 `s` 又自动变成了 `&String`？
+再来解开第 2 个疑问：既然 `into_iter(self)` 写死了按值接收 `self`，写 `for s in &names` 与 `for s in &mut names` 时为何没有移走 `names`？
 
-回扣[类型构造器](/guide/types/type-constructors/)的判断：**`Vec<T>`、`&Vec<T>` 与 `&mut Vec<T>` 是三个互不隶属的独立类型**。标准库直接在库代码中为这三个具体类型分别编写了三份独立的 `impl IntoIterator`：
+回扣[类型构造器](/guide/types/type-constructors/)的规则：**`Vec<T>`、`&Vec<T>` 与 `&mut Vec<T>` 是三个互不隶属的独立类型**。标准库在库代码里分别为这三个具体类型实现了三份 `IntoIterator`：
 
 ```rust
 impl<T> IntoIterator for Vec<T> {
@@ -88,48 +117,61 @@ impl<'a, T> IntoIterator for &'a mut Vec<T> {
 }
 ```
 
-写下 `for s in &names` 时，实参类型为 `&Vec<String>`，匹配第二份实现：此处的 `Self` 就是 `&Vec<String>` 本身，按值传入 `self` 只是按位复制了 8 字节只读引用，原集合 `names` 未发生移动；同时该实现将关联类型锁定为 `type Item = &'a String`，`iter.next()` 返回 `Option<&String>`，解构出的 `s` 自然就是 `&String`。
+这里要分清「目标表达式」与「原变量」。`into_iter(self)` 按值接收的是 `in` 后面的**借用表达式本身**，而不是原所有者变量 `names`：
+
+- 写 `for s in &names` 时，传入的 `Self` 是实现了 `Copy` 的 `&Vec<String>`，关联类型锁定 `Item = &String`，`names` 原封保留。
+- 写 `for s in &mut names` 时，虽然 `&mut T` 未实现 `Copy`（见[引用与可变引用](/guide/types/reference-constructors/)），但移入 `into_iter` 的只是当场创建的**临时独占借用**。循环结束、游标销毁后借用期随之归还，原变量 `names` 完好保留，元素已被原地修改。
 
 <ForThreeModes />
 
 | `for` 写法 | 传入 `into_iter` 的 `Self` | 产出的 `s` 类型（`Item`） | 循环后原集合 `names` 状态 |
 | --- | --- | --- | --- |
-| **`for s in &names`** | `&Vec<String>`（内部调 `.iter()`） | **`&String`**（只读借用） | 继续有效 |
-| **`for s in &mut names`** | `&mut Vec<String>`（内部调 `.iter_mut()`） | **`&mut String`**（原地修改） | 继续有效，元素已更新 |
+| **`for s in &names`** | `&Vec<String>`（调 `.iter()`） | **`&String`**（只读借用） | 继续有效 |
+| **`for s in &mut names`** | `&mut Vec<String>`（调 `.iter_mut()`） | **`&mut String`**（原地修改） | 继续有效，元素已更新 |
 | **`for s in names`** | `Vec<String>`（接管堆缓冲区） | **`String`**（移出所有权） | **已移动失效（再用报 `E0382`）** |
 
 <Aside type="tip" title="反证核对：为什么 HashSet 不支持 for x in &mut set？">
-正因为三种遍历依赖三份独立的 `impl`，标准库完全可以按安全约束只实现其中一部分。例如 `HashSet<T>` 仅实现了 `HashSet<T>` 与 `&HashSet<T>` 的 `IntoIterator`，**故意未对 `&mut HashSet<T>` 实现**——防止调用方原地修改元素导致哈希值变化却留在原桶槽位（同理 `&mut HashMap<K, V>` 的 `Item` 被锁定为 `(&K, &mut V)`，键始终只读）。
+正因为三种遍历依赖三份独立的 `impl`，标准库可以按安全约束只提供其中一部分。例如 `HashSet<T>` 故意未对 `&mut HashSet<T>` 实现 `IntoIterator`，防止原地修改元素导致哈希值变化却留在原桶槽位；同理 `&mut HashMap<K, V>` 的 `Item` 被锁定为 `(&K, &mut V)`，键始终只读。
 </Aside>
 
-运行完整实验源码，核对手动展开与三种遍历模式的输出：
+以下是完整实验源码与运行输出：
 
 <small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/for-desugar.rs</code></small>
 <Code code={forDesugar} lang="rust" collapse={14} />
 
 <small class="code-source">运行输出</small>
 ```text
-for:    10
-for:    20
-manual: 10
-manual: 20
+half-open: 0
+half-open: 1
+half-open: 2
+inclusive: 1
+inclusive: 2
+inclusive: 3
+slot 0 -> port 80
+slot 1 -> port 443
 read: Rust (len = 4)
 read: Root (len = 4)
 after mut loop: ["Rust!", "Root!"]
 consumed: Rust!
 consumed: Root!
+for:    10
+for:    20
+manual: 10
+manual: 20
 ```
 
-## 一揽子实现与遍历期借用排他（`E0502`）
+## 自反一揽子实现与遍历期借用排他（`E0502`）
 
-标准库还在 `core::iter` 中内置了一条自反一揽子实现 **`impl<I: Iterator> IntoIterator for I`**（`into_iter(self)` 原样返回 `self`），因此现成的迭代器（如 `0..3` 或 `names.iter()`）同样可直接放入 `for` 循环。至于集合为何仍保留 `.iter()` 与 `.iter_mut()` 固有方法：脱离 `for` 语法糖在普通表达式中直接串联方法链时，没人替你隐式调用 `into_iter()`，须手动写 `names.iter().map(...)` 开启游标。
+标准库还在 `core::iter` 中提供了一条自反一揽子实现 **`impl<I: Iterator> IntoIterator for I`**，使 `into_iter(self)` 原样返回 `self`。因此 `0..3`、`names.iter()` 这类现成迭代器也能直接放入 `for` 循环。
 
-再看只读游标 `slice::Iter<'a, T>` 的内存结构与安全边界：在 64 位平台上它同样占 **16 字节**（存放当前元素指针与末尾边界指针 `(ptr, end)`），并在类型上携带对原集合 `v` 的共享借用：
+脱离 `for` 语法糖在普通表达式中串联方法链时，没有谁替你隐式调用 `into_iter()`。此时集合上的 `.iter()` 与 `.iter_mut()` 固有方法就是手动入口，例如 `names.iter().map(...)`。
+
+再看只读游标 `slice::Iter<'a, T>` 的内存表示与借用边界：在 64 位平台上它同样占 **16 字节**，存放当前元素指针与末尾指针 `(ptr, end)`，并携带对原集合的共享借用：
 
 <small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/loop-push.rs</code></small>
 <Code code={loopPush} lang="rust" />
 
-默认运行输出 `Vec<i32> = 24B, &[i32] = 16B, slice::Iter<i32> = 16B` 并在循环结束后成功追加 `4`。若取消第 16 行循环体内的 `// v.push(*x);` 注释，编译器会报出 `error[E0502]`：
+默认运行输出 `Vec<i32> = 24B, &[i32] = 16B, slice::Iter<i32> = 16B`，并在循环结束后成功追加 `4`。取消第 16 行 `v.push(*x)` 的注释后，编译器直接报出 `error[E0502]`：
 
 <small class="code-source">编译器输出摘要（取消 loop-push.rs 第 16 行注释后）</small>
 ```text
@@ -137,12 +179,15 @@ error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immuta
   --> types/closures-iterators/src/bin/loop-push.rs:16:9
    |
 14 |     for x in &v {
-   |              -- immutable borrow occurs here
+   |              --
+   |              |
+   |              immutable borrow occurs here
+   |              immutable borrow later used here
 15 |         println!("visiting {x}");
 16 |         v.push(*x);
    |         ^^^^^^^^^^ mutable borrow occurs here
 ```
 
-<span class="rr-keypoint">还原为 4 行展开后即可看清：游标 `iter` 在每轮 `while let Some(x) = iter.next()` 条件判断中持续存活，共享借用横跨整个循环周期；在循环体内调用需要 `&mut v` 的 `push`（可能扩容释放旧堆导致游标悬垂）无需像 Java 那样靠运行时 `ConcurrentModificationException` 兜底，在编译期即被直接拦截。</span>（消耗型游标 `IntoIter` 的底层细节见附录「[`for` 的展开](/guide/appendix/mechanisms/for-loop/)」。）
+<span class="rr-keypoint">还原为 4 行展开后即可看清：游标 `iter` 在整个循环期间持续持有对 `v` 的共享借用，循环体内调用可能触发扩容搬迁的 `v.push` 在编译期即被读写排他规则拦截。</span>这无需像 Java 那样留到运行期靠 `ConcurrentModificationException` 兜底；消耗型游标 `IntoIter` 的堆接管与早退释放细节可参阅附录「[`for` 的展开](/guide/appendix/mechanisms/for-loop/)」。
 
-拆开 `Iterator` 后，标准库迭代器上另一半核心能力是接收 `|x| ...` 闭包的适配器方法。下一节用同样的视角剥开闭包的语法糖外壳。
+下一节用同样的「先语法、再拆解」视角，剥开闭包的语法糖外壳。

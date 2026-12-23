@@ -1,6 +1,13 @@
 // Expect: E0373
 use std::mem::size_of_val;
 
+// ANCHOR: dangling_closure
+// fn bad_greeter(prefix: String) -> impl Fn(&str) -> String {
+//     |target: &str| format!("{prefix}, {target}")
+// }
+// ANCHOR_END: dangling_closure
+
+// ANCHOR: move_fn_closure
 fn make_greeter(prefix: String) -> impl Fn(&str) -> String {
     move |target: &str| format!("{prefix}, {target}")
 }
@@ -18,3 +25,4 @@ fn main() {
     println!("size of move-Fn closure = {}B", size_of_val(&greet));
     call_twice(greet);
 }
+// ANCHOR_END: move_fn_closure

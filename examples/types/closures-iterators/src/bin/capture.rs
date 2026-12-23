@@ -2,6 +2,25 @@
 use std::mem::size_of_val;
 
 fn main() {
+    // ANCHOR: closure_syntax
+    fn add_one_fn(x: i32) -> i32 {
+        x + 1
+    }
+
+    let add_one = |x: i32| -> i32 { x + 1 };
+
+    let base = 10;
+    let add_base = |x| x + base;
+
+    println!(
+        "fn = {}, closure = {}, captured = {}",
+        add_one_fn(5),
+        add_one(5),
+        add_base(5),
+    );
+    // ANCHOR_END: closure_syntax
+
+    // ANCHOR: closure_sizes
     let empty = |x: i32| x + 1;
     let a = 10i32;
     let b = 20i32;
@@ -13,7 +32,9 @@ fn main() {
         size_of_val(&borrow_two),
     );
     println!("empty(5) = {}, borrow_two(5) = {}", empty(5), borrow_two(5));
+    // ANCHOR_END: closure_sizes
 
+    // ANCHOR: fn_three_tiers
     let text = String::from("Ferris");
     let read_len = || text.len();
     println!("Fn called twice: {}, {}", read_len(), read_len());
@@ -31,4 +52,5 @@ fn main() {
     println!("FnOnce returned: {owned}");
 
     // let _again = consume();
+    // ANCHOR_END: fn_three_tiers
 }

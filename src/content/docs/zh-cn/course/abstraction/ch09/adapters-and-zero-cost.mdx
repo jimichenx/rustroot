@@ -11,16 +11,16 @@ import { Aside, Code } from '@astrojs/starlight/components';
 import IteratorPipelineZeroCost from '../../../../../../components/course/IteratorPipelineZeroCost.astro';
 import iterThree from '../../../../../../../examples/types/closures-iterators/src/bin/iter-three.rs?raw';
 
-前两节分别拆开了两台基础机器：迭代器（`Iterator`）是靠 `next(&mut self)` 推进的栈上游标状态机，闭包（`|x| ...`）是把捕获变量存为字段的栈上匿名结构体。本节将两者组装到一起，核对 `.iter().filter(...).map(...).sum()` 为何既不产生中间数组堆分配、又无多层调用开销，并梳理 `Option` / `Result` 组合子与性能审查边界。
+前两节分别拆开了两台基础机器：迭代器（`Iterator`）是靠 `next(&mut self)` 推进的栈上游标状态机，闭包（`|x| ...`）是把捕获变量存为字段的栈上匿名结构体。本节将两者组装成流水线，核对为何既不产生中间数组堆分配、又能消除多层调用开销，并梳理 `Option` / `Result` 组合子与审查反模式。
 
 ## 惰性适配器与消费者拉取
 
-在 JavaScript 中写 `arr.filter(p).map(f)`，每一步都会立即完整遍历并在堆上分配一个新数组。而在 Rust 中，`Iterator` 上的方法分为**适配器（Adapters）**与**消费者（Consumers）**两类：
+在 JavaScript 中写 `arr.filter(p).map(f)`，每一步都会立即完整遍历并在堆上分配新数组。而在 Rust 中，`Iterator` 上的方法分为**适配器（Adapters）**与**消费者（Consumers）**两类：
 
 <small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/iter-three.rs</code>（节选）</small>
 <Code code={iterThree} lang="rust" anchor="lazy_pipeline" />
 
-运行可见，在打印出 `"pipeline built (stack size = 24B), nothing printed yet"` 之前，`filter` 与 `map` 内的日志一行都未执行。查看标准库中 `Map` 适配器的定义即可看清原因：
+在打印 `"pipeline built (stack size = 24B), nothing printed yet"` 之前，`filter` 与 `map` 内的日志一行都未执行。查看标准库中 `Map` 适配器的结构即可看清原因：
 
 ```rust
 pub struct Map<I, F> {
@@ -39,34 +39,38 @@ impl<B, I: Iterator, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
 }
 ```
 
-调用 `.filter(p)` 和 `.map(f)` 内部没有任何循环，只是把 16 字节游标 `Iter`、8 字节闭包 `p`（借用 `&min_val`）与 0 字节闭包 `f` 按值层层内联包进栈上结构体 **`Map<Filter<Iter, P>, F>`**（共占 **24 字节**）。**只要未调用最外层的 `.next()`，这台惰性（Lazy）状态机就不会读取任何元素。**
+调用 `.filter(p)` 和 `.map(f)` 内部没有任何循环，只是把栈上的游标与闭包按值内联包进结构体 **`Map<Filter<Iter, P>, F>`**。它的栈尺寸正好等于各层之和：**16 字节游标 `Iter` + 8 字节借用 `&min_val` 的 `filter` 闭包 + 0 字节无捕获的 `map` 闭包 = 24 字节**。
 
-真正驱动流水线的是末端的**消费者**（`.sum()`、`.count()`、`.fold(...)`、`.collect()` 及 `for` 循环）：`.sum()` 内部循环调用 `Map::next()`，逐层向内拉取元素，使每个元素像流经管道一样在单次遍历中完成过滤、平方与累加，全程在堆上分配 **0 字节**中间数组。
+由于类型参数 `P` 与 `F` 填入的都是不可命名的闭包类型，整条流水线在源码字面上同样写不出完整类型名。局部变量靠 `let pipeline = ...` 类型推断直接在栈上落位 24 字节；若要跨函数返回一条惰性流水线，则返回签名写为 `-> impl Iterator<Item = i32>`。
+
+只要尚未调用最外层的 `.next()`，这台惰性（Lazy）状态机就不会读取任何元素。真正驱动流水线的是末端的**消费者**（如 `.sum()`、`.count()`、`.fold(...)`、`.collect()` 及 `for` 循环）：`.sum()` 按值接收 `self` 并循环调用 `Map::next()`，逐层向内拉取元素，全程不分配中间数组。消费完成后，`pipeline` 已被移走消耗，再次调用 `pipeline.sum()` 会触发 `error[E0382]`。
 
 <Aside type="note" title="为什么 filter(|&&x| ...) 有两层 &，而 map(|&x| ...) 只有一层？">
-对 `Vec<i32>` 调用 `nums.iter()` 产出的 `Item` 是 `&i32`。`map` 直接将该 `Item`（`&i32`）按值传给闭包转换；而 `filter` 只能借用检查元素以决定去留（若按值传给闭包，遇到 `String` 等非 `Copy` 元素就会被消耗掉而无法继续向下游传递），因此签名固定传入 `&Self::Item`，叠加后即为 `&&i32`。对 `Copy` 小元素可在 `.iter()` 后接 `.copied()` 先把 `Item` 还原为 `i32`，后续即可直接写 `filter(|&x| ...)` 与 `map(|x| ...)`。
+对 `Vec<i32>` 调用 `nums.iter()` 产出的 `Item` 是 `&i32`。`map` 直接将该 `Item`（`&i32`）按值传给闭包转换；而 `filter` 只能借用检查元素以决定去留，避免消耗掉非 `Copy` 元素，因此固定传入 `&Self::Item`，叠加后即为 `&&i32`。对 `Copy` 小元素可在 `.iter()` 后接 `.copied()` 还原为 `i32`，后续即可写 `filter(|&x| ...)` 与 `map(|x| ...)`。
 </Aside>
 
-## 单态化与内联：坍缩为寄存器循环
+## 单态化与内联：零成本抽象的编译消解
 
-每处理一个元素都要穿过 `sum → Map::next → Filter::next → Iter::next` 四层方法与两个闭包，为何不会带来函数调用开销？这依赖编译期的两段配合：
+每处理一个元素都要穿过 `sum → Map::next → Filter::next → Iter::next` 四层方法与两个闭包，为何不会带来额外的运行时调用开销？这依赖编译期的两段配合：
 
 <IteratorPipelineZeroCost />
 
-1. **泛型单态化消除间接跳转**：`Map<I, F>` 中的游标 `I` 与匿名结构体闭包 `F` 均为编译期静态泛型参数（见[泛型与单态化](/guide/abstraction/generics-and-monomorphization/)），单态化后 `(self.f)(x)` 是地址确定的直接调用，无任何虚表或函数指针查表；
-2. **优化器内联消解包装层**：开启优化（`--release`）后，LLVM 将短小的多层 `.next()` 与闭包体全部内联展开进 `.sum()` 同一函数帧内，中间的 `Some(x)` / `None` 判别被常量传播抵消，<span class="rr-keypoint">最终生成的机器码与手写 `while` 裸循环一致。</span>
+1. **泛型单态化消除间接跳转**：`Map<I, F>` 中的游标 `I` 与匿名结构体闭包 `F` 都是编译期静态泛型参数（见[泛型与单态化](/guide/abstraction/generics-and-monomorphization/)），单态化后 `(self.f)(x)` 是地址确定的直接调用，没有虚表或函数指针查表。
+2. **优化器内联消解包装层**：示例闭包里的 `println!` 仅用于观测拉取顺序。对于剥去 I/O 的纯计算流水线，开启优化（`--release`）后，LLVM 会把多层短小的 `.next()` 与闭包体全部内联进同一栈帧，中间的 `Some` / `None` 分支也会被抵消。<span class="rr-keypoint">在发布构建中，纯计算迭代器链会坍缩为与手写循环同级的紧凑机器码。</span>由于游标直接推进 `(ptr, end)` 指针，它甚至省去了手写下标 `v[i]` 的逐轮越界检查。
 
-在消费者中，最通用的收集器是依赖 `FromIterator` Trait 的 **`.collect()`**（`fn collect<B: FromIterator<Self::Item>>(self) -> B`）。由于目标容器类型 `B` 仅出现在返回值位置，调用时需通过左侧绑定（`let evens: Vec<_> = ...collect();`）或涡轮鱼语法（`.collect::<Vec<_>>()`）指明目标集合类型。
+最通用的消费者是依赖 `FromIterator` Trait 的 **`.collect()`**（`fn collect<B: FromIterator<Self::Item>>(self) -> B`）。因为目标容器类型 `B` 仅出现在返回值位置，调用时需通过左侧类型标注（`let evens: Vec<_> = ...collect();`）或涡轮鱼语法（`.collect::<Vec<_>>()`）指明目标集合类型。
 
 ## `Option` 与 `Result` 组合子
 
-把 `Option<T>` 看作「最多包含 0 或 1 个元素的容器」，它与 `Result<T, E>` 提供了与迭代器同名的闭包转换方法——统称**组合子（Combinators）**。由于内部最多只有一个值、闭包至多调用一次，其签名统一采用最宽的 **`FnOnce`**：
+把 `Option<T>` 看作「最多包含 0 或 1 个元素的容器」，它提供了与迭代器同名的闭包转换方法，统称**组合子（Combinators）**。由于内部至多只有一个值、闭包最多调用一次，签名统一采用最宽的 **`FnOnce`**：
 
-| 组合子 | 闭包约束 | 作用（以 `Option<T>` 为例，`Result` 同理） | 等价 `match` 分支 |
+| 组合子（以 `Option<T>` 为例） | 闭包约束 | 作用 | 等价 `match` 分支 |
 | --- | --- | --- | --- |
 | **`.map(f)`** | `FnOnce(T) -> U` | `Some(v)` 时返回 `Some(f(v))`，`None` 保持不变 | `Some(v) => Some(f(v)), None => None` |
-| **`.and_then(f)`** | `FnOnce(T) -> Option<U>` | `f` 自身也返回 `Option` 时使用，避免套成双层 `Option<Option<U>>` | `Some(v) => f(v), None => None` |
+| **`.and_then(f)`** | `FnOnce(T) -> Option<U>` | `f` 本身也返回 `Option`，避免套成 `Option<Option<U>>` | `Some(v) => f(v), None => None` |
 | **`.unwrap_or_else(f)`** | `FnOnce() -> T` | 仅在 `None` 时才惰性调用 `f()` 计算默认值 | `Some(v) => v, None => f()` |
+
+`Result<T, E>` 遵循同样的思路：`.map` 与 `.and_then` 仅在 `Ok(v)` 时调用闭包并原样透传 `Err(e)`，另有 `.map_err(f)` 用于转换错误类型。区别在于 `Result::unwrap_or_else` 的闭包约束是 **`FnOnce(E) -> T`**，会把错误值 `e` 传给闭包处理，而不是无参调用。
 
 <small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/iter-three.rs</code>（节选）</small>
 <Code code={iterThree} lang="rust" anchor="collect_and_combinator" />
@@ -92,18 +96,31 @@ port = 8080
 
 ## 审查迭代器与组合子的三类冗余分配
 
-审查业务代码与 AI 生成的流水线代码时，重点拦截三类破坏零成本特性的高频反模式：
+审查业务代码与 AI 生成的流水线时，重点拦截三类破坏零成本特性的常见写法：
 
-1. **链条中途调用 `.collect::<Vec<_>>()` 落盘**：如先写 `let step1: Vec<_> = lines.iter().filter(...).collect();` 紧接着又写 `step1.iter().map(...).sum()`，凭空制造了中间堆分配；应保持惰性适配器链不断开，留到最后一步由单一消费者驱动。
-2. **在只读非 `Copy` 链条上前置 `.cloned()`**：对 `words: &[String]` 写 `words.iter().cloned().filter(|w| w.starts_with("ERR:")).count()`，会把即将被 `filter` 丢弃的字符串也逐个深复制并释放；应去掉 `.cloned()` 全程保持 `&String` 借用流转（若只需找首条匹配并复制返回，改用 `words.iter().find(...).cloned()` 短路查找后仅克隆那一项）。
-3. **把堆分配或重计算塞进急切求值的 `.unwrap_or(...)`**：`.unwrap_or(default_code.to_string())` 的实参在进入函数前无条件提前求值，即便原值是 `Some` 也会每次白白分配并丢弃一个 `String`；常量标量用 `.unwrap_or(0)`，含分配或函数调用的回退值一律改用惰性的 **`.unwrap_or_else(|| default_code.to_string())`**。
+1. **链条中途调用 `.collect::<Vec<_>>()` 落盘**：先收集进临时 `Vec` 再二次迭代，凭空制造了中间堆分配；保持惰性链不断开，留到末端由单一消费者驱动。
+2. **只读非 `Copy` 链条上前置 `.cloned()`**：对 `words: &[String]` 先克隆再过滤，会把随后丢弃的元素也复制并释放一遍；保持 `&String` 借用流转，仅在 `find` 命中后再克隆结果。
+3. **把堆分配放进急切求值的 `.unwrap_or(...)`**：实参在进入函数前无条件求值，即便原值是 `Some` 也会每次分配并丢弃临时字符串；常量标量用 `.unwrap_or(0)`，含分配或函数调用的回退一律改用 `.unwrap_or_else(|| ...)`。
+
+```rust
+// Bad: extra Vec allocation, eager clones, eager String allocation
+let step1: Vec<_> = words.iter().cloned().filter(|w| w.starts_with("ERR:")).collect();
+let first = step1.into_iter().next().unwrap_or(fallback.to_string());
+
+// Good: single lazy pass, clone only the match, lazy fallback
+let first = words
+    .iter()
+    .find(|w| w.starts_with("ERR:"))
+    .cloned()
+    .unwrap_or_else(|| fallback.to_string());
+```
 
 ## 本篇收束
 
 走完本章，**[本篇](/guide/abstraction/)**三章的跨类型抽象脉络已全部贯通：
 
-1. **[泛型与 Trait](/guide/abstraction/generics-and-traits/)**：由裸数据无对象头推出编译期单态化，用 `<T: Trait>`、关联类型、转换视图 Trait 与孤儿规则构建起极小内核之上的标准库协议；
-2. **[静态分发、动态分发与多态选型](/guide/abstraction/dispatch-and-architecture/)**：在异构集合与运行期多态分支处引入 16 字节虚表胖指针 `dyn Trait`，确立「闭合集合用 `enum`、开放集合用泛型或 `dyn Trait`」的选型准则；
-3. **迭代器与闭包（本章）**：将 `for` 循环与闭包分别还原为 `IntoIterator` 游标与匿名捕获结构体，借单态化与内联优化实现声明式流水线的零成本执行。
+1. **[泛型与 Trait](/guide/abstraction/generics-and-traits/)**：由裸数据无对象头推出编译期单态化，用 `<T: Trait>`、关联类型、转换视图 Trait 与孤儿规则构建起极小内核之上的标准库协议。
+2. **[静态分发、动态分发与多态选型](/guide/abstraction/dispatch-and-architecture/)**：在异构集合与运行期多态分支处引入 16 字节虚表胖指针 `dyn Trait`，确立「闭合集合用 `enum`、开放集合用泛型或 `dyn Trait`」的选型准则。
+3. **迭代器与闭包（本章）**：从基础语法出发，将 `for` 循环与闭包分别还原为 `IntoIterator` 游标与匿名捕获结构体，借单态化与内联实现声明式流水线的零成本执行。
 
-接下来进入**[智能指针、借用与生命周期边界](/guide/pointers/)**，带着已经齐备的泛型与 `Trait` 工具，继续拆解最后两块底层拼图：为什么 `Box<T>`、`Vec<T>` 与 `String` 能像普通引用一样解引用并在离开作用域时自动清理堆资源（`Deref` 与 `Drop`）？当引用跨越函数签名或装入结构体时，生命周期参数 `'a` 又如何守住防悬垂边界？
+接下来进入**[智能指针、借用与生命周期边界](/guide/pointers/)**，带着已经齐备的泛型与 Trait 工具，继续拆解最后两块底层拼图：为什么 `Box<T>`、`Vec<T>` 与 `String` 能像普通引用一样解引用并在离开作用域时自动清理堆资源（`Deref` 与 `Drop`）？当引用跨越函数签名或装入结构体时，生命周期参数 `'a` 又如何守住防悬垂边界？

@@ -1,6 +1,6 @@
 ---
 title: "闭包：捕获环境、匿名 struct 与 Fn 家族"
-description: 从捕获外部变量的内存存放位置出发，看清编译器如何将每个闭包合成为匿名 struct，并由方法接收者三件套推导出 Fn、FnMut、FnOnce 与 move 捕获的正交选型规则。
+description: 从基础闭包语法出发，看清编译器如何将每个闭包合成为匿名 struct，并由方法接收者三件套推导出 Fn、FnMut、FnOnce 与 move 捕获的正交选型规则。
 share: "闭包是存着捕获字段的匿名结构体。`move` 管如何存入字段，`Fn` 家族管如何调用字段。"
 sidebar:
   label: 闭包与 Fn 家族
@@ -12,21 +12,25 @@ import ClosureStructMapping from '../../../../../../components/course/ClosureStr
 import capture from '../../../../../../../examples/types/closures-iterators/src/bin/capture.rs?raw';
 import moveClosure from '../../../../../../../examples/types/closures-iterators/src/bin/move-closure.rs?raw';
 
-上一节将 `for` 循环还原为 4 行机械展开与标准库 `IntoIterator` 实现。本节用同样的物理视角拆解**闭包（Closure）**，回答初学者最常遇到的三个疑问：为什么两个代码相同的闭包不是同一个类型？为什么标准库要把闭包调用拆成 `Fn`、`FnMut`、`FnOnce` 三个 `Trait`？又为什么加了 `move` 关键字的闭包不等于只能调用一次的 `FnOnce`？
+上一节把 `for` 循环还原为 4 行等价展开与三份 `IntoIterator` 实现。本节同样先从零立稳**闭包（Closure）**的基础语法，再顺着内存存放位置与跨函数返回报错，解开匿名结构体与 `Fn` 家族 Trait。
+
+## 从 `fn` 到闭包：基础语法与就地捕获
+
+普通 `fn` 函数即便写在另一个函数内部，也不能直接读取外层的局部变量。想把一段带上下文的短逻辑当作参数传递时，如果全用 `fn` 写，就得把所有外部变量一层层塞进参数列表。
+
+闭包则是用两条竖线 `|参数|` 声明的匿名可调用表达式，可以直接**捕获（Capture）**周围作用域中的局部变量。对照普通函数 `fn`，它的语法可以逐级简写：
+
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/capture.rs</code>（节选）</small>
+<Code code={capture} lang="rust" anchor="closure_syntax" />
+
+- **无参数写作 `|| expr`**：如果闭包体有多行语句，同样用花括号 `{ ... }` 包裹，最后一行不加分号作为返回值。
+- **类型标注可省略，但并非泛型**：未写参数与返回类型时，编译器会在首次调用处推断并锁死唯一类型；如果后面换一种类型再调用同一个闭包，会触发 `E0308` 类型不匹配。
 
 ## 捕获变量存放在哪里：匿名 `struct` 合成
 
-普通 `fn` 函数必须显式标注类型且不能直接读取外部局部变量；**闭包**则是参数写在两条竖线 `|...|` 之间的匿名可调用表达式（无参写作 `|| expr`，参数与返回类型通常由上下文自动推断），并且可以直接**捕获（Capture）**定义处作用域内的外部变量：
+普通不捕获环境的函数指针 `fn(i32) -> i32` 只是一枚 8 字节的代码地址。但在没有 GC 暗中分配堆环境对象的 Rust 里，上面 `add_base` 捕获的 `base` 存放在哪里？
 
-```rust
-let base = 10;
-let add_base = |x: i32| x + base;
-println!("{}", add_base(5));
-```
-
-顺着栈与堆模型追问：普通不捕获环境的函数指针 `fn(i32) -> i32` 只是 8 字节机器码地址；而在没有垃圾回收器暗中分配堆环境对象的 Rust 里，被 `add_base` 捕获的 `base` 存放在哪里？
-
-答案直接复用[结构体（`struct`）](/guide/types/structs/)与[方法接收者三件套与自动解引用](/guide/types/methods/)：**每写下一个闭包表达式，编译器就在编译期当场合成一个独一无二的匿名 `struct` 类型，把捕获的外部变量存为结构体字段，再将闭包体生成为该结构体上的调用方法：**
+答案直接复用[结构体（`struct`）](/guide/types/structs/)与[方法接收者三件套与自动解引用](/guide/types/methods/)：**每写下一个闭包表达式，编译器就在编译期合成一个独一无二的匿名 `struct` 类型，把捕获的外部变量存为字段，再把闭包体生成为该结构体上的调用方法。**
 
 ```rust
 struct __Closure_1<'a> {
@@ -42,16 +46,24 @@ impl<'a> __Closure_1<'a> {
 let add_base = __Closure_1 { base: &base };
 ```
 
-看清「闭包实例就是携带捕获字段的普通栈上匿名结构体」后，两项基本特征立即可核对：
+用 `size_of_val` 直接测量栈上字节数，可以立即核对这项机制的两条推论：
 
-1. **栈大小等于捕获字段大小之和（无额外对象头）**：未捕获外部变量的空闭包 `|x: i32| x + 1` 等同于单元结构体，占 **0 字节**；借用两个 `i32` 占 **16 字节**（两个 `&i32`）；按值持有一个 `String` 则占 **24 字节**；
-2. **每个闭包拥有独立的匿名类型**：如同手写两个同字段结构体互不兼容一样，每处闭包表达式都会生成独立的类型（报错中记作 `{closure@src/main.rs:12:14}`）。由于源码中写不出该内部名字，函数接收或返回闭包时均通过下方的 **`Fn` 家族 `Trait`** 声明约束。
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/capture.rs</code>（节选）</small>
+<Code code={capture} lang="rust" anchor="closure_sizes" />
+
+1. **栈大小等于捕获字段大小之和**：无捕获的空闭包 `empty` 类似单元结构体，占 **`0B`**；借用两个局部 `i32` 的 `borrow_two` 占 **`16B`**（两个 8 字节 `&i32`），没有额外对象头。
+2. **每个闭包都是不可命名的独立具体类型**：即便两处闭包代码完全相同，编译器也会在编译期类型表（见[类型的两面](/guide/types/representation-and-constraints/)）中生成两个互不兼容的匿名类型，报错中仅以 `{closure@src/bin/capture.rs:27:22}` 标记源码位置。
+
+这也刷新了我们对[声明与绑定](/guide/memory/bindings/)中**类型推断**的认识。闭包竖线里的参数类型标注其实可以手写；真正无法在字面上写出来的，是 `let borrow_two = ...;` 左侧变量自身的匿名类型。若强行标成 `: &dyn Fn(i32) -> i32`，就会退化为 16 字节动态分发胖指针。因此，局部 `let` 类型推断在这里并非省事的语法糖，而是让匿名闭包按真实字节数直接落在栈上的必要前提。
+
+函数体内部有 `let` 类型推断兜底，可一旦闭包要跨出函数边界，事情就不同了。[元组、函数与表达式](/guide/types/functions-and-expressions/)立过规则：函数参数与返回值签名禁止省略类型。字面上写不出闭包的真实类型名，这就逼出了下方的 `Fn` 家族 Trait。
 
 ## 接收者三件套投射：`Fn`、`FnMut` 与 `FnOnce`
 
-既然调用闭包 `f(args)` 就是调用匿名结构体上的方法，方法接收者便只有[方法接收者三件套与自动解引用](/guide/types/methods/)确立的三种形态——`&self`、`&mut self` 与 `self`。标准库的三个闭包 `Trait` 正是这三种接收者的 1:1 映射（经 `#[lang]` 钩子与调用语法 `f(...)` 绑定）：
+既然调用闭包 `f(args)` 本质上是调用匿名结构体上的方法，接收者就只有[方法接收者三件套与自动解引用](/guide/types/methods/)确立的三种形态——`&self`、`&mut self` 与 `self`。标准库的三个闭包 Trait 正是这三种接收者的 1:1 映射：
 
 ```rust
+// 简化后的概念签名（省略不稳定属性）
 pub trait FnOnce<Args> {
     type Output;
     fn call_once(self, args: Args) -> Self::Output;
@@ -66,23 +78,45 @@ pub trait Fn<Args>: FnMut<Args> {
 }
 ```
 
+稳定版 Rust 用圆括号语法 `Fn(&str) -> String` 书写 Trait 约束（返回 `()` 时简写为 `Fn()`），隐藏了内部的元组参数 `Args` 与关联类型 `Output`。
+
 <ClosureStructMapping />
 
-不写 `move` 时，编译器按闭包体内部对外部变量的实际操作，依最小权限原则自动决定字段类型与实现的最高 Trait：
+看清匿名结构体后，需要严格分清前后两步因果：
 
-| 闭包体对捕获变量的动作 | 默认合成字段 | 方法接收者 | 实现的最高 Trait | 调用限制 |
-| --- | --- | --- | --- | --- |
-| **只读访问**（`|| text.len()`） | `&T` | **`&self`** | **`Fn`**（兼满足 `FnMut`、`FnOnce`） | 可任意多次共享调用 |
-| **修改内容**（`|| count += 1`） | `&mut T` | **`&mut self`** | **`FnMut`**（兼满足 `FnOnce`） | 可多次顺序调用（闭包绑定须声明 `let mut`） |
-| **移出所有权**（`|| text`） | `T` | **`self`** | 仅 **`FnOnce`** | **仅能调用一次**（调完后闭包实例失效，再调报 `E0382`） |
+1. **第一步（字段怎么存）**：不写 `move` 时，编译器按最小权限原则决定字段类型——只读存 `&T`，修改存 `&mut T`，移出所有权才按值存 `T`（Rust 2021 起精确到被访问的结构体字段）。
+2. **第二步（实现哪个 `Fn` Trait）**：匿名结构体一旦生成，它就遵循普通 `struct` 的规则，**实现哪个 Trait 只看调用时闭包体如何访问自身字段**：
+   - 只读取字段（`|| text.len()`）时，方法只需 **`&self`**，实现 **`Fn`**（及父 Trait `FnMut`、`FnOnce`），可任意多次共享调用。
+   - 需要修改字段，或经 `&mut T` 字段写入外部变量（`|| count += 1`）时，透过只读 `&self` 无法写入，接收者必须是 **`&mut self`**，实现 **`FnMut`**（及 `FnOnce`），调用方绑定须声明 `let mut`。
+   - 把非 `Copy` 字段移出结构体（`|| text`）时，依据[位置表达式与值表达式](/guide/types/places-and-values/)禁止从引用后移出字段（`E0507`）的规则，接收者只能按值消耗 **`self`**，因此仅实现 **`FnOnce`**。
 
-留意父 Trait 声明 `Fn: FnMut` 与 `FnMut: FnOnce`：三者构成 **`Fn` ⊆ `FnMut` ⊆ `FnOnce`** 的单向包含关系——只要求按值调用一次（`FnOnce`）的接口，传入支持只读多次调用的 `Fn` 或可变调用的 `FnMut` 均能胜任；反之向要求 `Fn` 的接口传入消耗型 `FnOnce` 则报 `E0525`。
+留意父 Trait 继承链 **`Fn` ⊆ `FnMut` ⊆ `FnOnce`**：要求 `FnOnce` 的接口能接纳全部三种闭包；反过来把消耗型的 `FnOnce` 传给要求 `Fn` 的接口则报 `E0525`。
+
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/capture.rs</code>（节选）</small>
+<Code code={capture} lang="rust" anchor="fn_three_tiers" />
+
+取消末尾 `let _again = consume();` 的注释后，编译器给出 `error[E0382]`：
+
+<small class="code-source">编译器输出摘要（取消 capture.rs 第 54 行注释后）</small>
+```text
+error[E0382]: use of moved value: `consume`
+  --> types/closures-iterators/src/bin/capture.rs:54:18
+   |
+51 |     let owned: String = consume();
+   |                         --------- `consume` moved due to this call
+...
+54 |     let _again = consume();
+   |                  ^^^^^^^ value used here after move
+```
+
+以下是完整 `capture.rs` 源码与运行输出：
 
 <small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/capture.rs</code></small>
 <Code code={capture} lang="rust" collapse={14} />
 
 <small class="code-source">运行输出（64 位平台）</small>
 ```text
+fn = 6, closure = 6, captured = 15
 empty closure = 0B, borrow_two (&i32, &i32) = 16B
 empty(5) = 6, borrow_two(5) = 35
 Fn called twice: 6, 6
@@ -91,12 +125,30 @@ consume closure (holds String) = 24B
 FnOnce returned: Ferris
 ```
 
-## 两轴正交：`move` 捕获与 `Fn` 调用互不决定
+## 跨越栈帧与两轴正交：从 `E0373` 到 `move`
 
-若想在函数内构造闭包并将其作为返回值传出（或交给后台线程），默认捕获引用 `&prefix` 会在原函数栈帧销毁时变成悬垂引用（报 `error[E0373]`）。此时需在参数列表前加上 **`move`** 关键字，强制编译器在创建闭包时将捕获变量**按值移入**匿名结构体字段：
+当你想在函数内部构造一个闭包并直接返回（或交给后台线程）时，最小权限捕获会当场碰壁：
 
-<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/move-closure.rs</code></small>
-<Code code={moveClosure} lang="rust" />
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/move-closure.rs</code>（节选）</small>
+<Code code={moveClosure} lang="rust" anchor="dangling_closure" />
+
+取消注释后，编译器报出 `error[E0373]`：
+
+<small class="code-source">编译器输出摘要（取消 move-closure.rs 中 bad_greeter 注释后）</small>
+```text
+error[E0373]: closure may outlive the current function, but it borrows `prefix`, which is owned by the current function
+ --> types/closures-iterators/src/bin/move-closure.rs:6:5
+  |
+6 |     |target: &str| format!("{prefix}, {target}")
+  |     ^^^^^^^^^^^^^^           ------ `prefix` is borrowed here
+  |     |
+  |     may outlive borrowed value `prefix`
+```
+
+原因很直接：`format!` 只读取 `prefix`，编译器默认在匿名结构体里存了 `&prefix`；一旦函数返回、栈帧收回，引用就会悬垂。在竖线前加上 **`move`** 关键字，即可强制把 `prefix` 按值移入闭包字段：
+
+<small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/move-closure.rs</code>（节选）</small>
+<Code code={moveClosure} lang="rust" anchor="move_fn_closure" />
 
 <small class="code-source">运行输出</small>
 ```text
@@ -105,18 +157,22 @@ Hello, Rust
 Hello, Root
 ```
 
-观察上面的输出：`make_greeter` 返回的 `move` 闭包在栈上占 `24B`（按值内联持有了 `prefix: String`），但依然满足 `F: Fn(&str) -> String` 并被连续调用了两次。<span class="rr-keypoint">`move` 只决定创建闭包时变量如何进入匿名结构体字段；而闭包实现 `Fn`、`FnMut` 还是仅实现 `FnOnce`，只取决于调用时闭包体内部代码如何使用这些字段。</span>`make_greeter` 内的闭包体只读取 `self.prefix`（只需 `&self`），因此即使带了 `move`，它依然是支持多次调用的 `Fn`。
+`make_greeter` 返回的 `move` 闭包在栈上占 `24B`，说明它按值内联持有了 `prefix: String`，但依然满足 `F: Fn(&str) -> String` 并被连续调用了两次。<span class="rr-keypoint">`move` 只决定创建闭包时变量如何进入匿名结构体字段；闭包实现 `Fn`、`FnMut` 还是仅实现 `FnOnce`，只取决于调用时闭包体如何使用这些字段。</span>`make_greeter` 的闭包体只读取 `self.prefix`，只需 `&self`，因此即使带了 `move` 也依然是 `Fn`。
+
+同时留意这里的返回签名 `-> impl Fn(&str) -> String`。在[从静态到动态](/guide/abstraction/static-and-dynamic/)中，`-> impl Summary` 只是隐藏已有的 `Metric` 类型名；而返回不可命名的闭包时，`-> impl Fn(...)` 是不装箱上堆（`Box<dyn Fn(...)>`）即可按值返回 24 字节栈上闭包的唯一静态签名。
 
 ## 高阶函数与回调签名选型
 
-设计接收闭包的接口或审查代码时，按以下两项准则裁决：
+设计接收闭包的接口或审查代码时，遵循「就宽不就窄」原则：
 
-| 函数内部如何调用参数闭包 `f` | 参数约束选型（就宽不就窄） | 标准库签名印证 |
+| 函数内部如何调用参数闭包 `f` | 参数约束选型 | 标准库签名印证 |
 | --- | --- | --- |
 | **最多只调用一次**（初始化、错误回退、单次任务） | **`F: FnOnce(...)`**（最宽，接纳全部三种闭包） | `Option::unwrap_or_else<F: FnOnce() -> T>` |
-| **循环顺序调用多次**（允许调用方顺带更新局部计数） | **`F: FnMut(...)`**（兼容 `FnMut` 与 `Fn`） | `Iterator::map<B, F: FnMut(Self::Item) -> B>` |
+| **循环顺序调用多次**（允许顺带更新局部计数） | **`F: FnMut(...)`**（兼容 `FnMut` 与 `Fn`） | `Iterator::map<B, F: FnMut(Self::Item) -> B>` |
 | **经 `&F` 并发共享调用或重入调用** | **`F: Fn(...)`**（最严，仅在确需共享只读时使用） | 多线程并发只读处理器 |
 
-此外注意区分 `Fn` Trait 与小写的原生**函数指针类型 `fn(i32) -> i32`**（占 8 字节代码地址，仅普通函数及 0 字节无捕获闭包可转入）：常规传参优先用静态泛型 `<F: FnMut(...)>` 以保留内联优化；仅当需在 `Vec` 中混装多个不同闭包或运行期动态替换回调时，才使用 16 字节胖指针 `Box<dyn Fn(...)>`（审查单次回调参数时若见到 `Box<dyn Fn(...)>`，应改为泛型 `F: FnOnce(...)` 消除堆分配）。
+另外注意区分 `Fn` Trait 与小写的**函数指针类型 `fn(i32) -> i32`**。`fn(...)` 是 8 字节代码地址，只能接纳普通函数与 0 字节的无捕获闭包。
 
-至此，迭代器游标与匿名结构体闭包均已拆解清楚。下一节将两者组装为 `.iter().filter(...).map(...)` 流水线，验证零成本抽象的编译消解过程。
+常规回调参数优先用静态泛型 `<F: FnMut(...)>` 以保留内联优化。仅当需要用 `Vec` 混装多个不同闭包，或在运行期动态替换回调时，才使用 16 字节堆胖指针 `Box<dyn Fn(...)>`。
+
+至此，迭代器游标与匿名结构体闭包都已拆解清楚。下一节将两者组装为适配器流水线，验证零成本抽象的编译消解过程。
