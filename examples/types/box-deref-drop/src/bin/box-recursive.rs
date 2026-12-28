@@ -1,7 +1,7 @@
+// Expect: E0072
+
 use std::mem::size_of;
 
-// Uncomment `BadList` to trigger error[E0072]:
-// recursive type `BadList` has infinite size.
 // enum BadList {
 //     Cons(i32, BadList),
 //     Nil,

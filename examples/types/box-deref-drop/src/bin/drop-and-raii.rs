@@ -1,3 +1,6 @@
+// Expect: E0040
+
+// ANCHOR: session_types
 struct TrackedPart(&'static str);
 
 impl Drop for TrackedPart {
@@ -26,20 +29,21 @@ impl Drop for Session {
         println!("[Drop Session #{}] custom cleanup before fields", self.id);
     }
 }
+// ANCHOR_END: session_types
 
-// RAII 资源守卫示例：进门获取锁状态，离开作用域（无论正常结束或提前 return）自动归还
-struct LockGuard<'a> {
-    resource_name: &'a str,
+// ANCHOR: raii_guard
+struct LockGuard {
+    resource_name: &'static str,
 }
 
-impl<'a> LockGuard<'a> {
-    fn acquire(resource_name: &'a str) -> Self {
+impl LockGuard {
+    fn acquire(resource_name: &'static str) -> Self {
         println!("[LockGuard] acquired lock on '{resource_name}'");
         LockGuard { resource_name }
     }
 }
 
-impl Drop for LockGuard<'_> {
+impl Drop for LockGuard {
     fn drop(&mut self) {
         println!("[LockGuard] auto-released lock on '{}'", self.resource_name);
     }
@@ -50,13 +54,15 @@ fn process_request(early_exit: bool) {
     println!("  processing step 1...");
     if early_exit {
         println!("  early return triggered");
-        return; // 即使在此处提前返回，_guard 离开作用域依然 100% 触发 Drop
+        return;
     }
     println!("  processing step 2...");
 }
+// ANCHOR_END: raii_guard
 
 fn main() {
     println!("=== 1. Early drop & reverse drop order ===");
+    // ANCHOR: early_and_order
     {
         let s1 = Session {
             id: 1,
@@ -77,11 +83,12 @@ fn main() {
         s2.describe();
         s3.describe();
 
-        // s1.drop(); // ❌ 编译错误 E0040: explicit use of destructor method
+        // s1.drop(); // error[E0040]: explicit use of destructor method
         println!("calling drop(s1) manually before scope ends:");
-        drop(s1); // ✅ 把 s1 的所有权移入空函数 pub fn drop<T>(_x: T) {}，当场销毁
+        drop(s1);
         println!("after drop(s1), s2 and s3 are still alive");
-    } // 离开作用域时，存活的局部变量按声明逆序释放：先 s3，后 s2
+    }
+    // ANCHOR_END: early_and_order
 
     println!("\n=== 2. RAII Guard on early return ===");
     process_request(true);

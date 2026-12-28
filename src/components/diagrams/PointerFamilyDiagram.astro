@@ -17,9 +17,9 @@ interface Props {
 const copy = {
 	zh: {
 		caption:
-			'底层同为存放内存地址的广义物理指针（8B 瘦指针或 16B 胖指针），Rust 按「谁负责释放、受不受借用检查器保护、能否直接安全解引用」三条编译期边界，将它拆成引用、智能指针与裸指针三大家族。',
+			'底层同为存放内存地址的广义物理指针（8B 瘦指针或 16B 胖指针），Rust 按「是否管理资源或守卫、受不受借用检查器保护、能否直接安全解引用」三条编译期边界，将它拆成引用、智能指针与裸指针三大家族。',
 		title: '广义物理指针按编译期约束一分为三：引用、智能指针与裸指针',
-		desc: '顶层面板展示物理层共性：广义物理指针（栈槽位存放目标内存地址），包含 8B 瘦指针（ptr）与 16B 胖指针（ptr + meta）。向下引出三条分支：前两条实线箭头附加编译期安全约束，第三条虚线箭头剥离编译期安全检查。下方并排三列卡片：① 引用（Reference，&T / &mut T），纯借用无释放责任，受借用检查器（生命周期 \'a + 读写排他）保护，支持内建 * 直接安全解引用；② 智能指针（Smart Pointer，Box<T> / Rc<T> / Vec<T> / String），持有所有权或管理资源，实现 Drop 离开作用域自动清理，实现 Deref 支持 *p 与点号透明解引用；③ 裸指针（Raw Pointer，*const T / *mut T），无所有权且不自动清理，剥离全部编译期检查（可能为空或悬垂），解引用必须放进 unsafe 块。',
+		desc: '顶层面板展示物理层共性：广义物理指针（栈槽位存放目标内存地址），包含 8B 瘦指针（ptr）与 16B 胖指针（ptr + meta）。向下引出三条分支：前两条实线箭头附加编译期安全约束，第三条虚线箭头剥离编译期安全检查。下方并排三列卡片：① 引用（Reference，&T / &mut T），纯借用无释放责任，受借用检查器（生命周期 \'a + 读写排他）保护，支持内建 * 直接安全解引用；② 智能指针（Smart Pointer，Box<T> / Rc<T> / Vec<T> / String），持有所有权或守卫状态，通常实现 Drop 离开作用域自动清理，实现 Deref 支持 *p 与点号透明解引用；③ 裸指针（Raw Pointer，*const T / *mut T），无所有权且不自动清理，剥离全部编译期检查（可能为空或悬垂），解引用必须放进 unsafe 块。',
 		topHead: '广义物理指针 · 栈槽位存放目标内存地址',
 		thinChip: '8B 瘦指针 (ptr)',
 		fatChip: '16B 胖指针 (ptr + meta)',
@@ -34,12 +34,12 @@ const copy = {
 		col1Row2Title: '借用检查器严格保护',
 		col1Row2Sub: "生命周期 'a + 读写排他",
 		col1Row3Title: '内建 * 直接安全解引用',
-		col1Row3Sub: '100% 保证非空、对齐、有效',
+		col1Row3Sub: '编译期保证非空、对齐、有效',
 		col2Title: '② 智能指针',
 		col2En: 'Smart Pointer',
 		col2Types1: 'Box<T> / Rc<T>',
 		col2Types2: 'Vec<T> / String',
-		col2Row1Title: '持有所有权 / 管理资源',
+		col2Row1Title: '持有所有权或守卫状态',
 		col2Row1Sub: '实现 Drop 自动清理回收',
 		col2Row2Title: '所有权与借用规则保护',
 		col2Row2Sub: '编译期保证内部地址有效',

@@ -20,7 +20,7 @@ fn main() {
     );
     println!("values via Deref: *r = {}, *boxed = {}", *r, *boxed);
 
-    // Dereferencing a raw pointer requires an explicit `unsafe` block
+    // SAFETY: raw was created from the live, aligned stack variable val.
     unsafe {
         println!("value via raw pointer: *raw = {}", *raw);
     }
