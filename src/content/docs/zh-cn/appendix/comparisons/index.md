@@ -1,7 +1,6 @@
 ---
 title: 跨语言对照
 description: 对照其他语言的类型与对象模型，理解 Rust 的不同选择。
-draft: false
 sidebar:
   order: 3
 ---

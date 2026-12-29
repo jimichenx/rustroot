@@ -134,6 +134,23 @@ const parts = partMeta.map((part, index) => {
 const liveParts = parts.filter((part) => part.isLive);
 const upcomingParts = parts.filter((part) => !part.isLive);
 
+const capstoneNode = course.parts.find((item) => item.folder === 'capstone');
+const capstoneLessons =
+	capstoneNode?.hasIndex && (isZh ? !capstoneNode.draft : showDrafts || !capstoneNode.draft)
+		? capstoneNode.lessons
+				.filter((lesson) =>
+					isZh ? !lesson.draft : (showDrafts || !lesson.draft) && isPublished(lesson.slug),
+				)
+				.sort(compareLessons)
+				.map((lesson, idx) => ({
+					num: String(idx + 1).padStart(2, '0'),
+					label: lesson.title,
+					href: `/${lesson.slug}/`,
+				}))
+		: [];
+const hasCapstone = capstoneLessons.length > 0;
+const capstoneHref = capstoneNode?.slug ? `/${capstoneNode.slug}/` : '/guide/capstone/';
+
 const appendixChapters =
 	course.appendix?.hasIndex && (isZh ? !course.appendix.draft : showDrafts || !course.appendix.draft)
 		? course.appendix.chapters
@@ -156,7 +173,7 @@ const appendixChapters =
 		: [];
 const hasAppendix = appendixChapters.length > 0;
 const appendixHref = course.appendix?.slug ? `/${course.appendix.slug}/` : '/guide/appendix/';
-const spanAppendixFull = hasAppendix && liveParts.length % 2 === 0;
+const spanAppendixFull = hasAppendix && (liveParts.length + (hasCapstone ? 1 : 0)) % 2 === 0;
 
 const copy = isZh
 	? {
@@ -166,6 +183,13 @@ const copy = isZh
 					: `已开放 ${liveCount} 章 · ${lessonCount} 节`,
 			chapterNum: (num: number) => `第 ${num} 章`,
 			sectionMeta: (count: number) => `${count} 节 →`,
+			capstoneBadge: '实战',
+			capstoneTitle: '端到端 Webhook 审计派发器',
+			capstoneStatus: (count: number) => `综合项目 · ${count} 节`,
+			capstoneDesc:
+				'从 cargo new 搭建双包工作空间：用 Newtype + serde 守住配置边界，借 Cow 与 Typestate 串联零复制清洗，配合 tokio、tracing 与三层测试完成验收。',
+			capstoneLessonNum: (num: string) => `实战 ${num}`,
+			capstoneGo: '进入 →',
 			appendixBadge: '附录',
 			appendixTitle: '语法、跨语言对照与排障速查',
 			appendixStatus: '按需查阅',
@@ -183,6 +207,13 @@ const copy = isZh
 					: `${liveCount} ${liveCount === 1 ? 'chapter' : 'chapters'} · ${lessonCount} sections`,
 			chapterNum: (num: number) => `Ch. ${num}`,
 			sectionMeta: (count: number) => `${count} ${count === 1 ? 'section' : 'sections'} →`,
+			capstoneBadge: 'Capstone',
+			capstoneTitle: 'End-to-end webhook audit dispatcher',
+			capstoneStatus: (count: number) => `Project · ${count} sections`,
+			capstoneDesc:
+				'Build a two-crate workspace from scratch with guarded Newtypes, zero-copy Cow sanitization, Typestate transitions, Tokio, tracing, and three-layer tests.',
+			capstoneLessonNum: (num: string) => `Step ${num}`,
+			capstoneGo: 'Open →',
 			appendixBadge: 'Appendix',
 			appendixTitle: 'Syntax, comparisons, and troubleshooting',
 			appendixStatus: 'Reference',
@@ -230,6 +261,40 @@ const copy = isZh
 					</ul>
 				</article>
 			))
+		}
+
+		{
+			hasCapstone && (
+				<article class="rr-route-live-card">
+					<div class="rr-route-card-top">
+						<div class="rr-home-route-head">
+							<span class="rr-home-route-number" aria-hidden="true">
+								{copy.capstoneBadge}
+							</span>
+							<h3>
+								<a class="rr-route-title-link" href={capstoneHref}>
+									{copy.capstoneTitle}
+								</a>
+							</h3>
+							<span class="rr-home-route-status is-available">
+								{copy.capstoneStatus(capstoneLessons.length)}
+							</span>
+						</div>
+						<p class="rr-home-route-desc">{copy.capstoneDesc}</p>
+					</div>
+					<ul class="rr-route-chapter-list">
+						{capstoneLessons.map((lesson) => (
+							<li>
+								<a class="rr-route-chapter-link" href={lesson.href}>
+									<span class="rr-route-chapter-num">{copy.capstoneLessonNum(lesson.num)}</span>
+									<span class="rr-route-chapter-name">{lesson.label}</span>
+									<span class="rr-route-chapter-meta">{copy.capstoneGo}</span>
+								</a>
+							</li>
+						))}
+					</ul>
+				</article>
+			)
 		}
 
 		{

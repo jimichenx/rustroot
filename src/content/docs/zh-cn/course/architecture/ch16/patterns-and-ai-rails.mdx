@@ -107,4 +107,67 @@ static GLOBAL_CONFIG: LazyLock<Config> = LazyLock::new(|| Config::load_from_env(
 
 `cargo check` 与 `cargo test` 替你挡掉大量状态错乱与并发隐患后，审查精力只需集中两处：第一，AI 有没有为了绕过编译报错擅自把私有字段改成 `pub`，或滥用不必要的 `.clone()`、`.unwrap()` 与 `Arc<Mutex<T>>`；第二，受类型约束保护的核心业务计算是否符合需求。
 
+## 实战审查：用类型签名收紧全靠布尔标志与裸整数的转账指令
+
+假设 AI 给出的转账模块如下，虽然逻辑直接且能通过编译，但几乎没有给编译器留下防错抓手。先找出 **3 处签名隐患**，再展开类型驱动重构方案：
+
+```rust
+pub struct Transfer {
+    pub from: u64,
+    pub to: u64,
+    pub cents: u64,
+    pub audited: bool,
+    pub memo: String,
+}
+
+pub fn settle(tx: &Transfer) {
+    assert!(tx.audited && tx.cents > 0);
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **三个裸 `u64` 可任意传混且允许 `0` 金额**：拆为独立 `AccountId(u64)` 与 `NonZeroU64`，把正金额约束前移到解析入口。
+2. **`pub audited: bool` 允许外部伪造并重复清算**：用 `mod` 私有字段与 `Typestate` 状态标签（`Pending` → `Audited`）配合按值 `self` 的 `settle`，杜绝绕过风控与重复提交。
+3. **默认备注强制分配 `String`**：改为 `Cow<'a, str>`，静态或借用备注保持零堆分配。
+
+```rust
+pub mod payment {
+    use std::borrow::Cow;
+    use std::marker::PhantomData;
+    use std::num::NonZeroU64;
+
+    #[derive(Clone, Copy)]
+    pub struct AccountId(pub u64);
+    pub struct Pending;
+    pub struct Audited;
+
+    pub struct Transfer<'a, State> {
+        from: AccountId,
+        to: AccountId,
+        cents: NonZeroU64,
+        memo: Cow<'a, str>,
+        _state: PhantomData<State>,
+    }
+
+    impl<'a> Transfer<'a, Pending> {
+        pub fn new(from: AccountId, to: AccountId, cents: NonZeroU64, memo: Cow<'a, str>) -> Self {
+            Self { from, to, cents, memo, _state: PhantomData }
+        }
+
+        pub fn audit(self) -> Result<Transfer<'a, Audited>, &'static str> {
+            if self.from.0 == self.to.0 {
+                return Err("self transfer forbidden");
+            }
+            Ok(Transfer { from: self.from, to: self.to, cents: self.cents, memo: self.memo, _state: PhantomData })
+        }
+    }
+
+    pub fn settle(_tx: Transfer<'_, Audited>) {}
+}
+```
+
+</details>
+
 接下来两章分别横向揭开[编译期元编程：宏](/guide/architecture/macros/)与向外打通[生产级工程基建：数据边界、错误追踪与服务治理](/guide/architecture/error-and-observability/)。

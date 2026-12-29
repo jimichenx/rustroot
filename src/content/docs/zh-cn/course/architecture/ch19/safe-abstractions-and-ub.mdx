@@ -62,7 +62,31 @@ pair.last_valid();       // 触发越界读取未定义内存
 若 `unsafe` 代码写错了证明，后果不是报错退出，而是触发**未定义行为（Undefined Behavior，简称 UB）**：
 
 - **`panic!` 是确定性的安全停机**：数组越界立刻终止并打印栈轨迹，不污染内存。
-- **UB 会让 LLVM 优化器基于假前提生成错乱机器码**：例如优化器坚信两个 `&mut i32` 绝不指向同一地址（`noalias` 规则）。函数里先 `*a = 10;` 再 `*b = 20;` 最后返回 `*a`，优化器会直接优化成常数 `return 10;`。一旦用 `unsafe` 捏造了别名可变引用，程序在 `--release` 下会静默算出错误结果，甚至把安全校验分支当成死代码删掉。
+- **UB 会让 LLVM 优化器基于假前提生成错乱机器码**：Rust 向 LLVM 承诺任意两个 `&mut T` 绝不指向同一地址（`noalias` 规则）。对照下面的源码与优化结果：
+
+```rust
+// 源码：优化器依据 &mut 独占前提，认定 *b = 20 不可能改动 *a
+fn write_pair(a: &mut i32, b: &mut i32) -> i32 {
+    *a = 10;
+    *b = 20;
+    *a
+}
+
+// --release 生成的等价机器码：直接跳过第二次内存读取，折叠为常数 10
+fn write_pair_optimized(a: &mut i32, b: &mut i32) -> i32 {
+    *a = 10;
+    *b = 20;
+    10
+}
+```
+
+一旦通过 `unsafe` 捏造出指向同一地址的两枚 `&mut i32` 传入该函数，在 `--release` 下返回值既不是「后写的 `20`」，甚至也不再访问内存；其他基于相同前提的越界校验也可能被优化器视为死代码整段移除。
+
+另一处高频 UB 来源是**未初始化内存**。回扣[可变与重新赋值](/guide/memory/reassignment/)与[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)：若对未初始化的 `String` 槽位直接赋值，编译器会尝试先释放槽内垃圾字节；若用全零字节强行伪造 `&T` 或 `Box<T>`，则会击穿非空位模式不变量。底层需要预留暂未赋值的内存槽位时，必须使用 `std::mem::MaybeUninit<T>`——它在编译期关闭自动 `Drop` 与位模式假设，直到通过 `.write(...)` 填妥合法值后，才在 `unsafe` 中调用 `assume_init()` 正式接管所有权：
+
+<small class="code-source">源文件：<code>examples/architecture/unsafe-and-boundaries/src/bin/safe-abstractions-and-ub.rs</code>（节选）</small>
+
+<Code code={safeAbstractionSource} lang="rust" anchor="maybe_uninit_slot" />
 
 编写 `unsafe` 必须严守四条红线：
 
@@ -84,6 +108,7 @@ cargo +nightly miri test
 [my_split_at_mut] scores = [15, 20, 30, 40, 50, 160]
 [FixedPair] initial last = 42
 [FixedPair] after push last = 99
+[MaybeUninit] value = "initialized-in-place"
 ```
 
 完整可运行源码如下：

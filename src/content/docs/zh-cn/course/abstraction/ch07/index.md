@@ -20,6 +20,10 @@ id: generics-and-traits
 - **孤儿规则与全局一致性**：推导跨包一致性为何以 `crate` 为边界，拆解外部容器包裹限制（`E0117`）与一揽子重叠冲突（`E0119`），掌握本地元组结构体包装（Newtype）与扩展 Trait 模式。
 - **内核机制、语言项与库策略**：从机制与策略分离出发，看清编译器如何借助 `#[lang]` 字符串钩子与生态约定 Trait 将语言内核压缩到极小，支撑 `#![no_std]` 与三层标准库拆分。
 
+> **首读分流路标（减轻单章阅读负荷）**：本章中间三节集中剖析标准库转换与借用视图约定，对写库与审查代码很有价值，但第一次顺读时不必一次嚼透。推荐按以下两条路径阅读：
+> - **首次顺读主干线**：顺序读完前四节（泛型单态化 → Trait 约束 → 关联类型 → 标准库 Trait 全景），再抓准[`From` / `Into` Trait](/guide/abstraction/conversions-and-from/)中「`?` 靠 `From` 自动归并错误」与[`TryFrom`、`ToOwned` 与 `Default` Trait](/guide/abstraction/ecosystem-traits/)末尾的「`as_` / `to_` / `into_` 成本前缀」，即可直接跳往[孤儿规则与全局一致性](/guide/abstraction/orphan-rule-and-coherence/)与章末视野，顺畅推进到动态分发与闭包迭代器。
+> - **写业务 API 与 Code Review 时回查**：当你在工程中需要兼容多载体入参、消除防御性 `.clone()` 或守住领域类型构造边界时，再回来逐节精读 `From` / `Into`、`AsRef` / `Borrow` 与 `TryFrom` / `ToOwned` / `Default`。
+
 读完本章，你应当能独立回答以下问题：
 
 1. 运行时栈上只存不含对象头的裸字节，`fn swap<T>(a: T, b: T)` 靠什么机制同时支持 1 字节的 `u8` 和 24 字节的 `String`？

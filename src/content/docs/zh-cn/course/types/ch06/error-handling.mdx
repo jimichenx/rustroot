@@ -49,6 +49,52 @@ None
 2. **确认前置条件或内部不变量已成立时使用 `.expect("原因")`**：如上例第 8 行 `"42".parse().expect("a literal we wrote ourselves")`，字面量 `"42"` 在源码中已知合法，仅因 `parse` 签名面向任意字符串统一返回 `Result` 才需拆包；此时用 `.expect(...)` 写明不变量成立的依据，万一日后改动破坏了假设也能在崩溃日志中直接定位；
 3. **测试与原型脚本可按需简化**：在 `#[test]` 单元测试中，希望失败时立即中止当前测试报错，可直接使用 `.unwrap()`；若将测试函数签名写为返回 `Result<(), E>`（将在[测试体系](/guide/architecture/testing-system/)中展开），也可在测试体内直接使用 `?`。
 
+## 实战审查：改造吞掉错误与遇空行即崩溃的配置读取
+
+下面这段函数能通过编译，但在遇到真实配置文件时极易崩溃或返回误导结果。先找出 **3 处隐患**，再展开重构方案：
+
+```rust
+fn parse_port_line(lines: &[&str]) -> i32 {
+    for line in lines {
+        let (k, v) = line.split_once('=').unwrap();
+        if k.trim() == "port" {
+            return v.trim().parse::<i32>().unwrap();
+        }
+    }
+    -1
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **用魔法负数 `-1` 充当错误码**：返回类型 `i32` 掩盖了失败可能性，还允许负端口值混入后续逻辑。
+2. **遇空行或注释行直接 `panic!`**：`split_once('=').unwrap()` 在遇到 `# comment` 或空行时立即终止进程，应改为 `let ... else { continue; }`。
+3. **外部配置解析直接 `.unwrap()`**：把本应交由调用方处理的非法输入升级成了线程崩溃，应返回闭合错误枚举与 `Result<u16, PortError>`。
+
+```rust
+use std::num::ParseIntError;
+
+pub enum PortError {
+    Missing,
+    Invalid(ParseIntError),
+}
+
+pub fn parse_port_line(lines: &[&str]) -> Result<u16, PortError> {
+    for line in lines {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        if k.trim() == "port" {
+            return v.trim().parse::<u16>().map_err(PortError::Invalid);
+        }
+    }
+    Err(PortError::Missing)
+}
+```
+
+</details>
+
 ## 本篇收束
 
 走完本章，**[本篇](/guide/types/)**的四块拼图已完整合拢：

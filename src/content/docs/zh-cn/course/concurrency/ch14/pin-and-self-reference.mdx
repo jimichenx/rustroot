@@ -79,6 +79,38 @@ import pinAndSelfReferenceSource from '../../../../../../../examples/concurrency
 
 <Code code={pinAndSelfReferenceSource} lang="rust" collapse={14} />
 
+## 实战审查：修复阻塞工作线程且无法 `tokio::spawn` 的异步任务
+
+下面这段异步同步函数同时踩中了 **3 处高频缺陷**，先逐一找出，再展开重构方案：
+
+```rust
+async fn sync_user(cache: Arc<std::sync::Mutex<HashMap<u64, String>>>, id: u64) {
+    let mut guard = cache.lock().unwrap();
+    let name = fetch_name(id).await;
+    let role = fetch_role(id).await;
+    std::thread::sleep(Duration::from_millis(50));
+    guard.insert(id, format!("{name}:{role}"));
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **持 `std::sync::MutexGuard` 跨过 `.await`**：`MutexGuard` 未实现 `Send`，会被编译器塞进跨挂起点的状态机变体里，导致整个 `Future` 变成 `!Send` 无法传给 `tokio::spawn`，同时阻塞其他任务拿锁。
+2. **误调阻塞线程的 `std::thread::sleep`**：挂死当前异步工作线程，应换为 `tokio::time::sleep(...).await`。
+3. **两个独立远程查询串行等待**：改用 `tokio::join!` 并发拉取，全部返回后再在同步短块内加锁写回 `cache`。
+
+```rust
+async fn sync_user(cache: Arc<std::sync::Mutex<HashMap<u64, String>>>, id: u64) {
+    let (name, role) = tokio::join!(fetch_name(id), fetch_role(id));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut guard = cache.lock().unwrap();
+    guard.insert(id, format!("{name}:{role}"));
+}
+```
+
+</details>
+
 到这里，[共享、并发与异步](/guide/concurrency/)这条完整主线已经收束：单线程用 `Rc` / `Weak` 与 `Cell` / `RefCell` 处理共享和局部修改，图结构可改用 Arena 换回编译期检查；跨线程用 `Arc`、通道 `mpsc` 与 `Mutex` / `RwLock` 协调并发，依靠 `Send` / `Sync` 在编译期守住数据竞争红线；高并发 I/O 则把等待中的任务编译为无栈状态机，经 `Future::poll`、`Waker` 与 `Pin<P>` 协同推进。
 
 接下来进入下一篇[工程架构与系统边界](/guide/architecture/)，把这些语言机制放到真实项目的模块边界、类型驱动设计、宏、错误处理与 `unsafe` 抽象里落地。

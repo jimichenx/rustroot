@@ -1,0 +1,100 @@
+---
+title: "三层自动化测试验收：白盒单元测试、黑盒集成测试与文档测试"
+description: 顺着 audit-core 与 audit-cli 的模块边界组织单元测试、外部集成测试与文档测试，一条 cargo test 完成全工程回归验收，并用折叠审查题检验扩展边界。
+share: "一条 cargo test 同时验证私有白盒单测、公开门面黑盒集成测试与永不过期的文档测试。"
+sidebar:
+  label: 三层测试与工程验收
+  order: 4
+---
+
+import { Code } from '@astrojs/starlight/components';
+import configSource from '../../../../../../examples/capstone/audit-core/src/config.rs?raw';
+import integrationSource from '../../../../../../examples/capstone/audit-core/tests/pipeline_flow.rs?raw';
+import cliSource from '../../../../../../examples/capstone/audit-cli/src/main.rs?raw';
+
+前几步已经搭起了完整的双包工程。现在顺着[测试体系：单元测试、集成测试与文档测试](/guide/architecture/testing-system/)确立的三道边界，给 `audit-core` 与 `audit-cli` 配齐回归防线。
+
+## 白盒单元测试：贴近私有实现
+
+在 `audit-core/src/config.rs` 底部，`#[cfg(test)] mod tests` 作为 `config` 模块的子模块存在，无需放宽可见性就能直接测试私有辅助函数 `has_https_host`，并验证非法 JSON 配置在入口处被拦截：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/config.rs</code>（节选）</small>
+
+<Code code={configSource} lang="rust" anchor="config_unit_tests" />
+
+同样地，在二进制包 `audit-cli/src/main.rs` 底部也可以用 `Cli::try_parse_from` 验证命令行参数解析，而不必每次启动真实子进程：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-cli/src/main.rs</code>（节选）</small>
+
+<Code code={cliSource} lang="rust" anchor="cli_unit_tests" />
+
+## 黑盒集成测试：守住公开门面
+
+单元测试看得见私有字段，替你检验不了「第三方调用方只靠 `src/lib.rs` 重导出的公开 API，能否顺畅走完流水线」。因此 `audit-core/tests/pipeline_flow.rs` 被放在 `src/` 平级的 `tests/` 目录里，Cargo 会把它当作独立的外部 `crate` 编译：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/tests/pipeline_flow.rs</code></small>
+
+<Code code={integrationSource} lang="rust" />
+
+这里完全看不到 `RawWebhook` 或 `has_https_host`，只能经由公开门面验证干净事件的 `was_zero_copy == true`、敏感事件被脱敏为 `[REDACTED]`，以及缺签名事件在 `verify` 阶段提前返回 `DomainError::SignatureRejected`。
+
+## 文档测试：防止示例腐烂
+
+回顾前面在 `audit-core/src/event.rs` 里 `sanitize_payload` 上方写下的 `///` 代码块。它不是普通注释——只要执行 `cargo test`，工具链就会把它抽出来当作外部调用程序编译并跑完两条 `assert!`。将来无论谁改了 `sanitize_payload` 的参数或返回枚举，只要文档没跟着改，测试就会立刻亮红灯。
+
+## 一条命令完成三层验收
+
+在 `site/examples/` 下运行 `cargo test -p audit-core -p audit-cli`，真实输出如下：
+
+```text
+     Running unittests src/main.rs (target/debug/deps/audit_cli-...)
+running 1 test
+test tests::parses_cli_flags ... ok
+
+     Running unittests src/lib.rs (target/debug/deps/audit_core-...)
+running 3 tests
+test config::tests::checks_https_host_format ... ok
+test config::tests::rejects_zero_or_oversized_concurrency ... ok
+test config::tests::rejects_insecure_endpoint_in_json ... ok
+
+     Running tests/pipeline_flow.rs (target/debug/deps/pipeline_flow-...)
+running 3 tests
+test missing_signature_is_rejected_before_sanitize ... ok
+test sensitive_webhook_is_redacted_and_allocated ... ok
+test clean_webhook_stays_zero_copy_through_pipeline ... ok
+
+   Doc-tests audit_core
+running 1 test
+test capstone/audit-core/src/event.rs - event::sanitize_payload (line 14) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+一次命令依次跑通 4 个单元测试（`audit-cli` 1 个、`audit-core` 3 个）、3 个集成测试与 1 个文档测试。
+
+## 扩展审查：给派发器补加失败重试队列
+
+假设下一步要把超时失败的事件放进异步重试队列。下面这段伪扩展改动里埋了 **3 处典型工程隐患**，先自己排查，再展开答案对照：
+
+```rust
+pub struct EndpointUrl(pub String); // 改动 1
+
+async fn enqueue_retry(env: Envelope<'_, Sanitized>, queue: Arc<std::sync::Mutex<Vec<String>>>) {
+    tokio::spawn(async move {       // 改动 2
+        let mut q = queue.lock().unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await; // 改动 3
+        q.push(env.into_record().payload);
+    });
+}
+```
+
+<details>
+<summary>点击核对 3 处隐患与修复方向</summary>
+
+1. **改动 1（暴露 `pub String` 破坏不变量）**：外部代码可以直接写出 `EndpointUrl("http://bad".into())`，令 `TryFrom` 和 `#[serde(try_from)]` 建立的 HTTPS 约束形同虚设；应维持私有字段，只提供只读访问（`AsRef<str>`）。
+2. **改动 2（把借用状态直接塞进 `tokio::spawn`）**：`Envelope<'_, Sanitized>` 携带着借自入口缓冲区的非 `'static` 引用，无法跨入 `tokio::spawn`；必须在进入通道或派生任务前先调用 `into_record()` 升级为拥有所有权的 `AuditRecord`。
+3. **改动 3（持 `std::sync::MutexGuard` 跨 `.await`）**：同步互斥锁守卫在任务挂起期间不会释放，极易阻塞工作线程甚至死锁；且 `MutexGuard` 不是 `Send`，在多线程运行时里会直接编译报错。应当先在同步作用域内完成出队或入队并 `drop(q)`，再执行 `.await` 等待退避时间（或改用无锁 `mpsc` 重试通道）。
+
+</details>
+
+到这里，从底层内存约束到多包工程落地已经完整走通。最后进入[结语：从物理内存到类型系统](/guide/epilogue/)，回望本指南的全部主线并重看困难三角。

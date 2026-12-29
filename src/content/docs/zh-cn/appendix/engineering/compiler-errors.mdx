@@ -1,7 +1,7 @@
 ---
 title: 高频编译错误码诊断速查
 description: 拆解 rustc 三段式报错现场的阅读方法，按所有权、借用、生命周期与 Trait 约束四条主轴汇总十类最高频编译错误码的成因、正确改法与常见误修陷阱。
-draft: false
+share: "按初始条件、状态变更与冲突点三步读报错，区分调用手法失误与函数签名越权。"
 sidebar:
   label: 高频编译错误码速查
   order: 2
@@ -17,9 +17,7 @@ import e0277SendAcrossThreads from '../../../../../../examples/appendix/engineer
 
 本节先拆解 `rustc` 诊断输出的标准阅读顺序，随后按本指南的四大核心主轴，汇总日常开发覆盖率超过 90% 的十类高频编译错误码及其排障判据。
 
----
-
-## 一、 先看懂现场：`rustc` 报错的三段式因果结构
+## 先看懂现场：`rustc` 报错的三段式因果结构
 
 与其他语言常常只报出「第 N 行类型错误」不同，`rustc` 的报错信息是一份结构完整的**状态变迁记录**。以一段最典型的 `error[E0382]` 输出为例：
 
@@ -47,9 +45,7 @@ error[E0382]: borrow of moved value: `tag`
 `rustc` 常在报错末尾附带一行 `help: consider cloning the value...` 或 `help: consider adding a 'static lifetime...`。请记住：**编译器的 `help` 只是站在「尽量少改周边函数签名、让当前这一行先编过」的局部视角给出的候选动作**。如果被调函数本来只需要只读借用 `&str`，盲目听从提示在调用处加 `.clone()` 就会引入无谓的堆内存分配；在采纳任何 `help` 之前，先对照下表确认到底是调用方式错了，还是函数签名本身定错了。
 </Aside>
 
----
-
-## 二、 高频编译错误码全景速查表
+## 高频编译错误码全景速查表
 
 | 错误码 | 典型报错摘要 | 触发的底层约束 | 关联主线章节 |
 | --- | --- | --- | --- |
@@ -64,11 +60,9 @@ error[E0382]: borrow of moved value: `tag`
 | **`E0038`** | `the trait ... is not dyn compatible`（旧版称 `cannot be made into an object`） | Trait 含有泛型方法、无 `&self` 关联函数或返回 `Self`，编译器无法生成固定布局的虚表 `vtable` | [dyn Trait 与虚表](/guide/abstraction/dyn-trait-and-vtable/) |
 | **`E0117`** | `only traits defined in the current crate can be implemented for external types` | 违反孤儿规则：禁止在当前 `crate` 为外部类型实现外部 Trait，防止多包链接与容器不变量冲突 | [孤儿规则与全局一致性](/guide/abstraction/orphan-rule-and-coherence/)、[Newtype 模式](/guide/architecture/newtype-and-parse/) |
 
----
+## 四大重灾区排障判据：正确解法 vs 常见误修
 
-## 三、 四大重灾区排障判据：正确解法 vs 常见误修
-
-### 1. 所有权与移动组：`E0382` 与头号拦路虎 `E0507`
+### 所有权与移动组：`E0382` 与头号拦路虎 `E0507`
 
 #### `E0382`（移动后使用）
 遇到 `E0382` 时，不要条件反射加 `.clone()`，先问一个问题：**消费掉这个变量的那一步，真的需要夺走堆数据的所有权吗？**
@@ -92,14 +86,9 @@ fn domain_of(account: &Account) -> Option<&str> {
 - **正确解法**：把「对外层容器的引用」转换为「装在容器内部的引用」——写 **`match &account.email`**，或者对 `Option<String>` 直接调用零成本转换方法 **`.as_ref()`**（得到 `Option<&String>`）与 **`.as_deref()`**（一步到位得到 `Option<&str>`）：
 
 <small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/e0507-move-behind-ref.rs</code></small>
-<Code
-  code={e0507MoveBehindRef.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
-  lang="rust"
-/>
+<Code code={e0507MoveBehindRef} lang="rust" anchor="full" />
 
----
-
-### 2. 借用与可变性排他组：`E0502` / `E0499`
+### 借用与可变性排他组：`E0502` / `E0499`
 
 当你已经持有一个集合或结构体的共享借用（如 `let first = &scores[0];`），在最后一次读取 `first` **之前**又尝试调用 `scores.push(40)`（需要 `&mut scores`），编译器就会报 `E0502`。正如我们在[向量 `Vec<T>`](/guide/types/vectors/)中推导过的，`push` 一旦触发堆缓冲区扩容搬迁，原地址失效，后面再读 `first` 就会读到已释放的内存。
 
@@ -109,14 +98,9 @@ fn domain_of(account: &Account) -> Option<&str> {
 3. **同一切片的不重叠可变切分**：需要同时修改同一数组的前半段和后半段时，调用标准库安全抽象 `.split_at_mut(mid)`，而不是两次写 `&mut slice[..]`。
 
 <small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/e0382-and-e0502.rs</code></small>
-<Code
-  code={e0382AndE0502.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
-  lang="rust"
-/>
+<Code code={e0382AndE0502} lang="rust" anchor="full" />
 
----
-
-### 3. 生命周期与悬垂防御组：`E0597` 与 `E0515`
+### 生命周期与悬垂防御组：`E0597` 与 `E0515`
 
 #### 绝对不要用 `'static` 掩盖 `E0597` / `E0515`
 当你在内部代码块创建了一个临时 `String`，试图把它的引用赋给外层变量（报 `E0597: does not live long enough`），或者试图在函数里拼接出新字符串后返回 `&str`（报 `E0515: cannot return value referencing local variable`）时，**最常见的误修就是听信局部报错提示，把返回类型改成 `&'static str`**。
@@ -127,14 +111,9 @@ fn domain_of(account: &Account) -> Option<&str> {
 - **解决 `E0597`（局部所有者退场过早）**：把数据所有者的 `let` 声明提到外层作用域，确保所有者的声明排在引用之前（局部变量按声明逆序释放，先声明的活得更长）：
 
 <small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/e0597-borrowed-lifetime.rs</code></small>
-<Code
-  code={e0597BorrowedLifetime.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
-  lang="rust"
-/>
+<Code code={e0597BorrowedLifetime} lang="rust" anchor="full" />
 
----
-
-### 4. 类型、Trait 与并发安全组：`E0308` 与 `E0277`
+### 类型、Trait 与并发安全组：`E0308` 与 `E0277`
 
 #### `E0308`（多写一个分号引发的 `expected T, found ()`）
 如果编译器报出 `expected i32, found ()`，第一时间检查函数体或 `if / else` 分支的**最后一行末尾是不是多加了一个分号 `;`**。在 Rust 中，表达式末尾一旦加上分号就变成了不产出有效值的语句，整个代码块求值为零字节的单元类型 `()`（详见[函数、语句与表达式](/guide/appendix/basics/functions/)）。
@@ -154,14 +133,9 @@ error[E0277]: `Rc<String>` cannot be sent between threads safely
 2. **`async fn` 中跨 `.await` 持有了同步锁守卫 `MutexGuard`**：在多线程异步调度器中，任务在 `.await` 挂起恢复后可能被调度到另一个工作线程继续执行，因此跨 `.await` 存活的所有局部变量都必须满足 `Send`；而标准库的 `std::sync::MutexGuard` 未实现 `Send`。**正确改法通常不是盲目替换成开销更高的异步锁**，而是用一对花括号 `{ let mut guard = state.lock().unwrap(); ... }` 把锁的读取与修改限制在同步块内，保证在到达 `.await` 之前提前释放 `MutexGuard`（详见[async/await 实战与并发陷阱](/guide/concurrency/async-await-in-practice/)）。
 
 <small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/e0277-send-across-threads.rs</code></small>
-<Code
-  code={e0277SendAcrossThreads.split('// ANCHOR: full\n')[1].split('\n// ANCHOR_END: full')[0]}
-  lang="rust"
-/>
+<Code code={e0277SendAcrossThreads} lang="rust" anchor="full" />
 
----
-
-## 小结：收到编译报错时的三问清单
+## 收到编译报错时的三问清单
 
 无论是在自己编写代码，还是审查并修复 AI 生成的 Rust 代码时，遇到编译错误都可以按这三步收束判断：
 

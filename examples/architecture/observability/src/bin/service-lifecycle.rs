@@ -63,6 +63,51 @@ async fn run_worker(
 }
 // ANCHOR_END: select_and_shutdown
 
+// ANCHOR: cancel_safety_contrast
+async fn recv_and_flush(rx: &mut mpsc::Receiver<u64>) -> Option<u64> {
+    let item = rx.recv().await?;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    Some(item)
+}
+
+async fn run_bad_select(mut rx: mpsc::Receiver<u64>) -> Vec<u64> {
+    let mut committed = Vec::new();
+    let mut beat_once = true;
+    loop {
+        tokio::select! {
+            res = recv_and_flush(&mut rx) => match res {
+                Some(id) => committed.push(id),
+                None => break,
+            },
+            _ = tokio::time::sleep(Duration::from_millis(15)), if beat_once => {
+                beat_once = false;
+            }
+        }
+    }
+    committed
+}
+
+async fn run_good_select(mut rx: mpsc::Receiver<u64>) -> Vec<u64> {
+    let mut committed = Vec::new();
+    let mut beat_once = true;
+    loop {
+        tokio::select! {
+            maybe = rx.recv() => match maybe {
+                Some(id) => {
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    committed.push(id);
+                }
+                None => break,
+            },
+            _ = tokio::time::sleep(Duration::from_millis(15)), if beat_once => {
+                beat_once = false;
+            }
+        }
+    }
+    committed
+}
+// ANCHOR_END: cancel_safety_contrast
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let state = Arc::new(AppState {
@@ -82,4 +127,18 @@ async fn main() {
 
     shutdown_tx.send(true).unwrap();
     worker.await.unwrap();
+
+    let (bad_tx, bad_rx) = mpsc::channel(4);
+    bad_tx.send(10).await.unwrap();
+    bad_tx.send(20).await.unwrap();
+    drop(bad_tx);
+    let bad = run_bad_select(bad_rx).await;
+
+    let (good_tx, good_rx) = mpsc::channel(4);
+    good_tx.send(10).await.unwrap();
+    good_tx.send(20).await.unwrap();
+    drop(good_tx);
+    let good = run_good_select(good_rx).await;
+
+    println!("[cancel-safety] bad_committed={bad:?}, good_committed={good:?}");
 }

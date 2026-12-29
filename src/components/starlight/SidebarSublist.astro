@@ -84,6 +84,7 @@ const containsCurrent = (entries: SidebarEntry[]): boolean =>
 						<details
 							open={containsCurrent(entry.entries) || !entry.collapsed}
 							data-chapter-group={chapterPage ? true : undefined}
+							data-part-group={chapterPage?.attrs?.['data-part-group'] ? true : undefined}
 						>
 							<summary>
 								<span class="group-label">
@@ -155,7 +156,8 @@ const containsCurrent = (entries: SidebarEntry[]): boolean =>
 		}
 
 		/* 篇扉页：作为侧栏的一级分篇眉标，顶部分割线拉开篇章区块，清晰统领下属各章。 */
-		.top-level > li:has(> a[data-part-page]) {
+		.top-level > li:has(> a[data-part-page]),
+		.top-level > li:has(> details[data-part-group]) {
 			margin-top: 1.4rem;
 			padding-top: 0.9rem;
 			border-top: 1px solid var(--sl-color-hairline-light);

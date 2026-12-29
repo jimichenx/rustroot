@@ -1,0 +1,69 @@
+---
+title: "路径类型（Path / PathBuf）与缓冲文件 I/O"
+description: "理清 Path 与 PathBuf 的借用拥有对偶关系及操作系统路径为何不强制 UTF-8，掌握 fs 便捷读写与 BufReader / BufWriter 合并系统调用的缓冲机制。"
+share: "`Path` 与 `PathBuf` 对标 `&str` 与 `String`；高频小块读写套上 `BufReader` 与 `BufWriter`。"
+sidebar:
+  label: "路径与缓冲文件 I/O"
+  order: 8
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import pathsAndBufIo from '../../../../../../examples/appendix/basic-syntax/src/bin/paths-and-buf-io.rs?raw';
+
+:::note[阅读指引]
+- **定位**：基础速查。遇到文件路径拼接、日志或配置读写时随时查阅，不必按顺序读完。
+- **关联主线**：[字符串：`str`、`&str` 与 `String`](/guide/types/strings/)、[`AsRef`、`AsMut` 与 `Borrow` Trait](/guide/abstraction/asref-and-borrow/)、[错误即数据：`Result<T, E>` 与 `?`](/guide/types/result-and-try/)
+- **核心解决**：为什么打开文件传的不是 `&str` 而是 `Path`？为什么高频逐行读写要给 `File` 外面套一层 `BufReader` 或 `BufWriter`？
+:::
+
+写后端工具或命令行程序时，最先碰到的标准库 API 往往是文件系统操作。Rust 没有把路径和文件流藏进普通字符串与隐式缓冲里，而是拆出了 `Path` / `PathBuf` 与 `BufReader` / `BufWriter` 两对零件。
+
+## `Path` 与 `PathBuf`：为什么文件路径不强制 UTF-8
+
+在主线[字符串：`str`、`&str` 与 `String`](/guide/types/strings/)中我们看到，Rust 的 `String` 与 `&str` 严格约束底层字节必须是合法 UTF-8。但操作系统层面的文件路径并没有这项保证：Unix 文件名允许包含除 `\0` 与 `/` 外的任意字节序列，Windows 文件名则采用可能包含未配对代理项的 16 位宽字符。
+
+如果标准库强行用 `String` 表达路径，程序一旦遇到一个非 UTF-8 的历史文件名，连打开或删除都会在解码阶段失败。为此，标准库建立了三层平行的借用与拥有对偶关系：
+
+| 借用视图（不定长切片） | 堆上拥有者 | 编码约束 | 适用场景 |
+| --- | --- | --- | --- |
+| **`&str`** | **`String`** | 严格合法 UTF-8 | 业务文本、配置内容、JSON 与日志消息 |
+| **`&OsStr`** | **`OsString`** | 跟随操作系统原生编码 | 环境变量、命令行原始参数 |
+| **`&Path`** | **`PathBuf`** | 基于 `OsStr` / `OsString`，附加路径语义 | 文件路径拼接、拆父目录与提取扩展名 |
+
+日常操作路径时，用 `.join(...)` 跨平台拼接分隔符，用 `.parent()` / `.extension()` 拆解组件；需要转回普通字符串时调用 `.to_str()`（返回 `Option<&str>`，遇非法 UTF-8 时安全返回 `None`），仅用于终端打印或记录日志时直接调用 `.display()`：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/paths-and-buf-io.rs</code>（节选）</small>
+<Code code={pathsAndBufIo} lang="rust" anchor="path_pair" />
+
+标准库中的文件函数（如 `File::open`、`fs::read_to_string`）统一将路径参数签为 `P: AsRef<Path>`。因此调用点既能直接传字面量 `"config.toml"`（`&str`），也能传 `&String`、`&Path` 或 `&PathBuf`，不必手动转换（底层机制见[`AsRef`、`AsMut` 与 `Borrow` Trait](/guide/abstraction/asref-and-borrow/)）。
+
+## 整块便捷读写与缓冲流式 I/O（`BufReader` / `BufWriter`）
+
+读写文件时先按数据体量分两档选用：
+
+- **小文件整块读写**：配置文件、小段状态快照直接调用 `std::fs::read_to_string(path)`、`fs::read(path)` 或 `fs::write(path, bytes)`。它们在内部自动打开文件、完成全部读写，并在函数返回、句柄离开作用域时由 `Drop` 自动关闭文件描述符。
+- **大文件或高频小块流式读写**：改用 `std::fs::File` 配合 `std::io::BufReader` 与 `BufWriter`。
+
+裸 `std::fs::File` 只是操作系统文件句柄的薄封装，没有内置用户态缓冲区。每次直接对 `File` 调用 `Read::read` 或 `Write::write`，都会触发一次用户态到内核态的系统调用；如果循环按行或逐几十字节写入日志，系统调用开销会急剧放大。
+
+`BufReader::new(file)` 与 `BufWriter::new(file)` 在用户态维护了一块默认 8 KB 的内存缓冲，把零碎读写合并为成批的系统调用，并解锁 `BufRead::lines()` 等按行流式迭代接口：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/paths-and-buf-io.rs</code>（节选）</small>
+<Code code={pathsAndBufIo} lang="rust" anchor="buffered_io" />
+
+<Aside type="caution" title="关键写入结束前显式调用 writer.flush()?">
+`BufWriter` 离开作用域触发 `Drop` 时会自动把残留缓冲写入磁盘，但 `Drop::drop(&mut self)` 没有返回值，磁盘写满或断链导致的刷盘失败会被静默忽略。写入关键数据后，务必在作用域结束前显式调用 `writer.flush()?;`，让错误经由 `Result` 正常向上传播。
+</Aside>
+
+完整可运行源码如下：
+
+<small class="code-source">源文件：<code>examples/appendix/basic-syntax/src/bin/paths-and-buf-io.rs</code></small>
+<Code code={pathsAndBufIo} lang="rust" collapse={10} />
+
+运行输出：
+
+<small class="code-source">运行输出</small>
+```text
+parent=Some("var/log"), ext=Some("log"), utf8=Some("var/log/app.log"), display=var/log/app.log
+buffered lines read = 2
+```

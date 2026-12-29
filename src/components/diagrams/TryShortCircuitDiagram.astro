@@ -1,0 +1,100 @@
+---
+/**
+ * 6.4「? 短路传播双轨流向图」。
+ * 上轨实线为 Ok 解包继续推进，下轨虚线为 Err 提前 return 返回。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+const copy = {
+	zh: {
+		caption:
+			'执行 parse_pair(a, b) 时，两条轨道在每个 ? 处分叉：Ok(v) 沿上轨解包继续向下；任意一步出现 Err(e) 则沿下轨立刻执行 return Err(From::from(e))，跳过后续解析。',
+		title: '? 运算符在 Result 上的双轨短路传播流向',
+		desc: '上轨为正常推进通道：a.parse::<u16>()? 解包得到 Ok(x) 后进入 b.parse::<u16>()?，再次解包得到 Ok(y) 后返回 Ok((x, y))。两处 ? 各自向下方发出虚线箭头，一旦遇到 Err(e) 便直接落入底部的提前返回槽 return Err(From::from(e)) 并退出函数。',
+		okTrack: '正常路径：Ok 解包继续',
+		errTrack: '短路路径：Err 提前返回',
+		step1: 'a.parse::<u16>()?',
+		step1Sub: '第 1 处 ?',
+		step2: 'b.parse::<u16>()?',
+		step2Sub: '第 2 处 ?',
+		okFinal: 'Ok((x, y))',
+		okFinalSub: '正常返回',
+		okX: 'Ok(x)',
+		okY: 'Ok(y)',
+		errLbl: 'Err(e)',
+		earlyTitle: 'return Err(From::from(e))',
+		earlySub: '立即退出当前函数，跳过后续步骤',
+	},
+	en: {
+		caption:
+			'Inside parse_pair(a, b), control splits at each ?: Ok(v) unwraps along the top rail and keeps going, while any Err(e) drops immediately to the bottom rail and returns Err(From::from(e)), skipping everything after it.',
+		title: 'Dual-track short-circuit flow of the ? operator on Result',
+		desc: 'Top rail: a.parse::<u16>()? unwraps Ok(x) into b.parse::<u16>()?, which unwraps Ok(y) and returns Ok((x, y)). Dashed arrows drop from both ? sites to the bottom slot return Err(From::from(e)), exiting the function immediately on error.',
+		okTrack: 'happy path: unwrap Ok and continue',
+		errTrack: 'short-circuit path: return Err early',
+		step1: 'a.parse::<u16>()?',
+		step1Sub: 'first ?',
+		step2: 'b.parse::<u16>()?',
+		step2Sub: 'second ?',
+		okFinal: 'Ok((x, y))',
+		okFinalSub: 'normal return',
+		okX: 'Ok(x)',
+		okY: 'Ok(y)',
+		errLbl: 'Err(e)',
+		earlyTitle: 'return Err(From::from(e))',
+		earlySub: 'exits the function immediately, skipping later steps',
+	},
+} as const;
+
+const locale = SITE_LOCALE === 'en' ? 'en' : 'zh';
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 316" role="img" aria-labelledby="try-sc-title try-sc-desc">
+		<title id="try-sc-title">{t.title}</title>
+		<desc id="try-sc-desc">{t.desc}</desc>
+
+		<text class="label" x="28" y="34">{t.okTrack}</text>
+
+		<rect class="slot" x="28" y="54" width="176" height="72" rx="8"></rect>
+		<text class="code" x="116" y="84" text-anchor="middle">{t.step1}</text>
+		<text class="edge-sub" x="116" y="108" text-anchor="middle">{t.step1Sub}</text>
+
+		<path class="arrow" d="M 206 90 H 254" marker-end="url(#try-sc-head)"></path>
+		<text class="edge-sub" x="230" y="79" text-anchor="middle">{t.okX}</text>
+
+		<rect class="slot" x="260" y="54" width="176" height="72" rx="8"></rect>
+		<text class="code" x="348" y="84" text-anchor="middle">{t.step2}</text>
+		<text class="edge-sub" x="348" y="108" text-anchor="middle">{t.step2Sub}</text>
+
+		<path class="arrow" d="M 438 90 H 482" marker-end="url(#try-sc-head)"></path>
+		<text class="edge-sub" x="460" y="79" text-anchor="middle">{t.okY}</text>
+
+		<rect class="slot" x="488" y="54" width="124" height="72" rx="8"></rect>
+		<text class="code" x="550" y="84" text-anchor="middle">{t.okFinal}</text>
+		<text class="edge-sub" x="550" y="108" text-anchor="middle">{t.okFinalSub}</text>
+
+		<path class="arrow danger" d="M 116 128 V 196" marker-end="url(#try-sc-muted)"></path>
+		<text class="edge-sub" x="128" y="168">{t.errLbl}</text>
+
+		<path class="arrow danger" d="M 348 128 V 196" marker-end="url(#try-sc-muted)"></path>
+		<text class="edge-sub" x="360" y="168">{t.errLbl}</text>
+
+		<text class="label" x="28" y="188">{t.errTrack}</text>
+
+		<rect class="freed" x="28" y="204" width="584" height="80" rx="8"></rect>
+		<text class="code" x="320" y="238" text-anchor="middle">{t.earlyTitle}</text>
+		<text class="edge-sub" x="320" y="264" text-anchor="middle">{t.earlySub}</text>
+
+		<defs>
+			<marker id="try-sc-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="try-sc-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

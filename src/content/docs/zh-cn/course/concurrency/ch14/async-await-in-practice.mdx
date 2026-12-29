@@ -65,6 +65,7 @@ fn main() {
   [task #1] notified, total count = 1
   [task #2] notified, total count = 2
 [4. spawn_blocking] sha256:9f86d081884c7d659a2feaa0c55ad015
+[5. async in trait] mem-profile-7, dyn-profile-8
 ```
 
 ## 两大高频 Code Review 事故
@@ -108,6 +109,18 @@ error: future cannot be sent between threads safely
 <Code code={asyncInPracticeSource} lang="rust" anchor="mutex_across_await" />
 
 > **什么时候才用 `tokio::sync::Mutex`？** 绝大多数只读/写内存数据的极短临界区（如更新计数器、读写 `HashMap`），只要保证**绝不跨 `.await` 持锁**，标准库的 `std::sync::Mutex` 更快更轻。只有当你确实需要「锁住某个异步资源并在持锁期间执行 `.await` 网络 I/O」（例如独占操作一条 TCP 连接）时，才改用异步感知的 `tokio::sync::Mutex`。
+
+## Trait 中的 `async fn` 与 `dyn` 兼容性边界
+
+在 Rust 1.75 及以上版本中，可以直接在 `trait` 定义里写出 `async fn`，编译器会把它展开为返回匿名状态机的 `-> impl Future<Output = T> + '_`。配合泛型 `<S: ProfileStore>` 做静态分发时，零堆分配且支持内联。
+
+一旦试图把同一个 Trait 写成 `&dyn ProfileStore`，就会立即触发 `error[E0038]`。原因落在[静态分发 vs 动态分发](/guide/abstraction/dispatch-tradeoffs/)确立的虚表限制上：不同实现结构体编译出的 `Future` 状态机字节大小各不相同，擦除具体类型后的调用方无法在栈帧预留固定大小的返回槽位；此外，裸 `async fn` 签名并未自动附带 `+ Send`，跨线程 `tokio::spawn` 仍可能因缺少该约束而被拦截。
+
+工程上按边界二选一：模块内部或单一实现优先使用泛型 `S: ProfileStore`（或 `Arc<S>`）；确需装入 `Vec<Box<dyn ...>>` 等异构集合时，把返回值显式擦除到堆上写成 `Pin<Box<dyn Future<Output = T> + Send + '_>>`（或借助社区 `#[async_trait]` 宏自动生成，需要同时暴露静态与动态版本时可用 `trait-variant` 库）：
+
+<small class="code-source">源文件：<code>examples/concurrency/async-and-pin/src/bin/async-await-in-practice.rs</code>（节选）</small>
+
+<Code code={asyncInPracticeSource} lang="rust" anchor="async_in_trait" />
 
 完整可运行源码如下：
 

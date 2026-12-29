@@ -1,6 +1,7 @@
 ---
 title: 没有 class 的对象感
 description: class 把六件职责打成一个包，Rust 拆开逐件供应。写给有 Java 背景的你。
+share: "`class` 把六项职责捆成一个语法，Rust 将它们拆给 `struct`、模块与 Trait 按需组合。"
 sidebar:
   label: 没有 class 的对象感
   order: 12
@@ -16,7 +17,7 @@ import greetTrait from '../../../../../../examples/appendix/oop-without-classes/
 import anyDowncast from '../../../../../../examples/appendix/oop-without-classes/src/bin/any-downcast.rs?raw';
 
 :::note[关联章节]
-关联章节：5.2 结构体、5.3 方法的三种接收者、7.1 Trait。阅读时机：随时可读；先读过这三节，文中的借用、所有权和 trait 分发会更好懂。是否必读：否。示例都在 `examples/appendix/oop-without-classes`，文中的错误码为实测输出。
+关联章节：[结构体：所有权单元与部分移动](/guide/types/structs/)、[方法接收者三件套与自动解引用](/guide/types/methods/)、[Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)。阅读时机：随时可读；先读过这三节，文中的借用、所有权和 trait 分发会更好懂。是否必读：否。示例都在 `examples/appendix/oop-without-classes`，文中的错误码为实测输出。
 :::
 
 ## 你带着什么问题来

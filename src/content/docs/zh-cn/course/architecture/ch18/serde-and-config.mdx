@@ -22,6 +22,21 @@ import serdeConfigSource from '../../../../../../../examples/architecture/observ
 - **数据结构侧（依赖 `Serializer` / `Deserializer` Trait）**：在业务结构体上写 `#[derive(Serialize, Deserialize)]`，[过程宏](/guide/architecture/procedural-macros/)在编译期遍历字段，生成针对泛型 `S: Serializer` 或 `D: Deserializer` 的静态读写代码，业务模块不感知底层格式。
 - **数据格式侧（只认基础原语）**：`serde_json`、`toml` 等格式库只把字节流解析成字符串、整数、映射表、枚举变体等 29 种抽象数据事件。两边在调用点（如 `serde_json::from_str::<AppConfig>(raw)`）汇合时，编译器经单态化与内联优化直接生成扫描字节并填充栈结构体的机器码。
 
+以 `struct Point { x: i32, y: i32 }` 为例，派生宏在编译期展开出的序列化代码大致如下：
+
+```rust
+impl Serialize for Point {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("Point", 2)?;
+        st.serialize_field("x", &self.x)?;
+        st.serialize_field("y", &self.y)?;
+        st.end()
+    }
+}
+```
+
+字段名 `"x"`、`"y"` 与字段类型全部直接写进泛型调用序列里，运行时既不需要对象头，也不必扫描反射元数据表；当 `S` 被具体替换为 JSON 序列化器并开启优化后，这些调用直接坍缩为紧凑的顺序写字节指令。
+
 ## 守住「解析而非校验」边界：警惕裸 `Deserialize`
 
 先看一个 Code Review 里常漏掉的漏洞。为防止出现非法 `0` 号端口，我们把 `ListenPort(u16)` 放进 `config` 模块、保持内部 `u16` 私有并实现了 `TryFrom<u16>`（见[`TryFrom`、`ToOwned` 与 `Default` Trait](/guide/abstraction/ecosystem-traits/)）。如果此时直接在头顶贴裸 `#[derive(Deserialize)]`：

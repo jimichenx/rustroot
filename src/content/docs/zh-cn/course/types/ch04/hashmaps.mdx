@@ -147,12 +147,58 @@ fn record_login(logins: &mut HashMap<String, u32>, user: String) {
 
 这里 `count` 的类型是槽位内部值的可变引用 **`&mut u32`**，因此递增时须写 `*count += 1`；而 `logins.entry(user)` 为了在槽位为空时直接将键移入表中，按值接收了 `user: String`（避免键已存在时提前克隆，又无需在空置时二次复制）——调用当行 `user` 的所有权已发生移动，若取消末行 `println!` 的注释，编译器会以 `E0382` 拦截。
 
-<Aside type="note" title="标准库其余常用集合与本章容器的关系">
-除 `Vec<T>` 与 `HashMap<K, V>` 外，`std::collections` 中另外三个高频集合同样建立在本章的堆内存与所有权规则之上：
+## 标准库集合全景选型
 
-- **`HashSet<T>`（去重集合）**：只需判断元素是否存在时使用，内部是 `HashMap<T, ()>` 的封装（值位填入占 `0` 字节的单元类型 `()`，见附录「[标量、元组与单元类型](/guide/appendix/basics/scalars-and-tuples/)」）；
-- **`BTreeMap<K, V>` 与 `BTreeSet<T>`（有序映射与集合）**：需要按键的大小顺序遍历或执行范围查询时，换用基于多路 B 树的 `BTreeMap<K, V>`；
-- **`VecDeque<T>`（双端队列）**：`Vec<T>` 在头部增删需整体平移后方元素（`O(N)`），高频在首尾两端增删元素时使用基于环形缓冲区的 `VecDeque<T>`。
-</Aside>
+除 `Vec<T>` 与 `HashMap<K, V>` 外，`std::collections` 还提供了若干建立在同一套堆内存与所有权规则上的常用容器：
+
+| 容器 | 底层内存结构 | 有序性与键/元素要求 | 核心操作复杂度 | 工程选型场景 |
+| --- | --- | --- | --- | --- |
+| **`Vec<T>`** | 连续堆数组 | 保持插入顺序，无额外约束 | 末尾增删均摊 `O(1)`，下标 `O(1)` | 默认首选的序列容器 |
+| **`VecDeque<T>`** | 环形缓冲区 | 保持插入顺序，无额外约束 | 首尾增删均摊 `O(1)` | 队列、双端滑动窗口 |
+| **`HashMap<K, V>`** | 哈希桶数组 | 无序；键须支持相等比较与哈希计算 | 均摊 `O(1)` 查找与插入 | 默认首选的键值映射 |
+| **`BTreeMap<K, V>`** | 多路 B 树 | 按键升序；键须支持全序大小比较 | `O(log N)` | 有序遍历、区间范围查询 |
+| **`HashSet<T>`** | `HashMap<T, ()>` 封装 | 无序；元素须支持相等比较与哈希计算 | 均摊 `O(1)` | 去重与快速成员判定 |
+| **`BTreeSet<T>`** | `BTreeMap<T, ()>` 封装 | 按值升序；元素须支持全序大小比较 | `O(log N)` | 有序集合、范围去重 |
+| **`BinaryHeap<T>`** | 连续堆数组（大顶堆） | 仅维护队头最大；元素须支持全序比较 | 入队出队 `O(log N)`，窥视 `O(1)` | 优先级队列、任务调度 |
+
+`Vec<T>` 与 `HashMap<K, V>` 凭借连续内存的缓存局部性覆盖了日常绝大多数场景；仅在明确需要双端弹出、有序范围查询或优先级取最值时按表切换。标准库虽保留了节点分散分配的双向链表 `LinkedList<T>`，但因指针跳转多、缓存命中率低，工程中极少选用。
+
+## 实战审查：消除标签统计函数的冗余分配与重复查表
+
+假设下面这段代码来自自动生成的工具函数，先试着找出其中 **3 处冗余开销或签名问题**，再展开对照重构版本：
+
+```rust
+fn count_target(tags: &Vec<String>, target: &String) -> usize {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for t in tags {
+        if !counts.contains_key(t) {
+            counts.insert(t.clone(), 0);
+        }
+        *counts.get_mut(t).unwrap() += 1;
+    }
+    counts.get(&target.clone()).copied().unwrap_or(0)
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **签名过度限定**：`&Vec<String>` 与 `&String` 挡住了数组切片和字符串字面量，应放宽为 `&[String]` 与 `&str`。
+2. **循环内重复查表且多次克隆键**：`contains_key`、`insert(t.clone(), 0)` 与 `get_mut` 连查三次；统计只在函数内完成，键可以直接借用切片 `&str` 配合 `.entry(...)` 原地递增。
+3. **查询前无谓克隆**：`counts.get(&target.clone())` 每次调用白白分配一次堆内存，`HashMap::get` 本就能直接接收 `&str`。
+
+```rust
+use std::collections::HashMap;
+
+pub fn count_target(tags: &[String], target: &str) -> usize {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for t in tags {
+        *counts.entry(t.as_str()).or_insert(0) += 1;
+    }
+    counts.get(target).copied().unwrap_or(0)
+}
+```
+
+</details>
 
 走完本章，从基础引用 `&T` / `&mut T`、连续内存三载体 `[T; N]` / `&[T]` / `Vec<T>`、UTF-8 字符串到双参数键值容器 `HashMap<K, V>`，你已经看到同一套「物理表示 + 编译期安全约束」规则如何贯通所有内置与标准库容器。下一章进入[函数与结构体](/guide/types/custom-types/)，看如何定义函数签名并组装自己的复合类型。

@@ -1,6 +1,7 @@
 ---
 title: "编译器钩子 Trait 速查：运算符、Copy 与语言项（Lang Items）"
 description: 汇总标准库中通过 #[lang = "..."] 与编译器语法直接挂钩的语言项 Trait，包括算术与比较运算符、下标访问、Copy/Clone、Drop 及派生宏规则。
+share: "运算符、`Copy` 与 `Drop` 通过语言项钩子对接标准库 Trait，编译器内核不绑死路径。"
 sidebar:
   label: 编译器钩子 Trait 速查
   order: 5
@@ -26,31 +27,27 @@ pub trait Add<Rhs = Self> {
 
 本节以速查表的形式汇总日常开发中最常接触的编译器钩子 Trait。
 
----
+## 语法糖与编译器钩子 Trait 全景对照表
 
-## 一、 语法糖与编译器钩子 Trait 全景对照表
-
-| 源码中的语法或行为 | 编译器映射的标准库 Trait | 核心方法签名或机制 | 所在章节 |
+| 源码中的语法或行为 | 编译器映射的标准库 Trait | 核心方法签名或机制 | 关联章节 |
 | --- | --- | --- | --- |
-| **`b = a`**（按位复制不失效） | `std::marker::Copy` | 无方法（纯编译期标记，要求先实现 `Clone`） | 第 1～3 章、第 7 章 |
-| **`a + b`** / **`a - b`** / **`a * b`** | `std::ops::{Add, Sub, Mul}` | `fn add(self, rhs: Rhs) -> Self::Output` | 第 7 章 |
-| **`a += b`** / **`a -= b`** | `std::ops::{AddAssign, SubAssign}` | `fn add_assign(&mut self, rhs: Rhs)` | 第 7 章 |
-| **`a == b`** / **`a != b`** | `std::cmp::{PartialEq, Eq}` | `fn eq(&self, other: &Rhs) -> bool` | 第 7 章 |
-| **`a < b`** / **`a > b`** | `std::cmp::{PartialOrd, Ord}` | `fn partial_cmp(&self, other: &Rhs) -> Option<Ordering>` | 第 7 章 |
-| **`col[i]`**（下标读取與修改） | `std::ops::{Index, IndexMut}` | `fn index(&self, idx: Idx) -> &Self::Output` | 第 4 章 |
-| **`for x in col`**（循环遍历） | `std::iter::{IntoIterator, Iterator}` | `fn into_iter(self) -> Self::IntoIter` | 第 9 章、[附录 B.3](/guide/appendix/mechanisms/for-loop/) |
-| **`f(arg)`**（函数与闭包调用） | `std::ops::{Fn, FnMut, FnOnce}` | 分别以 `&self`、`&mut self`、`self` 调用 | 第 9 章 |
-| **`*ptr`**（解引用与自动脱壳） | `std::ops::{Deref, DerefMut}` | `fn deref(&self) -> &Self::Target` | 第 10 章 |
-| **离开作用域 `}` 自动清理** | `std::ops::Drop` | `fn drop(&mut self)`（编译器在作用域末尾自动插入） | 第 10 章 |
-| **`expr?`**（错误与空值早退） | `std::ops::{Try, FromResidual}` | 拆分支并在早退时调用 `From::from(e)` | 第 6～7 章 |
+| **`b = a`**（按位复制不失效） | `std::marker::Copy` | 无方法（纯编译期标记，要求先实现 `Clone`） | [复制与移动](/guide/memory/minimal-model/)、[Trait 全景](/guide/abstraction/trait-landscape/) |
+| **`a + b`** / **`a - b`** / **`a * b`** | `std::ops::{Add, Sub, Mul}` | `fn add(self, rhs: Rhs) -> Self::Output` | [Trait 全景](/guide/abstraction/trait-landscape/) |
+| **`a += b`** / **`a -= b`** | `std::ops::{AddAssign, SubAssign}` | `fn add_assign(&mut self, rhs: Rhs)` | [Trait 全景](/guide/abstraction/trait-landscape/) |
+| **`a == b`** / **`a != b`** | `std::cmp::{PartialEq, Eq}` | `fn eq(&self, other: &Rhs) -> bool` | [Trait 全景](/guide/abstraction/trait-landscape/) |
+| **`a < b`** / **`a > b`** | `std::cmp::{PartialOrd, Ord}` | `fn partial_cmp(&self, other: &Rhs) -> Option<Ordering>` | [Trait 全景](/guide/abstraction/trait-landscape/) |
+| **`col[i]`**（下标读取与修改） | `std::ops::{Index, IndexMut}` | `fn index(&self, idx: Idx) -> &Self::Output` | [位置表达式与值表达式](/guide/types/places-and-values/)、[位置表达式进阶](/guide/appendix/mechanisms/place-and-value/) |
+| **`for x in col`**（循环遍历） | `std::iter::{IntoIterator, Iterator}` | `fn into_iter(self) -> Self::IntoIter` | [`for` 循环与迭代器](/guide/abstraction/for-and-iterators/)、[for 的展开](/guide/appendix/mechanisms/for-loop/) |
+| **`f(arg)`**（函数与闭包调用） | `std::ops::{Fn, FnMut, FnOnce}` | 分别以 `&self`、`&mut self`、`self` 调用 | [闭包](/guide/abstraction/closures/) |
+| **`*ptr`**（解引用与自动脱壳） | `std::ops::{Deref, DerefMut}` | `fn deref(&self) -> &Self::Target` | [`Deref` 两层机制](/guide/pointers/deref-mechanism/) |
+| **离开作用域 `}` 自动清理** | `std::ops::Drop` | `fn drop(&mut self)`（编译器在作用域末尾自动插入） | [`Drop` Trait](/guide/pointers/drop-and-raii/) |
+| **`expr?`**（错误与空值早退） | `std::ops::{Try, FromResidual}` | 拆分支并在早退时调用 `From::from(e)` | [`Result<T, E>` 与 `?`](/guide/types/result-and-try/)、[`From` / `Into`](/guide/abstraction/conversions-and-from/) |
 
 <Aside type="note" title="哪些语法是纯编译器内置、不允许通过 Trait 重载的？">
 为了保证代码控制流的可读性，Rust 明确禁止重载短路逻辑运算符 **`&&`（逻辑与）**、**`||`（逻辑或）**，也不允许重载赋值号 **`=`** 本身或 `if` 的布尔判断条件。
 </Aside>
 
----
-
-## 二、 常用可自动派生（`#[derive(...)]`）的钩子 Trait
+## 常用可自动派生（`#[derive(...)]`）的钩子 Trait
 
 对于结构体和枚举，标准库提供了内置的 `#[derive(...)]` 宏，无需手写样板代码即可自动生成以下 Trait 的实现：
 
@@ -63,9 +60,7 @@ pub trait Add<Rhs = Self> {
 3. **`#[derive(PartialOrd, Ord)]`**：
    - 自动按字段声明顺序（或枚举变体声明顺序）生成大小比较，使类型支持 `<`、`<=`、`>`、`>=` 及数组 `.sort()`。
 
----
-
-## 三、 完全限定语法（`<Type as Trait>::method`）与同名方法消歧
+## 完全限定语法（`<Type as Trait>::method`）与同名方法消歧
 
 在本文开头，我们看到编译器把 `a + b` 降级为了 **`<TypeA as Add>::add(a, b)`**；在[`From` / `Into` Trait 与一揽子实现](/guide/abstraction/conversions-and-from/)中，我们也见过 `?` 运算符调用 **`<AppError as From<ParseIntError>>::from(e)`**。
 
@@ -75,9 +70,7 @@ pub trait Add<Rhs = Self> {
 - 直接写 `a.name()` 时，编译器**默认优先调用类型自身的固有方法**（`impl Vec2` 中的 `name`）；
 - 如果你想显式调用某个特定 Trait（如 `Label`）里的同名方法，或者在多个 Trait 方法重名时消除歧义，只需写出 **`<Vec2 as Label>::name(&a)`**，即可向编译器精准指明要调用哪一个 Trait 的实现。
 
----
-
-## 四、 动手核对实验
+## 动手核对实验
 
 下面这段代码展示了在自定义结构体 `Vec2` 上派生 `Clone, Copy, PartialEq, Eq`、手写实现 `Add` 运算符钩子，并用 `<Vec2 as Label>::name(&a)` 消除同名方法歧义：
 

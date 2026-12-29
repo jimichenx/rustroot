@@ -78,6 +78,13 @@ export function chapterLessonLinks(
 	const course = loadCourse(contentDir);
 	const headings = courseHeadings(contentDir);
         for (const part of [...course.parts, ...(course.appendix ? [course.appendix] : [])]) {
+		if (part.unnumbered && part.entry === chapterEntry && part.lessons.length > 0) {
+			return [...part.lessons].sort(compareLessons).flatMap((lesson) => {
+				if ((!showDrafts && lesson.draft) || !isPublished(lesson.slug)) return [];
+				const label = headings.get(lesson.entry)?.(lesson.title) ?? lesson.title;
+				return [{ href: `/${lesson.slug}/`, label }];
+			});
+		}
 		for (const chapter of part.chapters) {
 			if (chapter.entry !== chapterEntry) continue;
 			return [...chapter.lessons].sort(compareLessons).flatMap((lesson) => {

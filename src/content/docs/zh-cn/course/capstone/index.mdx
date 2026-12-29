@@ -1,0 +1,55 @@
+---
+title: "实战篇：端到端 Webhook 审计派发器"
+description: 从零搭建双包 Cargo 工作空间，把类型约束、零复制清洗、状态机流转、异步追踪、平滑停机与三层测试串联成一个可运行、可验证的完整工程。
+unnumbered: true
+share: "双包工作空间隔离纯领域内核与异步外壳，一次串联类型约束、零复制清洗、并发治理与三层测试。"
+sidebar:
+  label: "实战篇：Webhook 审计派发器"
+  order: 1
+---
+
+import CapstoneArchitectureDiagram from '../../../../../components/diagrams/CapstoneArchitectureDiagram.astro';
+
+前面所有内容都落在单文件微实验里：每次只验证一条规则，用完即收。真正从零接手工程时，你需要把零散机制拼进多文件、带外部依赖、能运行也能持续测试的多包项目。
+
+本实战篇不照搬老式字符串检索工具，也不手写裸 TCP 解析器，而是带你完成一个贴近现代后端场景的 **Webhook 审计派发器（`audit-gate`）**：读取 JSON 网关配置与按行分隔的 NDJSON 事件流，完成签名校验、敏感字段脱敏、并发限流、超时取消、异步 `Span` 追踪与平滑停机排空。
+
+## 为什么拆成两个包
+
+动手写第一行代码前，我们先画清依赖方向：
+
+<CapstoneArchitectureDiagram />
+
+- **`audit-core`（纯同步领域库）**：只依赖 `serde`、`serde_json` 与 `thiserror`，**不引入 `tokio`、`clap` 或 `anyhow`**。所有业务不变量（HTTPS 地址、并发上限、签名校验、敏感词脱敏、状态机流转）都在这里以纯函数和类型签名表达，编译快、可单独做单元测试、集成测试与文档测试。
+- **`audit-cli`（异步二进制外壳）**：引入 `clap`、`anyhow`、`tokio` 与 `tracing`，负责解析命令行参数、读取配置文件与事件流、挂载错误上下文、管理共享状态与后台并发任务，并把顶层结果打印给调用方。
+
+这种内核与外壳分层直接复用[编译单元 `crate` 与模块封装边界](/guide/architecture/crates-and-modules/)与[多包工作空间、`Features` 条件编译与依赖治理](/guide/architecture/cargo-and-features/)里的约束：将来哪怕把 CLI 换成 HTTP 服务或消息队列消费者，`audit-core` 一行代码都不用改。
+
+## 本地目录与验收标准
+
+若你在本机从头跟着敲一遍，最终目录结构如下（本指南全部源码位于 `site/examples/capstone/`，可直接复现）：
+
+```text
+capstone/
+├── audit-core/
+│   ├── Cargo.toml
+│   ├── src/
+│   │   ├── lib.rs             # 对外公开门面（pub use）
+│   │   ├── config.rs          # DomainError、受检 Newtype 与 GatewayConfig
+│   │   └── event.rs           # Cow 清洗、Typestate 流水线与 AuditRecord
+│   └── tests/
+│       └── pipeline_flow.rs   # 独立外部黑盒集成测试
+└── audit-cli/
+    ├── Cargo.toml
+    └── src/
+        └── main.rs            # clap、Arc<AppState>、select! 与平滑停机
+```
+
+完成全部四步后，在工作空间根目录执行下面两条命令即可验收整个工程：
+
+```sh
+cargo test -p audit-core -p audit-cli   # 一次跑通单元测试、集成测试与文档测试
+cargo run -p audit-cli                  # 使用内置配置与 4 条样本事件直接运行
+```
+
+如果不想改动手头环境，也可以直接进入 `site/examples/` 运行同一套命令。下面从双包工作空间与受检配置边界出发，逐层拼齐整个项目。

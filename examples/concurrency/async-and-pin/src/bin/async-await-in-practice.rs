@@ -1,4 +1,6 @@
 // Expect: error "future cannot be sent between threads safely" when uncommenting the spawn check below
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,6 +41,36 @@ fn _check_spawn_error(c: Arc<Mutex<u64>>) {
     tokio::spawn(bad_hold_guard_across_await(c)); // error: future cannot be sent between threads safely
 }
 */
+
+// ANCHOR: async_in_trait
+trait ProfileStore {
+    async fn load(&self, id: u64) -> String;
+}
+
+struct MemStore;
+
+impl ProfileStore for MemStore {
+    async fn load(&self, id: u64) -> String {
+        format!("mem-profile-{id}")
+    }
+}
+
+async fn load_static<S: ProfileStore>(store: &S, id: u64) -> String {
+    store.load(id).await
+}
+
+// fn _not_dyn(_s: &dyn ProfileStore) {} // error[E0038]
+
+trait DynProfileStore {
+    fn load(&self, id: u64) -> Pin<Box<dyn Future<Output = String> + Send + '_>>;
+}
+
+impl DynProfileStore for MemStore {
+    fn load(&self, id: u64) -> Pin<Box<dyn Future<Output = String> + Send + '_>> {
+        Box::pin(async move { format!("dyn-profile-{id}") })
+    }
+}
+// ANCHOR_END: async_in_trait
 
 // ANCHOR: tokio_main
 #[tokio::main]
@@ -91,5 +123,10 @@ async fn main() {
     .await
     .unwrap();
     println!("[4. spawn_blocking] {}", heavy_hash);
+
+    let p_static = load_static(&MemStore, 7).await;
+    let dyn_store: Box<dyn DynProfileStore> = Box::new(MemStore);
+    let p_dyn = dyn_store.load(8).await;
+    println!("[5. async in trait] {p_static}, {p_dyn}");
 }
 // ANCHOR_END: tokio_main

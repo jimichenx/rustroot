@@ -60,7 +60,7 @@ let add_base = __Closure_1 { base: &base };
 
 ## 接收者三件套投射：`Fn`、`FnMut` 与 `FnOnce`
 
-既然调用闭包 `f(args)` 本质上是调用匿名结构体上的方法，接收者就只有[方法接收者三件套与自动解引用](/guide/types/methods/)确立的三种形态——`&self`、`&mut self` 与 `self`。标准库的三个闭包 Trait 正是这三种接收者的 1:1 映射：
+既然调用闭包 `f(args)` 实际上是调用匿名结构体上的方法，接收者就只有[方法接收者三件套与自动解引用](/guide/types/methods/)确立的三种形态——`&self`、`&mut self` 与 `self`。标准库的三个闭包 Trait 正是这三种接收者的 1:1 映射：
 
 ```rust
 // 简化后的概念签名（省略不稳定属性）

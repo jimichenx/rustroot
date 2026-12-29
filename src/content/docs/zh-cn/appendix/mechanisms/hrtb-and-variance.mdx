@@ -1,0 +1,79 @@
+---
+title: "高阶生命周期（for<'a>）与完整三档型变"
+description: "从闭包借用函数内部局部缓冲区的生命周期死结逼出高阶 Trait 约束 for<'a>，拆解 serde::de::DeserializeOwned 的真实签名，并补齐协变、不变与函数参数反变的完整三档型变矩阵。"
+share: "`for<'a>` 要求闭包适配调用点任意短区间；函数参数位置呈反向兼容的反变关系。"
+sidebar:
+  label: "高阶生命周期与三档型变"
+  order: 7
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import hrtbAndVariance from '../../../../../../examples/types/lifetimes/src/bin/hrtb-and-variance.rs?raw';
+
+:::note[阅读指引]
+- **关联主线**：[函数签名里的 `'a`](/guide/pointers/lifetime-functions/)、[范围协变与 `'static`](/guide/pointers/lifetime-variance-and-static/)、[`serde` 数据边界与配置装配](/guide/architecture/serde-and-config/)
+- **核心解决**：为什么函数头上的 `<'a>` 没法把函数体内临时创建的 `&local` 传给闭包？`serde::de::DeserializeOwned` 究竟是什么意思？为什么函数指针的参数位置是反变的？
+:::
+
+在主线[范围协变与 `'static`](/guide/pointers/lifetime-variance-and-static/)中，我们已经确立了只读引用 `&'a T` 的协变与可变槽位 `&mut T` 的不变性。本节补齐生命周期系统进阶阅读中最常遇到的两块拼图：高阶 Trait 约束 `for<'a>` 与函数参数位置的反变。
+
+## 为什么函数头上的 `<'a>` 借不了函数体内部的局部变量
+
+假设你要写一个辅助函数 `extract_head_on_local`：它在自己内部拼出一段临时字符串 `local`，把只读切片 `&local` 交给调用方传入的闭包 `pick`，再把返回的子切片克隆成 `String` 带出函数。
+
+如果顺着常规写法把 `'a` 声明在函数头上：
+
+```rust
+fn bad_extract<'a, F: Fn(&'a str) -> &'a str>(id: u32, pick: F) -> String
+```
+
+编译器会报出 `E0597`（`local does not live long enough`）。原因落在参数决定权上：**声明在函数头上的泛型 `<'a>` 由调用方在调用点敲定，其覆盖范围必然至少包住整次函数调用**；而 `local` 在函数返回前就会被释放，活不过调用方选定的 `'a`。
+
+要把 `'a` 的决定权交回函数内部，需要把 `<'a>` 从函数头挪到 Trait 约束前面，写成**高阶 Trait 约束（Higher-Ranked Trait Bounds，简称 HRTB）**——**`for<'a>`**（读作「对任意生命周期 `'a` 都成立」）：
+
+<small class="code-source">源文件：<code>examples/types/lifetimes/src/bin/hrtb-and-variance.rs</code>（节选）</small>
+<Code code={hrtbAndVariance} lang="rust" anchor="hrtb_local" />
+
+`F: for<'a> Fn(&'a str) -> &'a str` 要求闭包 `F` 不能提前绑定某个外部长命区间，而必须对函数体内现场构造出的任意短区间 `'a` 都适用。因此 `extract_head_on_local` 内部把 `&local` 交给 `pick` 完全合法，返回前将切片 `.to_owned()` 为独立 `String` 后即可安全释放 `local`。
+
+<Aside type="note" title="日常 Fn(&str) 的省略规则与 DeserializeOwned 的真实定义">
+日常签名里省略生命周期写 `F: Fn(&str)` 时，编译器实际已默认将其展开为 `for<'a> Fn(&'a str)`。只有当返回值也要引用该参数（`for<'a> Fn(&'a str) -> &'a str`）或约束对象不是 `Fn` 系列 Trait 时，才需要显式写出 `for<...>`。
+
+`serde` 库中常见的 `DeserializeOwned` 就是典型应用：`pub trait DeserializeOwned: for<'de> Deserialize<'de> {}`。它要求目标类型能够从**任意短命的临时输入缓冲区 `'de`** 反序列化出来并自己持有全部数据，因此不会在反序列化结束后残留任何指向临时缓冲区的借用（对比 `Cow<'a, str>` 零复制借用场景）。
+</Aside>
+
+## 完整三档型变：为什么函数参数位置是「反变」的
+
+在[范围协变与 `'static`](/guide/pointers/lifetime-variance-and-static/)里我们看过两档型变：长范围引用可缩减为短范围引用的**协变（Covariance）**，以及可变槽位 `&mut T` 要求范围严格相等的**不变（Invariance）**。
+
+第三档**反变（Contravariance）**专门出现在**函数指针或 Trait 方法的输入参数位置**。看下面的最小实验：
+
+<small class="code-source">源文件：<code>examples/types/lifetimes/src/bin/hrtb-and-variance.rs</code>（节选）</small>
+<Code code={hrtbAndVariance} lang="rust" anchor="fn_contravariance" />
+
+观察这组反向兼容关系：
+
+- 普通引用值位置：**`'static` 包含任意 `'a`**，所以长区间 **`&'static str`** 可以当作短区间 **`&'a str`** 使用（方向与区间缩减一致，称**协变**）；
+- 函数指针参数位置：调用点 `run_with_static_fn` 承诺只会喂给 `f` 全程有效的 `&'static str`。一个「连任意短命 `&'a str` 都能处理」的通用函数 `log_any`，处理只活在全程的字面量自然绰绰有余——因此 **`for<'a> fn(&'a str)` 可以赋给 `fn(&'static str)`**（方向与值位置恰好反转，称**反变**）；反之，若把只接受 `&'static str` 的函数赋给 `for<'a> fn(&'a str)`，一旦调用方喂入短命引用就会悬垂，编译器以 `E0308` 拒绝。
+
+完整可运行源码如下：
+
+<small class="code-source">源文件：<code>examples/types/lifetimes/src/bin/hrtb-and-variance.rs</code></small>
+<Code code={hrtbAndVariance} lang="rust" collapse={10} />
+
+运行输出：
+
+<small class="code-source">运行输出</small>
+```text
+head = req-42
+logged: static-literal
+```
+
+下表汇总了日常最常遇到的标准库类型构造器在各参数位上的型变规则：
+
+| 类型构造器 | 参数位置 | 型变档位 | 兼容方向与物理原因 |
+| --- | --- | --- | --- |
+| `&'a T`、`Box<T>`、`Vec<T>`、`Rc<T>`、`Arc<T>` | `'a` 与 `T` | **协变** | 只读或独占持有，长范围可安全视作短范围 |
+| `&'a mut T` | `'a` | **协变** | 外层可变引用自身有效期可缩短 |
+| `&'a mut T`、`Cell<T>`、`RefCell<T>` | `T` | **不变** | 允许向槽位写入新值，防长区间槽位被写入短命引用 |
+| `fn(T) -> U` | 参数 `T` | **反变** | 能收短命参数的函数，同样能安全收长命参数（返回 `U` 仍为协变） |

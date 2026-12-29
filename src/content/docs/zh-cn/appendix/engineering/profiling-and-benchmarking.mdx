@@ -1,0 +1,70 @@
+---
+title: "性能剖析与微基准测试：black_box、基准框架与火焰图"
+description: "建立 Rust 性能调优的编译配置基线，拆解 LLVM 常量折叠与死代码消除如何扭曲手写计时，掌握 std::hint::black_box、criterion / divan 统计基准与火焰图热点剖析流程。"
+share: "`black_box` 阻断编译期常量折叠与死代码消除；先用火焰图定位热点，再用基准测试量化收益。"
+sidebar:
+  label: "性能剖析与微基准测试"
+  order: 3
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import benchmarkBlackBox from '../../../../../../examples/appendix/engineering/src/bin/benchmark-black-box.rs?raw';
+
+性能优化最常见的失误有两个：在默认 `dev` 模式下得出错误的慢速结论，以及在没有火焰图定位热点的前提下盲目微调无关函数。本节梳理 Rust 工程里从宏观剖析到微观计时的标准验证流程。
+
+## 调优前的两条基线：编译配置与火焰图剖析
+
+默认 `cargo run` / `cargo test` 使用 `dev` 配置（`opt-level = 0`），既未启用内联也未消除边界检查，此时测出的耗时没有生产参考价值。但若直接运行 `cargo build --release`，默认剥离的调试符号又会让剖析工具只能看到裸地址。
+
+在 `Cargo.toml` 中增设一组专用的 `profiling` 配置，既保留完整的优化级别，又带上源代码行号符号：
+
+```toml
+[profile.profiling]
+inherits = "release"
+debug = true
+```
+
+启动调优时，先用 **`cargo flamegraph --profile profiling`**（底层在 Linux 调用 `perf`、在 macOS 调用 `dtrace` 或 Xcode Instruments）采集真实负载下的 CPU 采样，生成火焰图定位耗时占比最高的热点函数。只有在明确热点后，才值得为那一段核心算法编写微基准测试。
+
+## 防止优化器「作弊」：`std::hint::black_box`
+
+在 `--release` 优化级别下，手写 `Instant::now()` 循环测速很容易出现 `0 ns` 的失真结果。原因在于 LLVM 优化器非常擅长两项变换：
+
+1. **常量折叠（Constant Folding）**：若输入数据在编译期已知，编译器会在编译阶段直接算出最终和，运行时根本不执行循环；
+2. **死代码消除（Dead Code Elimination）**：若函数计算出的返回值随后未被使用，编译器会直接把整段计算循环删掉。
+
+标准库 `std::hint::black_box` 对编译器构成一道「不透明屏障」——**它阻止 LLVM 假设输入值是已知常量，也阻止编译器认定返回值无人使用**。标准做法是在微基准里同时用 `black_box` 包裹输入参数与输出返回值：
+
+<small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/benchmark-black-box.rs</code></small>
+<Code code={benchmarkBlackBox} lang="rust" anchor="black_box_demo" />
+
+上例在单次调用里用 `Instant::now()` 校验了 `sum_iter` 与 `sum_loop` 结果一致（注意未加 `--release` 时 `dev` 模式下迭代器包装层尚未内联，单次耗时不代表发布性能）；验证两者在发布模式下的真实耗时差距，则必须交给专门的统计基准框架。
+
+## 统计微基准框架：`criterion` 与 `divan`
+
+单次 `Instant::now()` 计时会受到操作系统线程调度、CPU 睿频与缓存预热的严重干扰。正式的基准测试通常放在仓库 `benches/` 目录下（在 `Cargo.toml` 配置 `harness = false`），配合两个主流框架之一完成多轮预热与统计分析：
+
+- **`criterion`**：生态最成熟，自动执行预热、采样与置信区间估计，并保存上一次运行基线，修改代码后可直接报告性能是否发生统计显著的回归。
+- **`divan`**：API 写法更紧凑，开箱支持对泛型类型与多组输入规模生成对比矩阵，且自带全局分配计数剖析器 `AllocProfiler`，能直接打印每次调用触发了多少次堆分配与多少字节。
+
+```rust
+// benches/parse.rs（divan 最小骨架示意）
+#[global_allocator]
+static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
+
+fn main() {
+    divan::main();
+}
+
+#[divan::bench(args = [128, 1024, 8192])]
+fn sum_iter_bench(n: usize) -> u64 {
+    let data: Vec<u64> = (0..n as u64).collect();
+    data.iter().copied().filter(|&x| x % 2 == 0).sum()
+}
+```
+
+<Aside type="tip" title="排查吞吐退化先看分配次数，再看指令细节">
+在真实服务里，性能差距往往不是由某条整数指令引起，而是由热路径里多出的一两次 `.clone()` 或临时 `Vec` 扩容引起。开启 `divan::AllocProfiler`（或使用 `dhat` 堆剖析器）先核对热路径每次请求的堆分配次数，往往比调整循环写法收益大得多。
+</Aside>
+
+需要进一步确认迭代器链是否真正与手写循环生成了同级机器码时，可安装 `cargo-show-asm`（运行 `cargo asm --release ...`），直接对照热点函数的最终汇编指令。

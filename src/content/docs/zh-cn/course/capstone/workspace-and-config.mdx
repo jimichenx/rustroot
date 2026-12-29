@@ -1,0 +1,74 @@
+---
+title: "双包工作空间与配置边界：纯领域库隔离、Newtype 与 serde 受检装配"
+description: 搭建 audit-core 与 audit-cli 双包工作空间，用 thiserror 定义闭合领域错误，并用私有字段加 try_from 守住 EndpointUrl 与 ConcurrencyLimit 的反序列化入口。
+share: "纯领域库不引异步运行时；Newtype 配私有字段与 serde(try_from) 把非法配置拦在入口。"
+sidebar:
+  label: 工作空间与强类型配置
+  order: 1
+---
+
+import { Code } from '@astrojs/starlight/components';
+import coreCargo from '../../../../../../examples/capstone/audit-core/Cargo.toml?raw';
+import configSource from '../../../../../../examples/capstone/audit-core/src/config.rs?raw';
+
+从零新建这个项目时，先建空目录并放入一个根 `Cargo.toml`，把两个成员包收进同一个工作空间（共享 `target/` 编译缓存、`Cargo.lock` 与 `edition = "2024"`）：
+
+```toml
+[workspace]
+resolver = "3"
+members = ["audit-core", "audit-cli"]
+
+[workspace.package]
+edition = "2024"
+```
+
+本指南仓库为了统一管理全部示例，把这两个包挂在 `examples/Cargo.toml` 的 `"capstone/*"` 通配成员下，包结构与独立建项完全一致。
+
+## 隔离纯领域库依赖
+
+先看 `audit-core/Cargo.toml`：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/Cargo.toml</code></small>
+
+<Code code={coreCargo} lang="toml" />
+
+这里刻意没有放 `tokio`、`clap`、`tracing` 或 `anyhow`。原因很直接：配置校验、签名核对、文本清洗都不涉及 I/O 调度；一旦领域库沾上异步运行时，下游调用方和单测就被迫启动运行时才能跑一条纯逻辑。
+
+## 用 `thiserror` 收拢领域错误枚举
+
+按[工业级错误处理架构：`Error` Trait、`thiserror` 与 `anyhow`](/guide/architecture/error-architecture/)的分工，库包对外暴露闭合错误枚举，让调用方能用 `match` 精准区分每种失败原因：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/config.rs</code>（节选）</small>
+
+<Code code={configSource} lang="rust" anchor="domain_error" />
+
+`MalformedJson` 变体标注 `#[from]` 后，内部调用 `serde_json::from_str` 失败时可以通过 `?` 自动完成[跨错误类型转换](/guide/abstraction/conversions-and-from/)，省掉手写 `map_err`。
+
+## 受检 `Newtype` 与 `#[serde(try_from)]`
+
+如果把 `GatewayConfig` 的字段直接写成 `endpoint: String` 与 `concurrency: usize`，下游代码每次发起请求都得重新检查是不是 `https://`、并发度是不是 `0`。我们按[`Newtype` 模式与「解析而非校验」](/guide/architecture/newtype-and-parse/)把合法性收进构造边界：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/config.rs</code>（节选）</small>
+
+<Code code={configSource} lang="rust" anchor="guarded_newtypes" />
+
+这里有两道关键约束共同起作用：
+
+1. **字段私有**：`EndpointUrl(String)` 和 `ConcurrencyLimit(NonZeroUsize)` 的内部元组字段都不标 `pub`。只要离开 `config` 模块，外部代码就无法绕过 `TryFrom` 拼出非法值。
+2. **反序列化改走 `try_from`**：按[跨系统数据边界：`serde` 零反射模型](/guide/architecture/serde-and-config/)的分析，裸 `#[derive(Deserialize)]` 会展开在 `config` 模块内部并直接读写私有字段，绕开校验。加上 `#[serde(try_from = "String", into = "String")]` 与 `#[serde(try_from = "usize")]` 后，宏必须先读出原始类型，再强制调用 `TryFrom::try_from`。
+
+顺着同一套规则装配 `GatewayConfig`，缺失的可选字段用 `#[serde(default = "...")]` 回退：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/config.rs</code>（节选）</small>
+
+<Code code={configSource} lang="rust" anchor="gateway_config" />
+
+`ConcurrencyLimit` 内部还复用了标准库的 `NonZeroUsize`（见[消灭空指针：`Option<T>` 与空位优化](/guide/types/option-and-null/)），编译期即排除 `0` 值，同时把上限约束收拢在 `1..=64`。
+
+完整 `config.rs` 源码可在文末展开核对（其中的 `#[cfg(test)] mod tests` 会在最后一节用于三层测试验收）：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/config.rs</code></small>
+
+<Code code={configSource} lang="rust" collapse={14} />
+
+配置边界立稳之后，下一节在 `audit-core/src/event.rs` 里搭起零复制清洗函数与 `Typestate` 状态机流水线。

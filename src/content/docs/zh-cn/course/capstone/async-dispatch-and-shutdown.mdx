@@ -1,0 +1,83 @@
+---
+title: "CLI 外壳与异步派发治理：clap、anyhow、tracing Span 与平滑停机"
+description: 编写 audit-cli 异步二进制外壳，组合 clap 参数解析、anyhow 错误上下文、Arc<AppState> 与 Semaphore 限流、取消安全 select!、Span 追踪以及平滑停机排空。
+share: "外壳包收口 clap、anyhow 与 tokio：拆步 select! 保取消安全，instrument 透传 Span，停机排空在途任务。"
+sidebar:
+  label: 异步派发、追踪与平滑停机
+  order: 3
+---
+
+import { Code } from '@astrojs/starlight/components';
+import cliCargo from '../../../../../../examples/capstone/audit-cli/Cargo.toml?raw';
+import cliSource from '../../../../../../examples/capstone/audit-cli/src/main.rs?raw';
+
+`audit-core` 已经负责了配置校验、验签、脱敏与状态流转。现在我们在二进制包 `audit-cli` 里接通真实的命令行入口与异步运行时：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-cli/Cargo.toml</code></small>
+
+<Code code={cliCargo} lang="toml" />
+
+`audit-cli` 通过相对路径 `path = "../audit-core"` 引用纯领域内核，并只在二进制边界引入 `anyhow`、`clap`、`tokio` 与 `tracing`。
+
+## `clap` 参数解析与 `anyhow` 上下文收口
+
+利用[过程宏](/guide/architecture/procedural-macros/) `#[derive(Parser)]`，命令行参数被声明为普通结构体 `Cli`；读取外部文件失败时，用 `anyhow::Context` 附加上下文件路径：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-cli/src/main.rs</code>（节选）</small>
+
+<Code code={cliSource} lang="rust" anchor="cli_and_config" />
+
+`--config` 和 `--input` 都声明为 `Option<PathBuf>`：不传参数时直接落回内置演示配置与 4 条代表性 NDJSON 事件，确保克隆仓库后执行一条 `cargo run -p audit-cli` 就能观察完整生命周期。
+
+## `Arc<AppState>`、信号量限流与 `timeout` 取消
+
+按照[服务状态与并发韧性](/guide/architecture/service-lifecycle/)的做法，共享状态显式放进 `struct AppState`，经由[跨线程共享：`Arc<T>`](/guide/concurrency/arc-atomic-sharing/)按地址分发给各后台任务：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-cli/src/main.rs</code>（节选）</small>
+
+<Code code={cliSource} lang="rust" anchor="app_state_and_worker" />
+
+这里三处细节值得留意：
+
+- **`OwnedSemaphorePermit` 自动归还**：`deliver_record` 按值接收信号量许可 `_permit`；无论任务正常完成、超时被 `Drop` 还是意外退出，函数栈帧收回时许可都会随 [`Drop` 与 RAII 守卫](/guide/pointers/drop-and-raii/)确定性归还。
+- **原子计数用 `Ordering::Relaxed`**：`delivered`、`timed_out` 与 `zero_copy_hits` 只做独立累计、不参与跨变量同步，使用最轻量的松散内存序即可。
+- **`tokio::time::timeout` 无侵入取消**：远端投递超过 `timeout_ms` 时，定时器率先完成并当场 `Drop` 未完成的异步 `Future`，无需向内层传入任何取消令牌。
+
+## 取消安全 `select!`、`Span` 追踪与平滑停机
+
+后台派发循环同时监听有界通道 `rx.recv()` 与停机广播 `stop_rx.changed()`：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-cli/src/main.rs</code>（节选）</small>
+
+<Code code={cliSource} lang="rust" anchor="select_and_drain" />
+
+竞争位置严格遵循拆步法：两个分支都是单步取消安全原语，不会出现多步操作执行到一半被停机分支截断丢消息的问题。拿到 `AuditRecord` 并取得信号量许可后，我们为每条事件构造 `info_span!("deliver", id = %record.id, topic = %record.topic)`，并通过 `.instrument(span)` 挂载到子任务 `Future` 上，避免把 `span.enter()` 守卫错误跨过 `.await`（见[门面解耦、结构化日志与异步 `Span` 追踪](/guide/architecture/logging-and-tracing/)）。
+
+收到通道关闭或停机信号后，循环立即 `break` 停止接纳新任务，随后逐一 `.await` `inflight` 中收集的所有 `JoinHandle`，确保在途任务完成收尾后再退出进程。
+
+## 运行结果核对
+
+在 `site/examples/` 下执行 `cargo run -p audit-cli`，终端输出如下：
+
+```text
+ WARN event rejected at boundary line=4 error=webhook signature missing or prefix mismatch
+ INFO deliver{id=evt_01 topic=order.paid}: delivered endpoint=https://audit.example.com/ingest zero_copy=true payload=order=1001 status=paid
+ INFO deliver{id=evt_02 topic=auth.login}: delivered endpoint=https://audit.example.com/ingest zero_copy=false payload=user=alice token=[REDACTED] ok
+ WARN deliver{id=evt_03 topic=sync.bulk}: delivery timed out and future was dropped timeout_ms=40
+summary: delivered=2, timed_out=1, rejected=1, zero_copy=2
+```
+
+逐行核对 4 条内置事件的最终去向：
+
+- 第 4 行 `evt_04` 缺少签名，在入口 `verify` 阶段直接拦截（`rejected=1`），没有触发任何投递任务；
+- `evt_01` 干净且耗时 `10ms`，`zero_copy=true` 成功投递；
+- `evt_02` 含敏感键 `token=sk_live_99`，被 `Cow::Owned` 脱敏为 `token=[REDACTED]` 后投递（`zero_copy=false`）；
+- `evt_03` 干净（因此计入 `zero_copy=2`），但模拟耗时 `90ms` 超过配置的 `40ms` 超时阈值，被 `timeout` 取消并记入 `timed_out=1`。
+
+完整可运行源码如下：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-cli/src/main.rs</code></small>
+
+<Code code={cliSource} lang="rust" collapse={14} />
+
+程序已经跑通。下一节也是实战篇最后一节，我们用三层自动化测试给这套工程立起回归防线，并完成一次贴近真实评审的扩展审查。

@@ -1,0 +1,104 @@
+---
+/**
+ * 16.4「Cow<'a, str> 借用与 to_mut 写时克隆分流图」。
+ * 左栏为 99% 只读零分配路径，右栏为含制表符替换或首次 to_mut() 触发克隆的分叉路径。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+const copy = {
+	zh: {
+		caption:
+			'Cow<\'a, str> 把借用与拥有收进同一个枚举。左栏的干净输入直接切出只读切片（零堆分配）；只有需要替换字符或首次调用 .to_mut() 时，才在右栏克隆到新堆块并原地切换为 Owned。',
+		title: 'Cow<\'a, str> 在借用快路径与写时克隆路径之间的分流',
+		desc: '左栏是 99% 的只读路径：Cow::Borrowed(&\'a str) 通过实线指向调用方原有的输入缓冲区，零堆分配。右栏是 1% 的修改路径：原 Borrowed 状态变虚线，遇到制表符替换或首次调用 .to_mut() 时，克隆数据到独立新堆块并切换为 Cow::Owned(String)，后续再次调用 .to_mut() 直接原地复用该堆块。',
+		leftTitle: '只读快路径（99% 干净输入）',
+		leftEnum: 'Cow::Borrowed(&\'a str)',
+		leftEnumSub: '仅保存栈上胖指针，零堆分配',
+		leftArrow: 'Deref → &str',
+		leftMem: '调用方输入切片 raw',
+		leftMemCode: '"GET /api/orders 200 OK"',
+		leftNote: '不申请堆内存，不复制字节',
+		rightTitle: '写时克隆路径（修改 / 首次 to_mut）',
+		oldState: '原 Cow::Borrowed',
+		oldSub: '不再指向原输入切片',
+		forkArrow: '替换或首次 .to_mut()',
+		newState: 'Cow::Owned(String)',
+		newSub: '后续再调 .to_mut() 原地复用',
+		newMem: '独立新堆缓冲区',
+		newMemCode: '"POST /api/login 401"',
+	},
+	en: {
+		caption:
+			'Cow<\'a, str> holds either a borrow or an owned String. Clean inputs on the left stay borrowed with zero heap allocation; only replacement or the first .to_mut() clones into a fresh heap buffer on the right.',
+		title: 'Cow<\'a, str> split between borrowed fast path and copy-on-write clone',
+		desc: 'Left column (99% clean read-only path): Cow::Borrowed(&\'a str) points straight to the caller input buffer with zero heap allocation. Right column (1% write path): original Borrowed becomes dashed, cloning once into a new heap buffer as Cow::Owned(String); later .to_mut() calls reuse that buffer in place.',
+		leftTitle: 'read-only fast path (99% clean)',
+		leftEnum: 'Cow::Borrowed(&\'a str)',
+		leftEnumSub: 'fat pointer only, zero allocation',
+		leftArrow: 'Deref → &str',
+		leftMem: 'caller input slice raw',
+		leftMemCode: '"GET /api/orders 200 OK"',
+		leftNote: 'no heap alloc, no byte copy',
+		rightTitle: 'copy-on-write path (edit / 1st to_mut)',
+		oldState: 'prior Cow::Borrowed',
+		oldSub: 'no longer borrows raw input',
+		forkArrow: 'edit or 1st .to_mut()',
+		newState: 'Cow::Owned(String)',
+		newSub: 'later .to_mut() mutates in place',
+		newMem: 'new owned heap buffer',
+		newMemCode: '"POST /api/login 401"',
+	},
+} as const;
+
+const locale = SITE_LOCALE === 'en' ? 'en' : 'zh';
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 364" role="img" aria-labelledby="cow-split-title cow-split-desc">
+		<title id="cow-split-title">{t.title}</title>
+		<desc id="cow-split-desc">{t.desc}</desc>
+
+		<rect class="panel" x="16" y="16" width="292" height="332" rx="10"></rect>
+		<text class="name" x="162" y="46" text-anchor="middle">{t.leftTitle}</text>
+
+		<rect class="slot" x="36" y="70" width="252" height="72" rx="8"></rect>
+		<text class="code" x="162" y="100" text-anchor="middle">{t.leftEnum}</text>
+		<text class="edge-sub" x="162" y="124" text-anchor="middle">{t.leftEnumSub}</text>
+
+		<path class="arrow" d="M 162 144 V 210" marker-end="url(#cow-head)"></path>
+		<text class="edge-sub" x="174" y="182">{t.leftArrow}</text>
+
+		<rect class="panel" x="36" y="218" width="252" height="84" rx="8"></rect>
+		<text class="edge-sub" x="162" y="244" text-anchor="middle">{t.leftMem}</text>
+		<text class="code" x="162" y="270" text-anchor="middle">{t.leftMemCode}</text>
+		<text class="edge-sub" x="162" y="292" text-anchor="middle">{t.leftNote}</text>
+
+		<rect class="panel" x="332" y="16" width="292" height="332" rx="10"></rect>
+		<text class="name" x="478" y="46" text-anchor="middle">{t.rightTitle}</text>
+
+		<rect class="freed" x="352" y="70" width="252" height="58" rx="8"></rect>
+		<text class="code" x="478" y="96" text-anchor="middle">{t.oldState}</text>
+		<text class="edge-sub" x="478" y="116" text-anchor="middle">{t.oldSub}</text>
+
+		<path class="arrow" d="M 478 130 V 164" marker-end="url(#cow-head)"></path>
+		<text class="edge-sub" x="490" y="152">{t.forkArrow}</text>
+
+		<rect class="slot" x="352" y="170" width="252" height="66" rx="8"></rect>
+		<text class="code" x="478" y="198" text-anchor="middle">{t.newState}</text>
+		<text class="edge-sub" x="478" y="220" text-anchor="middle">{t.newSub}</text>
+
+		<path class="arrow" d="M 478 238 V 256" marker-end="url(#cow-head)"></path>
+
+		<rect class="slot" x="352" y="262" width="252" height="66" rx="8"></rect>
+		<text class="edge-sub" x="478" y="288" text-anchor="middle">{t.newMem}</text>
+		<text class="code" x="478" y="312" text-anchor="middle">{t.newMemCode}</text>
+
+		<defs>
+			<marker id="cow-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

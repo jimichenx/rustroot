@@ -85,4 +85,53 @@ import sendAndSyncSource from '../../../../../../../examples/concurrency/threads
 
 <Code code={sendAndSyncSource} lang="rust" collapse={14} />
 
+## 实战审查：修复误用 `Rc` 且持锁执行慢计算的批处理线程
+
+下面这段代码不仅无法通过编译，即便勉强把 `Rc` 改成 `Arc` 也会在运行期退化成串行执行。先找出 **2 处问题**，再展开重构方案：
+
+```rust
+fn run_batch(inputs: Vec<u64>) -> Vec<u64> {
+    let shared = Rc::new(inputs);
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let mut handles = Vec::new();
+    for i in 0..shared.len() {
+        let data = Rc::clone(&shared);
+        let out = Arc::clone(&results);
+        handles.push(thread::spawn(move || {
+            let mut guard = out.lock().unwrap();
+            guard.push(heavy_compute(data[i]));
+        }));
+    }
+    for h in handles { h.join().unwrap(); }
+    results.lock().unwrap().clone()
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **`Rc` 不是 `Send`，无法跨线程传递**：且所有子线程在当前函数返回前都会汇合，改用 `thread::scope` 可直接零分配借用 `&[u64]`。
+2. **持互斥锁执行耗时计算**：在 `lock()` 内部调用 `heavy_compute` 让所有线程排队等锁，失去并发收益。通过 `ScopedJoinHandle::join()` 直接收回返回值，连 `Arc<Mutex<_>>` 与末尾 `.clone()` 都能省去。
+
+```rust
+use std::thread;
+
+fn heavy_compute(x: u64) -> u64 {
+    x.wrapping_mul(x)
+}
+
+pub fn run_batch(inputs: &[u64]) -> Vec<u64> {
+    thread::scope(|s| {
+        let handles: Vec<_> = inputs
+            .iter()
+            .copied()
+            .map(|item| s.spawn(move || heavy_compute(item)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+```
+
+</details>
+
 多线程与同步原语已覆盖「用 OS 线程并行算与读写共享内存」。但在需要同时维护成千上万条网络 I/O 连接的服务端场景下，一个连接占一个 OS 线程会迅速耗尽栈内存与调度开销。下一章[异步并发：async / await、Future 与 Pin\<P\>](/guide/concurrency/async-and-pin/)转向无栈状态机与事件驱动模型。

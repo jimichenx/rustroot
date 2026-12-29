@@ -7,7 +7,7 @@ sidebar:
   order: 1
 ---
 
-import { Code } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 import tuplesAndUnit from '../../../../../../../examples/types/structs/src/bin/tuple-and-unit.rs?raw';
 import fnAndUnit from '../../../../../../../examples/types/structs/src/bin/fn-and-unit.rs?raw';
 import exprBlocks from '../../../../../../../examples/types/structs/src/bin/expr-blocks.rs?raw';
@@ -132,6 +132,12 @@ error[E0308]: `if` and `else` have incompatible types
 26 |     let bad = if score >= 60 { "pass" } else { 0 };
    |                                ------          ^ expected `&str`, found integer
 ```
+
+<Aside type="note" title="为什么分支里写 return 或 panic! 不会破坏类型一致？（永不返回类型 !）">
+`return`、`break`、`continue`、`panic!` 以及不含 `break` 的无限 `loop {}` 永远不会向当前表达式位置交出结果值，它们在编译器中的类型记作**永不返回类型 `!`（Never Type，又称发散表达式）**。
+
+由于控制流在赋值发生前就已跳走或终止，`!` 可以自动适配为任意具体类型（例如在预期 `&str` 的 `else` 分支里直接写 `return`），不会违反分支类型一致规则。而在尚未支持直接把 `!` 填入泛型实参的部分标准库 Trait 关联类型中，标准库使用零变体空枚举 `core::convert::Infallible` 表达「运行期不可能产生该分支值」（详见[`TryFrom`、`ToOwned` 与 `Default` Trait](/guide/abstraction/ecosystem-traits/)）。
+</Aside>
 
 ### 循环求值：`loop`、`while` 与 `for`
 

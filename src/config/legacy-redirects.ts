@@ -9,6 +9,7 @@ export const GUIDE_CONTENT_PREFIXES = [
 	'pointers',
 	'concurrency',
 	'architecture',
+	'capstone',
 	'epilogue',
 	'appendix',
 ] as const;

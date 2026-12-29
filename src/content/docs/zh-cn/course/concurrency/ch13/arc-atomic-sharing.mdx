@@ -7,7 +7,7 @@ sidebar:
   order: 2
 ---
 
-import { Code } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 import RcDataRaceDiagram from '../../../../../../components/diagrams/RcDataRaceDiagram.astro';
 import arcAtomicSharingSource from '../../../../../../../examples/concurrency/threads-and-concurrency/src/bin/arc-atomic-sharing.rs?raw';
 
@@ -42,6 +42,14 @@ Rust 编译器在 `Rc<T>` 上明确标记了不能跨线程传递（`!Send`）�
 调用 `Arc::clone(&config)` 或离开作用域触发 `Drop` 时，编译器会生成硬件原生的原子读-改-写指令（如 x86-64 上的 `lock xadd` 或 ARMv8 上的 `ldadd`）。CPU 缓存一致性协议会在硬件层把「读—改—写」锁成不可分割的单一操作：一个核心操作该缓存行期间，其他核心必须排队等待，绝不会发生写覆盖。
 
 > **为什么不全盘用 `Arc<T>` 而保留 `Rc<T>`？** 硬件原子指令不是免费的。即使只有一个线程在访问，原子加减也会抑制部分编译器重排优化；而在多核高争用场景下，多个核心频繁争夺同一个缓存行的所有权（Cache Line Bouncing），吞吐会显著下降。因此单线程数据结构坚持使用零同步开销的 `Rc<T>`，跨线程共享才切换到 `Arc<T>`。
+
+<Aside type="note" title="直接使用原子类型时的内存序 Ordering 三档选型">
+如果业务代码直接使用 `AtomicBool`、`AtomicU64` 等原子类型维护无锁标志或计数器，读写方法均要求传入 `std::sync::atomic::Ordering` 参数，用来约束多核 CPU 与编译器对**周边非原子内存读写**的重排与可见性边界：
+
+- **`Ordering::Relaxed`**：只保证该原子变量自身的读改写不可分割，不附加跨核内存屏障，适合不保护周边数据的独立监控计数；
+- **`Ordering::Acquire` / `Ordering::Release`（配对使用）**：写端用 `Release` 确保此前所有写入先落定，读端用 `Acquire` 确保读到新值后就能看见写端此前写入的全部周边数据（`Arc` 在计数归零释放前即靠这对屏障保证其他线程的最后访问已完成）；
+- **`Ordering::SeqCst`（顺序一致）**：在 `Acquire` / `Release` 之上强制所有核心观测到一致的全局操作次序，开销略高但推理最直接，不确定能否放宽时可作为安全起点。
+</Aside>
 
 ## 标准范式：克隆句柄再 `move`
 

@@ -8,6 +8,7 @@ sidebar:
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
+import TryShortCircuitDiagram from '../../../../../../components/diagrams/TryShortCircuitDiagram.astro';
 import parse from '../../../../../../../examples/types/result-and-panic/src/bin/parse.rs?raw';
 import propagateMatch from '../../../../../../../examples/types/result-and-panic/src/bin/propagate-match.rs?raw';
 import propagateQuestion from '../../../../../../../examples/types/result-and-panic/src/bin/propagate-question.rs?raw';
@@ -87,6 +88,8 @@ let x = match a.parse::<u16>() {
 ```
 
 遇到 `Ok(n)` 解包赋给 `x` 继续向下执行；遇到 `Err(e)` 则立即从当前函数 `return` 返回错误。
+
+<TryShortCircuitDiagram />
 
 ### 在 `Option` 上链式短路
 

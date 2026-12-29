@@ -63,6 +63,8 @@ export interface PartNode {
 	/** 不编号篇的课。编号篇的课在各章里。 */
 	lessons: LessonNode[];
 	chapters: ChapterNode[];
+	/** 不编号篇之间的先后顺序（来自篇扉页 sidebar.order）。 */
+	order?: number;
 }
 
 export interface CourseOutline {
@@ -250,6 +252,7 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 			part.label = labelOf(meta, file);
 			part.draft = meta.draft;
 			part.unnumbered = meta.unnumbered;
+			part.order = meta.order;
 			part.hasIndex = true;
 			part.entry = `course/${entry.name}/${partIndex.name}`;
 			part.file = file;
@@ -349,6 +352,9 @@ function parseCourse(contentDir: string): { outline: CourseOutline; local: Map<s
 		const an = a.chapters[0]?.num ?? Number.POSITIVE_INFINITY;
 		const bn = b.chapters[0]?.num ?? Number.POSITIVE_INFINITY;
 		if (an !== bn) return an - bn;
+		const ao = a.order ?? Number.POSITIVE_INFINITY;
+		const bo = b.order ?? Number.POSITIVE_INFINITY;
+		if (ao !== bo) return ao - bo;
 		return a.slug.localeCompare(b.slug);
 	});
 	return { outline, local };

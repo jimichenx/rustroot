@@ -95,4 +95,54 @@ dynamic -> [ALERT] [ops r=2] Email to ops@example.com: deploy finished
 dynamic -> [ALERT] [sec r=3] POST https://hooks.internal/alert: deploy finished
 ```
 
+## 实战审查：把照搬接口继承树的闭合折扣规则改回枚举
+
+假设结算模块内部只存在三种固定优惠规则（直减、按比例折扣、满减）。先找出下面这段面向对象风格写法的 **3 处退化点**，再展开重构方案：
+
+```rust
+trait Discount {
+    fn apply(&self, cents: u64) -> u64;
+}
+
+struct Flat(u64);
+struct Rate(u8);
+struct Threshold { min: u64, off: u64 }
+
+fn total_after(mut cents: u64, rules: &Vec<Box<dyn Discount>>) -> u64 {
+    for r in rules {
+        cents = r.apply(cents);
+    }
+    cents
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **闭合集合误用开放 `dyn Trait`**：三种折扣规则固定在当前模块内，写成 `Box<dyn Discount>` 既多出逐项堆分配和虚表间接跳转，又丢掉了 `match` 编译期穷尽性检查。
+2. **形参过度限定为 `&Vec<...>`**：应改为切片 `&[Discount]`，同时兼容数组、切片与 `Vec`。
+3. **难以按变体解构内部字段**：需要统计所有满减门槛时，`dyn Discount` 迫使你再补方法或 `downcast`，而 `enum` 直接模式匹配即可。
+
+```rust
+pub enum Discount {
+    Flat(u64),
+    Rate(u8),
+    Threshold { min: u64, off: u64 },
+}
+
+pub fn total_after(mut cents: u64, rules: &[Discount]) -> u64 {
+    for rule in rules {
+        cents = match *rule {
+            Discount::Flat(off) => cents.saturating_sub(off),
+            Discount::Rate(pct) => cents * u64::from(100 - pct.min(100)) / 100,
+            Discount::Threshold { min, off } if cents >= min => cents.saturating_sub(off),
+            Discount::Threshold { .. } => cents,
+        };
+    }
+    cents
+}
+```
+
+</details>
+
 掌握了泛型、Trait、动静态分发与多态选型之后，下一章进入本篇收官——[迭代器与闭包](/guide/abstraction/iterators-and-closures/)，看这些机制如何在日常高频的 `for` 循环与闭包组合子里合流。

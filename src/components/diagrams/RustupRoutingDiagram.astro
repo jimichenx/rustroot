@@ -1,0 +1,146 @@
+---
+/**
+ * 附录 D.1「rustup 垫片代理路由与 cargo 构建链路」。
+ * 四步自上而下：终端命令 -> ~/.cargo/bin 垫片代理路由（高亮） -> 选定工具链内的 cargo -> 并行调度 rustc 输出 target/。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+const copy = {
+	zh: {
+		caption:
+			'终端调用的 cargo 与 rustc 都是 rustup 放置在 ~/.cargo/bin 的轻量垫片。垫片按命令行参数、项目锁定文件、全局默认三级规则选定工具箱后，才转交给真正的 cargo 并行调度同版本 rustc 编译产物。',
+		title: 'rustup 垫片代理路由与 cargo 构建链路',
+		desc: '四步自上而下：首先在终端输入 cargo build 或 cargo +nightly miri test；接着 ~/.cargo/bin/cargo 垫片代理按三级优先级路由（+toolchain 参数最高，其次项目 rust-toolchain.toml，最后全局默认 stable）；然后转交给 ~/.rustup/toolchains/<选定工具链>/bin/cargo 读取 Cargo.toml 与 Cargo.lock 并解析依赖拓扑图；最后并行调度同版本 rustc 编译 .rlib 与本地 crate，在 target/ 下产出二进制可执行文件。',
+		steps: [
+			{
+				title: '1  终端输入命令',
+				sub: 'cargo build  或  cargo +nightly miri test',
+				hot: false,
+				h: 58,
+			},
+			{
+				title: '2  ~/.cargo/bin/cargo（rustup 垫片代理）',
+				sub1: '① 命令行显式 +toolchain 参数（如 +nightly）',
+				sub2: '② 项目目录 rust-toolchain.toml  →  ③ 全局默认 stable',
+				hot: true,
+				h: 76,
+			},
+			{
+				title: '3  ~/.rustup/toolchains/<选定工具链>/bin/cargo',
+				sub: '读取 Cargo.toml 与 Cargo.lock，解析依赖拓扑图',
+				hot: false,
+				h: 58,
+			},
+			{
+				title: '4  并行调度同版本 rustc',
+				sub: '按拓扑顺序编译 .rlib 与本地 crate → 产出 target/ 二进制',
+				hot: false,
+				h: 58,
+			},
+		],
+	},
+	en: {
+		caption:
+			'The cargo and rustc binaries on your PATH are lightweight rustup proxy shims inside ~/.cargo/bin. After picking a toolchain by CLI flag, project override, or global default, the shim delegates to the real cargo, which drives matching rustc invocations in parallel.',
+		title: 'rustup proxy shim routing and cargo build pipeline',
+		desc: 'Four stages from top to bottom: run cargo build or cargo +nightly miri test in the terminal; the ~/.cargo/bin/cargo shim routes by priority (+toolchain flag first, then project rust-toolchain.toml, then global default stable); the selected toolchain cargo reads Cargo.toml and Cargo.lock and builds the dependency graph; matching rustc invocations compile .rlib crates and the local crate into target/.',
+		steps: [
+			{
+				title: '1  Terminal command',
+				sub: 'cargo build  or  cargo +nightly miri test',
+				hot: false,
+				h: 58,
+			},
+			{
+				title: '2  ~/.cargo/bin/cargo (rustup proxy shim)',
+				sub1: '① Explicit +toolchain flag (e.g. +nightly)',
+				sub2: '② Project rust-toolchain.toml  →  ③ Global default (stable)',
+				hot: true,
+				h: 76,
+			},
+			{
+				title: '3  ~/.rustup/toolchains/<selected>/bin/cargo',
+				sub: 'Reads Cargo.toml and Cargo.lock, resolves dependency DAG',
+				hot: false,
+				h: 58,
+			},
+			{
+				title: '4  Parallel matching rustc invocations',
+				sub: 'Compiles .rlib intermediates and local crate → writes target/',
+				hot: false,
+				h: 58,
+			},
+		],
+	},
+} as const;
+
+const locale = SITE_LOCALE === 'en' ? 'en' : 'zh';
+const t = copy[locale];
+
+const boxX = 48;
+const boxW = 544;
+const gap = 24;
+const positions: number[] = [];
+let curY = 16;
+for (const s of t.steps) {
+	positions.push(curY);
+	curY += s.h + gap;
+}
+const totalH = curY - gap + 16;
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox={`0 0 640 ${totalH}`} role="img" aria-labelledby="rustup-route-title rustup-route-desc">
+		<title id="rustup-route-title">{t.title}</title>
+		<desc id="rustup-route-desc">{t.desc}</desc>
+
+		{
+			t.steps.map((step, index) => {
+				const y = positions[index];
+				return (
+					<g>
+						<rect
+							class={step.hot ? 'slot' : 'panel'}
+							x={boxX}
+							y={y}
+							width={boxW}
+							height={step.h}
+							rx="8"
+						></rect>
+						<text class="name" x={boxX + 20} y={y + 24}>
+							{step.title}
+						</text>
+						{'sub' in step ? (
+							<text class="edge-sub" x={boxX + 20} y={y + 44}>
+								{step.sub}
+							</text>
+						) : (
+							<>
+								<text class="edge-sub" x={boxX + 20} y={y + 45}>
+									{step.sub1}
+								</text>
+								<text class="edge-sub" x={boxX + 20} y={y + 63}>
+									{step.sub2}
+								</text>
+							</>
+						)}
+						{index < t.steps.length - 1 && (
+							<path
+								class="arrow"
+								d={`M ${boxX + boxW / 2} ${y + step.h + 2} V ${positions[index + 1] - 6}`}
+								marker-end="url(#rustup-route-head)"
+							></path>
+						)}
+					</g>
+				);
+			})
+		}
+
+		<defs>
+			<marker id="rustup-route-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

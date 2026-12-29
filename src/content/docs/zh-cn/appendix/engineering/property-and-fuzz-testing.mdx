@@ -1,0 +1,81 @@
+---
+title: "属性测试与模糊测试：不变量校验、用例缩减与 cargo-fuzz"
+description: "突破固定样例单测的思维盲区，围绕类型不变量、编解码往返与参考实现设计 proptest 属性测试，并利用覆盖率引导的 cargo-fuzz 排查解析器崩溃与边界隐患。"
+share: "示例测试只覆盖作者想到的输入；属性测试与模糊测试靠随机生成和自动缩减找出边界漏洞。"
+sidebar:
+  label: "属性测试与模糊测试"
+  order: 4
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import propertyRoundtrip from '../../../../../../examples/appendix/engineering/src/bin/property-roundtrip.rs?raw';
+
+在[测试体系](/guide/architecture/testing-system/)中立好的单元测试、集成测试与文档测试，共同的特点是**由作者手写固定输入样例**。手写样例擅长验证已知业务规则，但面对畸形字节流、空字符串、极值整数或非预期组合时，作者想不到的角落往往正是线上崩溃发生的地方。
+
+## 固定样例的盲区：内存安全不等于没有 `panic!`
+
+安全 Rust 消除了空指针解引用与缓冲区越界导致的内存损坏，但程序依然可能因为四类逻辑边界触发 `panic!` 或服务不可用：
+
+- 动态数组与切片下标越界（`v[i]`）；
+- 对 UTF-8 字符串按非字符边界字节下标切分（见[字符串](/guide/types/strings/)）；
+- Debug 模式下整数算术溢出，或根据不可信长度字段执行 `Vec::with_capacity(huge_len)` 耗尽内存；
+- 编解码、序列化或业务解析器违反了预期的数据不变量。
+
+## 属性测试与最小反例缩减（`proptest`）
+
+**属性测试（Property-Based Testing）**不写死某几组输入，而是先声明「无论输入是什么，哪条性质必须恒成立」，再由框架随机生成数百至数千组输入反复检验。工程中最常用的三类性质是：
+
+1. **编解码往返恒等**：任意合法领域值 `x`，经过编码再解码后必须原样还原（`decode(encode(x)) == Ok(x)`）；
+2. **解析器不崩溃**：面对任意畸形字节流 `&[u8]`，解析函数只能返回 `Ok` 或 `Err`，绝不能触发 `panic!`；
+3. **快慢双实现对照**：优化后的高性能算法必须与逻辑直白、容易人工核对的参考实现产出相同结果。
+
+当随机生成的长输入撞上断言失败时，手工排查几十个随机数字极其困难。`proptest` 的关键能力是**自动反例缩减（Shrinking）**：发现失败后自动裁掉无关元素，把它压成能复现同一错误的最小输入。下面的纯标准库示例演示了帧协议往返校验与最小反例缩减思路：
+
+<small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/property-roundtrip.rs</code></small>
+<Code code={propertyRoundtrip} lang="rust" anchor="roundtrip_and_shrink" />
+
+运行输出：
+
+<small class="code-source">运行输出</small>
+```text
+roundtrip ok, minimal failing input = [255]
+```
+
+在真实项目里引入 `proptest` 作为 `dev-dependencies` 后，只需把属性包进 `proptest!` 宏里即可：
+
+```rust
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn frame_roundtrip(tag in any::<u8>(), payload in prop::collection::vec(any::<u8>(), 0..200)) {
+        let frame = Frame { tag, payload };
+        assert_eq!(decode(&encode(&frame)), Ok(frame));
+    }
+}
+```
+
+<Aside type="note" title="提交 proptest-regressions 回归种子文件">
+一旦 `proptest` 找出一条触发失败的最小反例，它会把对应随机数种子自动写入测试目录旁的 `proptest-regressions/` 文件。务必将该文件一并提交进版本库，这样后续 CI 运行时都会优先重放历史回归用例，防止同一个边界漏洞再次出现。
+</Aside>
+
+## 覆盖率引导的模糊测试（`cargo-fuzz`）与四层防线分工
+
+属性测试的随机分布通常只跑几百毫秒。对于直接面对不可信网络或文件输入的高危解析器（如 HTTP/协议解析、解压、自定义 DSL），可以进一步接入 **`cargo-fuzz`**（基于 LLVM `libFuzzer`）：
+
+```sh
+cargo install cargo-fuzz
+cargo fuzz init
+cargo +nightly fuzz run decode_frame
+```
+
+与纯随机生成不同，`cargo-fuzz` 会借助编译期插桩实时监控**每轮变异输入命中了哪些新的代码分支**（覆盖率引导）。一旦某个变异字节串打开了新的 `if` 或 `match` 分支，它就被保留为种子继续变异，持续数小时把深层边界全部探穿。
+
+把主线与本节的四类自动化验证放在同一张坐标表里，各自守住不同层面的风险：
+
+| 验证层级 | 工具 | 覆盖方式 | 拦截的核心风险 |
+| --- | --- | --- | --- |
+| **固定样例测试** | `cargo test`（单测 / 集成 / 文档测） | 作者手写确定性样例 | 业务规则回归、公开门面与文档示例过期 |
+| **属性测试** | `proptest` | 按类型策略随机生成 + 自动缩减 | 编解码往返不一致、[`Newtype`](/guide/architecture/newtype-and-parse/) 不变量漏洞 |
+| **模糊测试** | `cargo-fuzz` | 覆盖率引导持续变异 `&[u8]` | 畸形外部输入引发的 `panic!`、无限循环与内存耗尽 |
+| **未定义行为检测** | `cargo +nightly miri test` | 解释执行中间表示 IR | `unsafe` 代码中的悬垂读写、对齐错误与数据竞争（见[安全抽象与未定义行为红线](/guide/architecture/safe-abstractions-and-ub/)） |

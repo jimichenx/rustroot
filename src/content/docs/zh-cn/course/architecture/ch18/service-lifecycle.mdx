@@ -37,17 +37,18 @@ Go 的 `goroutine` 启动后独立运行，外层无法直接销毁，只能传 
 
 <SelectCancellationDiagram />
 
-在 `loop` 中使用 `select!` 时，这引出了**取消安全性（Cancellation Safety）**检查：
+在 `loop` 中使用 `select!` 时，这引出了**取消安全性（Cancellation Safety）**检查。下面的对照实验把两条消息 `10`、`20` 塞进通道，并在循环中并排放置一个 15ms 触发一次的心跳分支：
 
-```rust
-// 高危反模式：在 loop + select! 竞争位放包含多步状态残留的 async 函数
-async fn read_and_forward(rx: &mut mpsc::Receiver<u64>, net: &Socket) {
-    let item = rx.recv().await; // 第 1 步：已取走消息存入局部变量
-    net.send(item).await;       // 第 2 步：若此时另一分支胜出，item 随状态机被 Drop 而丢失
-}
-```
+<small class="code-source">源文件：<code>examples/architecture/observability/src/bin/service-lifecycle.rs</code>（节选）</small>
 
-工程准则：在 `loop { tokio::select! { ... } }` 的竞争条件位置，**只放单步无中间残留的取消安全原语**（如 `mpsc::Receiver::recv`、`watch::Receiver::changed`），拿到数据后再在分支体内部处理或派生任务。
+<Code code={lifecycleSource} lang="rust" anchor="cancel_safety_contrast" />
+
+顺着状态机模型追踪 `run_bad_select` 丢失消息 `10` 的现场：`recv_and_flush` 在第 1 个 `.await` 已经把 `10` 从通道移入自己的状态机局部变量，随后挂起在第 2 个 `.await` 等待 30ms 刷盘；此时第 15ms 的心跳分支率先返回 `Poll::Ready`，`select!` 当场 `Drop` 掉未完成的 `recv_and_flush` 状态机，局部变量里的 `10` 随之销毁。
+
+工程里有两条明确的破局手法：
+
+- **拆步法（推荐）**：`loop { tokio::select! { ... } }` 的竞争位置只放单步无残留的取消安全原语（如 `mpsc::Receiver::recv`、`watch::Receiver::changed`），拿到数据后再在命中分支体内部执行多步写入或派生子任务。
+- **外置固定法**：如果某个多步异步任务确实需要跨多轮 `select!` 持续推进，先在循环外用 `tokio::pin!(op);` 把状态机固定住，再在竞争位轮询 `&mut op`，避免每轮重建与半途丢弃。
 
 配合三步即可完成平滑停机（Graceful Shutdown）：用 `tokio::sync::watch`（或 `CancellationToken`）广播退出信号；工作循环收到后立刻 `break` 停止接纳新任务；逐一 `.await` 已派生的在途 `JoinHandle`，等它们正常提交或超时收尾后退出：
 
@@ -55,13 +56,14 @@ async fn read_and_forward(rx: &mut mpsc::Receiver<u64>, net: &Socket) {
 
 <Code code={lifecycleSource} lang="rust" anchor="select_and_shutdown" />
 
-运行输出如下（投递 20ms 快任务与 90ms 慢任务，超时设为 50ms，5ms 后发停机信号）：
+运行输出如下（同时核对平滑停机与取消安全实测）：
 
 ```text
 shutdown signal received: stop accepting new jobs
 [billing-svc] job #1 committed (total=1)
 [billing-svc] job #2 timed out and dropped
 worker drained cleanly, completed=1
+[cancel-safety] bad_committed=[20], good_committed=[10, 20]
 ```
 
 <Aside type="caution" title="独立 tokio::spawn 任务不会被父函数自动取消">
@@ -73,5 +75,73 @@ worker drained cleanly, completed=1
 <small class="code-source">源文件：<code>examples/architecture/observability/src/bin/service-lifecycle.rs</code></small>
 
 <Code code={lifecycleSource} lang="rust" collapse={14} />
+
+## 实战审查：修复绕过配置校验、日志串台与停机丢单的后台服务
+
+下面这段服务骨架串联了本章四节中最典型的 **3 处生产隐患**，先逐一指出，再展开重构方案：
+
+```rust
+pub mod cfg {
+    #[derive(serde::Deserialize)]
+    pub struct WorkerLimit(usize);
+}
+
+async fn handle_job(id: u64) -> anyhow::Result<()> {
+    let span = tracing::info_span!("job", id);
+    let _guard = span.enter();
+    if let Err(err) = run_remote(id).await {
+        tracing::error!("job {id} failed: {err}");
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+async fn serve(mut rx: mpsc::Receiver<u64>, mut stop: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            Some(id) = rx.recv() => { tokio::spawn(handle_job(id)); }
+            _ = stop.changed() => break,
+        }
+    }
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **裸 `#[derive(Deserialize)]` 绕过私有字段不变量**：宏展开代码位于 `cfg` 模块内部，可直接构造非法的 `WorkerLimit(0)`，须改为 `#[serde(try_from = "usize")]` 配合 `TryFrom<usize>`。
+2. **持 `span.enter()` 跨过 `.await` 且内层重复打错误日志**：异步任务恢复或切换线程后上下文会串台丢失；应改用 `.instrument(span).await`，内层只通过 `.with_context(...)` 挂线索，由顶层单点记录完整错误链。
+3. **停机时直接 `break` 丢弃在途 `JoinHandle`**：进程退出会强杀未完成的后台任务，需收集句柄并在循环外逐一 `.await` 排空。
+
+```rust
+pub mod cfg {
+    #[derive(serde::Deserialize)]
+    #[serde(try_from = "usize")]
+    pub struct WorkerLimit(usize);
+}
+
+async fn handle_job(id: u64) -> anyhow::Result<()> {
+    let span = tracing::info_span!("job", id);
+    run_remote(id)
+        .instrument(span)
+        .await
+        .with_context(|| format!("job #{id} failed"))
+}
+
+async fn serve(mut rx: mpsc::Receiver<u64>, mut stop: watch::Receiver<bool>) {
+    let mut inflight = Vec::new();
+    loop {
+        tokio::select! {
+            Some(id) = rx.recv() => { inflight.push(tokio::spawn(handle_job(id))); }
+            _ = stop.changed() => break,
+        }
+    }
+    for h in inflight {
+        let _ = h.await;
+    }
+}
+```
+
+</details>
 
 到这里，Safe Rust 世界里的工程架构、宏与生产基建已全部贯通。终章[unsafe 安全抽象与系统边界](/guide/architecture/unsafe-and-boundaries/)下探至裸指针、安全抽象公理与跨语言 FFI 边界。

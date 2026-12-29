@@ -1,4 +1,5 @@
 // Expect: E0499 (when uncommenting naive_split_at_mut)
+use std::mem::MaybeUninit;
 use std::slice;
 
 /*
@@ -55,6 +56,15 @@ pub mod trusted_buffer {
 }
 // ANCHOR_END: mod_trust_boundary
 
+// ANCHOR: maybe_uninit_slot
+fn init_string_slot() -> String {
+    let mut slot: MaybeUninit<String> = MaybeUninit::uninit();
+    slot.write(String::from("initialized-in-place"));
+    // SAFETY: `slot.write(...)` just initialized a valid `String`.
+    unsafe { slot.assume_init() }
+}
+// ANCHOR_END: maybe_uninit_slot
+
 fn main() {
     let mut scores = [10, 20, 30, 40, 50, 60];
 
@@ -67,4 +77,6 @@ fn main() {
     println!("[FixedPair] initial last = {}", pair.last_valid());
     pair.push_second(99);
     println!("[FixedPair] after push last = {}", pair.last_valid());
+
+    println!("[MaybeUninit] value = {:?}", init_string_slot());
 }

@@ -1,0 +1,70 @@
+---
+title: "零复制清洗与状态机流水线：'a 借用视图、Cow 与 Typestate 单向跃迁"
+description: 在 audit-core/src/event.rs 中组合 #[serde(borrow)]、Cow<'a, str> 与零字节 Typestate，做到干净事件零额外堆分配，并仅在跨通道送往异步任务前升级为 Send + 'static 的 AuditRecord。
+share: "入口层借用 'a 切片配合 Cow 与 Typestate 完成验签脱敏，仅在跨通道投递前升级所有权。"
+sidebar:
+  label: 零复制清洗与 Typestate
+  order: 2
+---
+
+import { Code } from '@astrojs/starlight/components';
+import eventSource from '../../../../../../examples/capstone/audit-core/src/event.rs?raw';
+import libSource from '../../../../../../examples/capstone/audit-core/src/lib.rs?raw';
+
+网关收到的 Webhook 事件里，绝大多数既不含换行符也不含敏感令牌，只有少数事件需要脱敏或转义。与此同时，任何未经签名核验、未经敏感字段脱敏的事件，都不允许进入后台投递通道。
+
+我们在 `audit-core/src/event.rs` 里用两项零开销机制同时守住性能与顺序约束。
+
+## `Cow<'a, str>` 零复制脱敏
+
+回扣[写时复制智能指针 `Cow<'a, B>`](/guide/architecture/cow-clone-on-write/)，`sanitize_payload` 先做一次快速只读扫描：只要输入里不含 `\r` / `\n` / `\t`，也不包含 `redact_keys` 中的 `key=` 片段，就直接把输入切片原样包进 `Cow::Borrowed(raw)` 返回，零堆分配；只有确需清洗时，才按需分配新 `String` 并返回 `Cow::Owned`：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/event.rs</code>（节选）</small>
+
+<Code code={eventSource} lang="rust" anchor="sanitize_cow" />
+
+函数头顶还附带一段英文 `///` 文档测试，在最后一节运行 `cargo test` 时会被自动提取编译执行，保证注释示例不会随重构失效。注意这里用到了[模式匹配与穷尽性检查](/guide/types/pattern-matching/)中配合 `&&` 的 `let` 链语法（Rust 2024 Edition 特性），把 `split_once('=')` 与敏感键比对压平在同一层分支里。
+
+## `Typestate` 编译期单向状态机
+
+接着把「解析 → 验签 → 脱敏」三步编成互不相容的具体类型。按[`Typestate` 模式](/guide/architecture/typestate-pattern/)的做法，三个状态标记 `Unverified`、`Verified`、`Sanitized` 都是不含任何字段的零字节类型，`Envelope<'a, State>` 只在类型参数上携带 `PhantomData<State>`：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/event.rs</code>（节选）</small>
+
+<Code code={eventSource} lang="rust" anchor="typestate_envelope" />
+
+这段流水线同时利用了三条底层机制：
+
+1. **零复制反序列化借用**：`RawWebhook<'a>` 的 `id`、`topic` 与 `signature` 直接借用输入行 `line: &'a str`；`payload` 标了 `#[serde(borrow)]`，JSON 字符串不含转义字符时直接产出 `Cow::Borrowed(&'a str)`。
+2. **按值消费防乱序与防复用**：`verify(self, ...)` 和 `sanitize(self, ...)` 都按值接收 `self`，旧阶段绑定在跃迁后当场失效；外部无法跳过验签直接调用 `sanitize`，也无法复用验签失败前的旧信封。
+3. **保留 `'a` 借用分支**：在 `sanitize` 里专门区分 `Cow::Borrowed(slice)` 与 `Cow::Owned(owned)`——前者直接把源切片 `slice: &'a str` 喂给 `sanitize_payload`，干净输入一路保持 `Cow::Borrowed` 直到最后一步。
+
+## 在跨通道边界升级所有权
+
+后台异步任务由 `tokio::spawn` 调度，按[创建线程与数据传递](/guide/concurrency/threads-and-scope/)与[范围包含关系与 `'static`](/guide/pointers/lifetime-variance-and-static/)的约束，跨异步任务边界的数据必须满足 `Send + 'static`，不能携带指向入口行缓冲区的局部借用 `'a`。
+
+因此，`Envelope<'a, Sanitized>` 是唯一暴露 `.into_record(self)` 的阶段。它记录下本次清洗是否保持零复制（`was_zero_copy`），并在此处一次性把幸存数据升级为拥有所有权的 `AuditRecord`：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/event.rs</code>（节选）</small>
+
+<Code code={eventSource} lang="rust" anchor="into_owned_record" />
+
+非法或签名不符的事件在 `verify` 阶段就被提前丢弃，连这一次 `to_owned()` 堆分配都不会触发。
+
+## 用 `pub use` 收拢公开门面
+
+最后在 `audit-core/src/lib.rs` 中保持 `config` 与 `event` 两个子模块私有，只在门面处显式重导出外部调用需要的类型与函数：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/lib.rs</code></small>
+
+<Code code={libSource} lang="rust" />
+
+这样一来，`audit-cli` 和集成测试都只依赖平坦的 `audit_core::*` 门面，内部如何拆分子模块随时可以调整而不破坏外部导入路径。
+
+完整 `event.rs` 源码如下：
+
+<small class="code-source">源文件：<code>examples/capstone/audit-core/src/event.rs</code></small>
+
+<Code code={eventSource} lang="rust" collapse={14} />
+
+纯同步领域内核已经闭合。下一节编写异步 CLI 外壳 `audit-cli`，接通 `clap`、`anyhow`、`tokio` 并发调度、`tracing` `Span` 与平滑停机。

@@ -1,0 +1,109 @@
+---
+/**
+ * 16.1「Newtype 与 mod 私有边界图」。
+ * 外部原始 String 只能经 Email::parse 唯一入口进入下游，字面量直构被私有字段拦截。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+const copy = {
+	zh: {
+		caption:
+			'内部 String 字段未标 pub，外部代码无法用 Email(raw) 直接构造。所有未经信任的输入都必须穿过唯一入口 Email::parse，下游函数只需接收 &Email 即可免去重复格式校验。',
+		title: 'Newtype 配合 mod 私有字段封住绕过路径',
+		desc: '左侧外部输入为未校验的 raw: String。中间是 pub mod account 封装面板：上方虚线框表示直接写 Email(raw) 会因内部字段私有而被编译器拦截；中间实线高亮框是唯一入口 Email::parse(raw)，校验失败沿下方虚线返回 Err(...)，校验通过则向右交出 Ok(Email)。右侧下游函数 send_welcome_email(&Email) 无需重复检查格式。',
+		inTitle: '外部未校验输入',
+		inCode: 'raw: String',
+		inSub: '来自网络或用户输入',
+		modTitle: 'pub mod account',
+		modSub: 'pub struct Email(String);（字段私有）',
+		bypassTitle: 'Email(raw)',
+		bypassSub: '字面量直构被编译拦截',
+		parseTitle: 'Email::parse(raw)',
+		parseSub: '非空且包含 \'@\'',
+		errTitle: 'Err("invalid email...")',
+		errSub: '非法输入在边界被拦截',
+		okLbl: 'Ok(Email)',
+		outTitle: '下游业务函数',
+		outCode: 'send_welcome_email(&Email)',
+		outSub: '签名即证明已校验，',
+		outSub2: '内部零重复格式检查',
+	},
+	en: {
+		caption:
+			'Because the inner String field is private, outside code cannot construct Email(raw) directly. Untrusted strings must pass through Email::parse, so downstream functions taking &Email skip repeat validation.',
+		title: 'Newtype and private module fields block bypass construction',
+		desc: 'Left: unvalidated raw: String from outside. Center: pub mod account boundary. Top dashed box shows direct Email(raw) construction blocked by the private field. Center solid slot is the single entry Email::parse(raw), returning Err(...) on invalid input or passing Ok(Email) right to send_welcome_email(&Email).',
+		inTitle: 'untrusted input',
+		inCode: 'raw: String',
+		inSub: 'HTTP or user input',
+		modTitle: 'pub mod account',
+		modSub: 'pub struct Email(String); (private)',
+		bypassTitle: 'Email(raw)',
+		bypassSub: 'direct literal blocked',
+		parseTitle: 'Email::parse(raw)',
+		parseSub: 'non-empty & has \'@\'',
+		errTitle: 'Err("invalid email...")',
+		errSub: 'rejected at the boundary',
+		okLbl: 'Ok(Email)',
+		outTitle: 'downstream logic',
+		outCode: 'send_welcome_email(&Email)',
+		outSub: 'signature proves validity,',
+		outSub2: 'no repeat format checks',
+	},
+} as const;
+
+const locale = SITE_LOCALE === 'en' ? 'en' : 'zh';
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 356" role="img" aria-labelledby="nt-bound-title nt-bound-desc">
+		<title id="nt-bound-title">{t.title}</title>
+		<desc id="nt-bound-desc">{t.desc}</desc>
+
+		<rect class="panel" x="16" y="136" width="128" height="84" rx="8"></rect>
+		<text class="edge-sub" x="80" y="160" text-anchor="middle">{t.inTitle}</text>
+		<text class="code" x="80" y="186" text-anchor="middle">{t.inCode}</text>
+		<text class="edge-sub" x="80" y="206" text-anchor="middle">{t.inSub}</text>
+
+		<rect class="panel" x="176" y="20" width="248" height="312" rx="10"></rect>
+		<text class="name" x="300" y="48" text-anchor="middle">{t.modTitle}</text>
+		<text class="edge-sub" x="300" y="68" text-anchor="middle">{t.modSub}</text>
+
+		<rect class="freed" x="196" y="84" width="208" height="58" rx="8"></rect>
+		<text class="code" x="300" y="110" text-anchor="middle">{t.bypassTitle}</text>
+		<text class="edge-sub" x="300" y="130" text-anchor="middle">{t.bypassSub}</text>
+
+		<rect class="slot" x="196" y="156" width="208" height="68" rx="8"></rect>
+		<text class="code" x="300" y="185" text-anchor="middle">{t.parseTitle}</text>
+		<text class="edge-sub" x="300" y="209" text-anchor="middle">{t.parseSub}</text>
+
+		<rect class="freed" x="196" y="254" width="208" height="58" rx="8"></rect>
+		<text class="code" x="300" y="280" text-anchor="middle">{t.errTitle}</text>
+		<text class="edge-sub" x="300" y="300" text-anchor="middle">{t.errSub}</text>
+
+		<path class="arrow danger" d="M 144 156 L 190 118" marker-end="url(#nt-muted)"></path>
+		<path class="arrow" d="M 144 188 H 190" marker-end="url(#nt-head)"></path>
+		<path class="arrow danger" d="M 300 226 V 248" marker-end="url(#nt-muted)"></path>
+
+		<path class="arrow" d="M 406 190 H 458" marker-end="url(#nt-head)"></path>
+		<text class="edge-sub" x="434" y="179" text-anchor="middle">{t.okLbl}</text>
+
+		<rect class="slot" x="464" y="128" width="160" height="120" rx="8"></rect>
+		<text class="edge-sub" x="544" y="154" text-anchor="middle">{t.outTitle}</text>
+		<text class="code" x="544" y="182" text-anchor="middle">send_welcome_email</text>
+		<text class="code" x="544" y="200" text-anchor="middle">(&amp;Email)</text>
+		<text class="edge-sub" x="544" y="222" text-anchor="middle">{t.outSub}</text>
+		<text class="edge-sub" x="544" y="238" text-anchor="middle">{t.outSub2}</text>
+
+		<defs>
+			<marker id="nt-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="nt-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

@@ -7,7 +7,7 @@ sidebar:
   order: 2
 ---
 
-import { Code } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 import PollWakerDiagram from '../../../../../../components/diagrams/PollWakerDiagram.astro';
 import futureAndPollSource from '../../../../../../../examples/concurrency/async-and-pin/src/bin/future-and-poll.rs?raw';
 
@@ -110,6 +110,12 @@ let user_id = loop {
 ```
 
 当子 `Future` 返回 `Poll::Pending` 时，外层 `async fn` 的状态机立刻原样向上返回 `Poll::Pending`，层层退回到最顶层的执行器，把工作线程腾给其他任务。
+
+<Aside type="note" title="从单次产出到异步序列：Future 与 Stream">
+把同步与异步两组模型摆在一起，正好构成一对对称关系：同步单值 `T` ↔ 同步多值 `Iterator`（`next -> Option<Item>`）；异步单值 `Future`（`poll -> Poll<Output>`）↔ 异步多值 **`Stream`**。
+
+`Stream` 的核心推进签名是 `fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>>`：下一项尚未就绪时返回 `Poll::Pending` 让出线程，到达一项返回 `Poll::Ready(Some(item))`，流耗尽关闭时返回 `Poll::Ready(None)`。标准库正在以 `AsyncIterator` 的名字推进稳定化；现阶段工程里通常使用 `futures::Stream` 与 `tokio_stream::StreamExt`，配合 `while let Some(item) = stream.next().await` 消费分块响应或事件流。
+</Aside>
 
 完整可运行源码如下：
 

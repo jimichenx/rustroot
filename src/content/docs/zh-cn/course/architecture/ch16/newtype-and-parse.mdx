@@ -8,6 +8,7 @@ sidebar:
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import NewtypeParseBoundaryDiagram from '../../../../../../components/diagrams/NewtypeParseBoundaryDiagram.astro';
 import newtypeSource from '../../../../../../../examples/architecture/type-driven-design/src/bin/newtype-and-parse.rs?raw';
 
 业务代码里常用同一个基础类型表示几十种不同概念：用户 ID、订单 ID、商品 ID 全是 `u64`；普通文本、邮箱地址、密码哈希全是 `String`。只要这些概念都直接写成裸 `u64` 和 `String`，工程里就会反复出现两类事故：同类型参数传反了编译器不报错；下游函数不敢信任传入的字符串是否校验过，不得不在每个函数开头重复写格式检查。
@@ -65,6 +66,8 @@ expected `UserId`, found `OrderId`
 - **私有内部字段封住绕过路径**：`pub struct Email(String);` 定义在 `account` 模块内，内部 `String` 未标 `pub`。跨出 `account` 后，任何外部代码都无法写 `Email(String::from("bad_input"))` 直接构造实例。
 - **唯一受检入口 `Email::parse`**：它不是返回 `bool` 的校验函数，而是类型提升器——校验通过时把原始 `String` 提升为 `Ok(Email)`，非法时当场返回 `Err`。
 - **下游免重复校验**：只要 `send_welcome_email(addr: &account::Email)` 的签名索要 `&Email`，函数体内无需再写一行格式检查——调用方能交出 `&Email`，就意味着它已经通过了唯一的 `Email::parse` 入口。
+
+<NewtypeParseBoundaryDiagram />
 
 ## 跨越孤儿规则
 

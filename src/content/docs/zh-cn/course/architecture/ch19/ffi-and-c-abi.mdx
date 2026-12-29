@@ -54,9 +54,18 @@ Rust 默认 ABI 不保证跨版本稳定，Python、Go、Java 也各有内部约
 - **`pub extern "C"`**：指示编译器按平台标准 C ABI 生成调用入口。
 - **`#[unsafe(no_mangle)]`**：阻止编译器对函数名做哈希混淆（Name Mangling），保留原名 `rust_distance_squared` 供外部按名查找。之所以在 Rust 2024 标为 `unsafe(...)`，是因为暴露全局裸名后须由开发者自行避免与链接进来的其他符号重名。
 
-*（工程补充：导出的 `extern "C"` 函数内部不可让未捕获的 `panic!` 栈展开跨出 FFI 边界——跨语言栈展开属于未定义行为，通常会用 `std::panic::catch_unwind` 将其拦截转为整型错误码。）*
+## 跨界内存归属与异常边界
 
-运行输出如下：
+向外部语言交出堆资源或执行业务逻辑时，还有两条红线不能越过：
+
+- **谁分配，谁释放**：Rust 通过 `Box::into_raw` 或 `CString::into_raw` 交给 C / Python 的裸指针，绝不能由对方调用 `libc::free` 释放。两边可能使用不同的内存分配器，且外部释放会漏掉 Rust 的 `Drop` 清理；必须成对导出 `extern "C"` 销毁函数，在内部用 `Box::from_raw` / `CString::from_raw` 接回所有权后释放。
+- **禁止 `panic!` 栈展开跨过 C ABI**：Rust 的栈展开协议与 C / Python 调用栈互不兼容，未捕获的 `panic!` 跨出 `extern "C"` 边界即构成未定义行为。导出的入口应在顶层用 `std::panic::catch_unwind` 拦截潜在崩溃并转换为双方约定的整型错误码。
+
+<small class="code-source">源文件：<code>examples/architecture/unsafe-and-boundaries/src/bin/ffi-and-c-abi.rs</code>（节选）</small>
+
+<Code code={ffiSource} lang="rust" anchor="ffi_ownership_and_unwind" />
+
+运行输出如下（除零时 `catch_unwind` 在 Rust 侧打印堆栈提示并安全返回 `-1`）：
 
 ```text
 [rust -> c] safe_c_abs(-42) = Some(42)
@@ -64,6 +73,7 @@ Rust 默认 ABI 不保证跨版本稳定，Python、Go、Java 也各有内部约
 [layout] DefaultRustPacket: size=8, flag_a=4, payload=0, flag_b=5
 [layout] CLayoutPacket:     size=12, flag_a=0, payload=4, flag_b=8
 [c abi export] rust_distance_squared(3.0, 4.0) = 25
+[ffi handle & unwind] result=21, div_zero_code=-1, freed cleanly
 ```
 
 输出清晰验证了布局差异：默认 `DefaultRustPacket` 将 `payload` 挪到偏移 `0` 并压至 `8` 字节，而 `#[repr(C)]` 严格固定在偏移 `0`、`4`、`8`，总长 `12` 字节。*(大型绑定工程通常会借助 `bindgen`、`PyO3` 或 `napi-rs` 自动生成样板代码，底层依据仍是本节原语。)*
@@ -74,4 +84,4 @@ Rust 默认 ABI 不保证跨版本稳定，Python、Go、Java 也各有内部约
 
 <Code code={ffiSource} lang="rust" collapse={14} />
 
-至此本篇与全书主线的技术机制已全部拼合完毕，接下来进入[结语：从物理内存到类型系统](/guide/epilogue/)回望整条推导链。
+至此本篇与主线的技术机制已全部拼合完毕，接下来进入不编号的独立[实战篇：端到端 Webhook 审计派发器](/guide/capstone/)亲手搭完一个双包工程，再去[结语：从物理内存到类型系统](/guide/epilogue/)回望整条推导链。

@@ -49,7 +49,7 @@ import MethodCallRewriteDiagram from '../../../../../../components/diagrams/Meth
 
 首个参数为 `self`、`&self` 或 `&mut self` 的关联函数特称为**方法（Methods）**，对实例用点号 `.` 调用（如 `buf.len()`）。
 
-在物理本质上，<span class="rr-keypoint">固有方法并不是「长在对象内存里的特殊构件」，它只是把目标类型实例作为第 1 个参数的普通关联函数。</span>编译器在编译期直接把 `buf.append("ok")` 静态解析为函数调用 `TextBuffer::append(&mut buf, "ok")`——直接跳转到固定机器码地址，既不需要对象头，也没有运行时查表开销。
+在底层，<span class="rr-keypoint">固有方法并不是「长在对象内存里的特殊构件」，它只是把目标类型实例作为第 1 个参数的普通关联函数。</span>编译器在编译期直接把 `buf.append("ok")` 静态解析为函数调用 `TextBuffer::append(&mut buf, "ok")`——直接跳转到固定机器码地址，既不需要对象头，也没有运行时查表开销。
 
 在 Java 中，隐式的 `this` 始终具备读写权限，仅看一行方法签名无法判断调用它是否会改动状态。Rust 则把首个参数（称为**接收者 Receiver**）变成编译期的权限声明，直接对应[类型构造器](/guide/types/type-constructors/)与[引用与可变引用](/guide/types/reference-constructors/)确立的三个独立类型：
 
@@ -86,7 +86,7 @@ output: [INFO] service ready
 
 ## 点号调用的自动借用与解引用
 
-既然方法本质上就是首个参数为 `Self`、`&Self` 或 `&mut Self` 的普通函数，而这三个类型又彼此独立，为什么拿着值 `v` 可以直接写 `v.push(4)`，拿着双层引用 `rr: &&Counter` 也能直接写 `rr.get()`，而不必每次手写 `(&mut v).push(4)` 或 `(**rr).get()`？
+既然方法底层就是首个参数为 `Self`、`&Self` 或 `&mut Self` 的普通函数，而这三个类型又彼此独立，为什么拿着值 `v` 可以直接写 `v.push(4)`，拿着双层引用 `rr: &&Counter` 也能直接写 `rr.get()`，而不必每次手写 `(&mut v).push(4)` 或 `(**rr).get()`？
 
 原因是编译器在**点号 `.` 操作符**处内置了双向语法糖：对照目标字段或方法接收者的签名，自动在点号左侧表达式上补齐所需的 **`&` / `&mut`（自动借用 Autoref）**或 **`*`（自动解引用 Autoderef）**，再还原为底层函数调用。
 

@@ -1,5 +1,6 @@
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::mem::{offset_of, size_of};
+use std::panic::catch_unwind;
 
 // ANCHOR: rust_calls_c
 unsafe extern "C" {
@@ -44,6 +45,41 @@ pub extern "C" fn rust_distance_squared(p: CCompatiblePoint) -> f64 {
 }
 // ANCHOR_END: export_rust_to_c
 
+// ANCHOR: ffi_ownership_and_unwind
+pub struct EngineHandle {
+    multiplier: i32,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_engine_new(multiplier: i32) -> *mut EngineHandle {
+    Box::into_raw(Box::new(EngineHandle { multiplier }))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_engine_free(ptr: *mut EngineHandle) {
+    if !ptr.is_null() {
+        // SAFETY: `ptr` came from `Box::into_raw` and is freed at most once.
+        unsafe { drop(Box::from_raw(ptr)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_checked_divide(a: i32, b: i32, out: *mut i32) -> c_int {
+    if out.is_null() {
+        return -1;
+    }
+    let res = catch_unwind(|| a / b);
+    match res {
+        Ok(val) => {
+            // SAFETY: caller checked non-null writable `out`.
+            unsafe { *out = val };
+            0
+        }
+        Err(_) => -1,
+    }
+}
+// ANCHOR_END: ffi_ownership_and_unwind
+
 fn main() {
     println!("[rust -> c] safe_c_abs(-42) = {:?}", safe_c_abs(-42));
 
@@ -70,4 +106,13 @@ fn main() {
 
     let pt = CCompatiblePoint { x: 3.0, y: 4.0 };
     println!("[c abi export] rust_distance_squared(3.0, 4.0) = {}", rust_distance_squared(pt));
+
+    let handle = rust_engine_new(3);
+    // SAFETY: `handle` was just created by `rust_engine_new` and is valid here.
+    let result = unsafe { (*handle).multiplier } * 7;
+    let mut quot = 0;
+    let div_zero_code = rust_checked_divide(10, 0, &raw mut quot);
+    // SAFETY: `handle` is freed once using the paired allocator deallocator.
+    unsafe { rust_engine_free(handle) };
+    println!("[ffi handle & unwind] result={result}, div_zero_code={div_zero_code}, freed cleanly");
 }

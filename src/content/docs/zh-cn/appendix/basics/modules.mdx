@@ -1,6 +1,7 @@
 ---
 title: "模块、可见性（pub）与 Prelude 机制"
 description: 速查 Rust 的 mod 模块定义、pub 封装边界、use 路径引入，以及为什么 String、Vec、Option、Result 不需要手动 use 就能直接使用。
+share: "模块内条目默认私有，`struct` 字段单独控制 `pub`，常用类型由 Prelude 预导入。"
 sidebar:
   label: "模块与 Prelude"
   order: 5
@@ -11,13 +12,13 @@ import modulesPub from '../../../../../../examples/appendix/basic-syntax/src/bin
 
 :::note[阅读指引]
 - **定位**：基础速查。遇到主线示例里的写法时再翻，不必按顺序读完。
-- **关联主线**：第 4 章（数据封装）、第 5 章（Trait 作用域与标准库类型）
+- **关联主线**：[编译单元 `crate` 与模块封装边界](/guide/architecture/crates-and-modules/)、[Trait 与泛型约束](/guide/abstraction/traits-and-bounds/)
 - **核心解决**：Rust 里的 `mod`、`pub` 和 `use` 怎么配合？为什么结构体是 `pub` 的，里面的字段却还是访问不了？为什么 `HashMap` 必须写 `use std::collections::HashMap;`，而 `String`、`Vec`、`Option`、`Result` 却从来不用写 `use`？
 :::
 
 当你阅读包含多个模块的代码，或者疑惑某些标准库类型从哪里来时，只需要掌握下面两条关于代码组织与可见性的基础规则。
 
-## 一、`mod`、`pub` 与 `use`：默认私有的模块边界
+## `mod`、`pub` 与 `use`：默认私有的模块边界
 
 在 Java 或 C++ 中，可见性（`public` / `private`）是以**类（`class`）**为单位划分的；而在 Rust 中，封装的边界是**模块（Module，用 `mod` 定义）**，并且遵守一条铁律：**模块内部的所有条目（函数、结构体、结构体里的字段、模块），默认对外部模块一律是私有的（Private）**，只有显式加上 `pub` 关键字才能被模块外部访问。
 
@@ -36,9 +37,7 @@ import modulesPub from '../../../../../../examples/appendix/basic-syntax/src/bin
 3. **`use` 只是把长路径引入当前作用域创建快捷方式**：
    原本在 `main` 里需要使用完整路径 `auth::Token::new(...)`；写上 `use auth::Token;` 之后，就可以直接简写为 `Token::new(...)`。
 
----
-
-## 二、为什么 `String` 和 `Option` 不用写 `use`？（Prelude 机制）
+## 为什么 `String` 和 `Option` 不用写 `use`？（Prelude 机制）
 
 在写 Rust 代码时，如果你要用哈希表，必须在文件开头写一行 `use std::collections::HashMap;`；[标量那一节](/guide/appendix/basics/scalars-and-tuples/)测类型大小时，也写了 `use std::mem::size_of;`。
 
@@ -54,13 +53,13 @@ use std::prelude::rust_2024::*; // （具体版本号随 Cargo.toml 的 edition 
 
 这行隐式导入把最核心的一小批标准库符号直接带进了每个文件的作用域里。提前认识这份预导入清单里最常出场的成员，你在主线章节里看到它们时就不会疑惑它们从何而来：
 
-| 预导入类别 | 自动可用的名字（无需手写 `use`） | 在主线哪一章详解 |
+| 预导入类别 | 自动可用的名字（无需手写 `use`） | 关联主线 |
 | --- | --- | --- |
-| **常用堆容器与智能指针** | `String`、`Vec<T>`、`Box<T>` | 第 1～3 章、第 7 章 |
-| **可选值与错误处理枚举** | `Option<T>`（及直接可用的变体 `Some`、`None`）<br/>`Result<T, E>`（及直接可用的变体 `Ok`、`Err`） | 第 4 章（4.3、4.4） |
-| **复制、释放与大小约束 Trait** | `Copy`、`Clone`、`Drop`、`Sized` | 第 1～3 章、第 5 章 |
-| **引用转换与类型转换 Trait** | `Deref`、`AsRef`、`From`、`Into`、`TryFrom`、`TryInto` | 第 5 章、第 7 章 |
-| **迭代与闭包调用 Trait** | `Iterator`、`IntoIterator`、`Fn`、`FnMut`、`FnOnce` | 第 6 章（6.1、6.2） |
-| **并发安全标记 Trait** | `Send`、`Sync` | 第 8 章（8.3） |
+| **常用堆容器与智能指针** | `String`、`Vec<T>`、`Box<T>` | [动态数组](/guide/types/vectors/)、[字符串](/guide/types/strings/)、[`Box<T>`](/guide/pointers/box-smart-pointer/) |
+| **可选值与错误处理枚举** | `Option<T>`（及直接可用的变体 `Some`、`None`）<br/>`Result<T, E>`（及直接可用的变体 `Ok`、`Err`） | [`Option<T>`](/guide/types/option-and-null/)、[`Result<T, E>`](/guide/types/result-and-try/) |
+| **复制、释放与大小约束 Trait** | `Copy`、`Clone`、`Drop`、`Sized` | [复制与移动](/guide/memory/minimal-model/)、[Trait 全景](/guide/abstraction/trait-landscape/)、[`Drop` Trait](/guide/pointers/drop-and-raii/) |
+| **引用转换与类型转换 Trait** | `Deref`、`AsRef`、`From`、`Into`、`TryFrom`、`TryInto` | [`From` / `Into`](/guide/abstraction/conversions-and-from/)、[`AsRef` 与 `Borrow`](/guide/abstraction/asref-and-borrow/)、[`Deref` 两层机制](/guide/pointers/deref-mechanism/) |
+| **迭代与闭包调用 Trait** | `Iterator`、`IntoIterator`、`Fn`、`FnMut`、`FnOnce` | [`for` 循环与迭代器](/guide/abstraction/for-and-iterators/)、[闭包](/guide/abstraction/closures/) |
+| **并发安全标记 Trait** | `Send`、`Sync` | [`Send` 与 `Sync`](/guide/concurrency/send-and-sync/) |
 
-这印证了主线第 5 章将要揭示的一个重要事实：**Rust 的语言内核非常小。** 连 `String`、`Option`、`Result`、`Box` 甚至 `Drop` 都是写在标准库里的普通类型或 Trait，只是通过 Prelude 默认摆在了你的手边。
+这印证了[章末视野：Rust 语言到底有多小？](/guide/abstraction/kernel-and-library/)所揭示的一个重要事实：**Rust 的语言内核非常小。** 连 `String`、`Option`、`Result`、`Box` 甚至 `Drop` 都是写在标准库里的普通类型或 Trait，只是通过 Prelude 默认摆在了你的手边。

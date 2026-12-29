@@ -135,6 +135,63 @@ editor buffer = fn main() {}
 moved_token key = host
 ```
 
+## 实战审查：拆解为绕过 `E0502` 而整段克隆缓冲区的格式化方法
+
+为了避免 `self.prefix()` 与 `&mut self.out` 发生 `E0502`，下面这段代码用 `.clone()` 强行通过了编译。先找出 **2 处冗余**，再展开重构方案：
+
+```rust
+struct ReportBuilder {
+    prefix: String,
+    items: Vec<String>,
+    out: String,
+}
+
+impl ReportBuilder {
+    fn prefix_str(&self) -> String {
+        self.prefix.clone()
+    }
+
+    fn render(&mut self) {
+        let snapshot = self.items.clone();
+        for item in &snapshot {
+            self.out.push_str(&self.prefix_str());
+            self.out.push_str(item);
+            self.out.push('\n');
+        }
+    }
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **`&self` 辅助方法锁死整块结构体**：`prefix_str(&self)` 在签名上借用了整个 `ReportBuilder`，与循环中对 `self.out` 的可变借用重叠。
+2. **用整表克隆掩盖字段级拆分问题**：每次 `render` 都深复制整个 `Vec<String>` 和每轮的 `prefix`，改成接收细分字段参数的关联函数即可让编译器按独立字段拆分借用，零堆复制。
+
+```rust
+pub struct ReportBuilder {
+    prefix: String,
+    items: Vec<String>,
+    out: String,
+}
+
+impl ReportBuilder {
+    fn push_line(out: &mut String, prefix: &str, item: &str) {
+        out.push_str(prefix);
+        out.push_str(item);
+        out.push('\n');
+    }
+
+    pub fn render(&mut self) {
+        for item in &self.items {
+            Self::push_line(&mut self.out, &self.prefix, item);
+        }
+    }
+}
+```
+
+</details>
+
 ## 本篇收束
 
 走完[本篇](/guide/pointers/)两章，单一所有权体系下的指针与借用规则已经闭环：[智能指针：`Box<T>`、`Deref` 与 `Drop`](/guide/pointers/box-deref-and-drop/)拆清了引用、智能指针与裸指针三分支，用 `Deref` 与 `Deref Coercion` 打通透明访问、用 `Drop` 守住确定性清理；本章从防悬垂与双参数引用构造器出发，理顺了函数与结构体的 `<'a>`、协变与 `'static`，以及重借用、借用拆分和自引用下标破局。

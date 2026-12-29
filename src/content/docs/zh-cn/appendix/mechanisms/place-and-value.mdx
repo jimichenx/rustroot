@@ -20,7 +20,7 @@ import MoveOutTriple from '../../../../../components/course/MoveOutTriple.astro'
 
 > **关联主线**：本页是[位置表达式与值表达式](/guide/types/places-and-values/)与[内建 `*` 与 `Deref` Trait](/guide/pointers/deref-mechanism/)的底层机制配套附录。主线已经厘清了四种日常位置表达式（`x`、`*r`、`v[i]`、`p.f`）及其读写与移动裁决；本页进一步拆解容器下标背后的 Trait 展开、临时位置的生命周期延长边界（`E0716`），以及全局静态项与 `Box<T>` 的移出规则。
 
-## 一、容器下标如何变成位置：`Index` 与 `IndexMut` 展开
+## 容器下标如何变成位置：`Index` 与 `IndexMut` 展开
 
 对栈上定长数组 `[T; N]`，编译器直接知道连续内存起始处与元素步长；但对标准库结构体 `Vec<T>` 或 `HashMap<K, V>`，编译器内核并不直接认识它们的内部字段。为什么 `values[1] = 99;` 依然能作为位置表达式放在赋值号左侧？
 
@@ -42,7 +42,7 @@ first = 10, values = [10, 99, 30]
 1. **为什么越界 `panic` 发生在运行时**：下标越界检查写在 `index` / `index_mut` 的函数体内部，编译期只检查索引类型是否为 `usize`（或切片范围），运行期越界才触发终止；
 2. **为什么 `let first = names[0];` 会触发 `E0507`**：对 `Vec<String>` 写 `names[0]` 时，展开后的 `*Index::index(&names, 0)` 落在了只读引用 `&String` 的解引用位置上，既违背了连续缓冲区不可留空的约束，也无法从 `&self` 借用背后移出 `String` 所有权。
 
-## 二、借用值表达式：临时位置延长与 `E0716` 排障
+## 借用值表达式：临时位置延长与 `E0716` 排障
 
 值表达式负责算出新结果，本身不指代现成变量。但当代码需要对计算结果当场取引用时，新值必须先落进当前栈帧开辟的一个匿名**临时位置（Temporary）**。
 
@@ -74,18 +74,18 @@ error[E0716]: temporary value dropped while borrowed
 
 工程中遇到 `E0716` 时，不要试图给类型强加生命周期标注，直接按编译器提示将中间产出的所有者拆成一行具名 `let` 绑定（如先写 `let owned = String::from("temp");`，再写 `let s = owned.as_str();`），明确接管释放时机即可解决。
 
-## 三、同为位置，三种移出结局：引用、`static` 与 `Box<T>`
+## 同为位置，三种移出结局：引用、`static` 与 `Box<T>`
 
 除了主线梳理的局部变量、结构体字段、下标与普通引用外，全局静态项 `static` 与堆独占智能指针 `Box<T>` 在移出非 `Copy` 值时呈现出截然不同的规则：
 
-### 1. 共享引用解引用 `*r`：禁止移出（`E0507`）
+### 共享引用解引用 `*r`：禁止移出（`E0507`）
 
 <small class="code-source">源文件：<code>examples/appendix/place-value-expressions/src/bin/move-out-ref.rs</code></small>
 <Code code={moveOutRef} lang="rust" />
 
 取消第 5 行 `// let s = *r;` 的注释会报 `error[E0507]: cannot move out of *r which is behind a shared reference`——`r` 只持有借用地址，无权掏空原变量 `text` 的值。
 
-### 2. 全局静态变量 `static`：禁止移出（`E0507`）
+### 全局静态变量 `static`：禁止移出（`E0507`）
 
 `static` 声明的全局变量在程序整个运行期间固定驻留于静态数据段，本身是一个全局可见的位置表达式，允许在任意函数中读取或取 `&` 引用，但**禁止移走其内部值**：
 
@@ -94,7 +94,7 @@ error[E0716]: temporary value dropped while borrowed
 
 取消第 5 行 `// let s = TEXT;` 的注释会报 `error[E0507]: cannot move out of static item TEXT`。静态变量可被任意函数反复甚至并发访问，一旦允许某次调用移走其中的值，其余代码后续读取就会落入失效内存。
 
-### 3. 编译器专属特例：`*boxed` 允许直接移出
+### 编译器专属特例：`*boxed` 允许直接移出
 
 普通自定义智能指针与 `Rc<T>`、`Vec<T>` 的 `*x` 展开后均经过 `Deref::deref(&x)` 只读借用，同样禁止移出；唯独标准库的 **`Box<T>`** 享有编译器内建的解引用移出支持：
 
@@ -105,7 +105,7 @@ error[E0716]: temporary value dropped while borrowed
 
 <MoveOutTriple />
 
-## 四、语义分解与机器码偏移折叠
+## 语义分解与机器码偏移折叠
 
 位置表达式链（如主线中的 `people[0].name`）的「逐段寻位」是编译期类型与借用检查的语义模型，并不代表运行时要分多步跳转：
 

@@ -8,6 +8,7 @@ sidebar:
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import CowSplitDiagram from '../../../../../../components/diagrams/CowSplitDiagram.astro';
 import cowSource from '../../../../../../../examples/architecture/type-driven-design/src/bin/cow-clone-on-write.rs?raw';
 
 假设需要编写日志清洗函数 `sanitize_log_line(raw: &str)`：如果输入里含有制表符 `\t`，就替换成空格返回；如果不含，就原样返回。真实流量中 99% 的日志不含 `\t`，只有 1% 需要替换。
@@ -66,6 +67,8 @@ impl<B: ?Sized + ToOwned> Deref for Cow<'_, B> {
 
 - 若当前为 `Cow::Borrowed`，首次调用 `.to_mut()` 会自动在堆上克隆一份 `Owned` 数据、原地切换变体，并返回 `&mut` 供修改；
 - 若后续再次调用 `.to_mut()`，由于已经是 `Cow::Owned`，它会直接交出已有堆数据的可变引用，不会触发第二次克隆。
+
+<CowSplitDiagram />
 
 <small class="code-source">源文件：<code>examples/architecture/type-driven-design/src/bin/cow-clone-on-write.rs</code>（节选）</small>
 

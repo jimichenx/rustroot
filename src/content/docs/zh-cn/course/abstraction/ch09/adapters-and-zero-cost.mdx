@@ -72,6 +72,8 @@ impl<B, I: Iterator, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
 
 `Result<T, E>` 遵循同样的思路：`.map` 与 `.and_then` 仅在 `Ok(v)` 时调用闭包并原样透传 `Err(e)`，另有 `.map_err(f)` 用于转换错误类型。区别在于 `Result::unwrap_or_else` 的闭包约束是 **`FnOnce(E) -> T`**，会把错误值 `e` 传给闭包处理，而不是无参调用。
 
+除了单值组合子，标准库还为 `Result<V, E>` 与 `Option<V>` 实现了 `FromIterator`。当迭代器产出 `Result<T, E>` 序列时，无需手写 `for` 循环逐项拆包，直接调用 **`.collect::<Result<Vec<T>, E>>()`** 即可完成外内层转置：全部成功时返回 `Ok(Vec<T>)`，遇到首个 `Err(e)` 会立即短路停止拉取后续元素并原样返回该错误（`Option<Vec<T>>` 同理在首个 `None` 处短路）。
+
 <small class="code-source">源文件：<code>examples/types/closures-iterators/src/bin/iter-three.rs</code>（节选）</small>
 <Code code={iterThree} lang="rust" anchor="collect_and_combinator" />
 
@@ -92,6 +94,7 @@ pipeline built (stack size = 24B), nothing printed yet
 total = 50
 evens = [2, 4]
 port = 8080
+all_ok = Ok([80, 443]), is_err = true
 ```
 
 ## 审查迭代器与组合子的三类冗余分配

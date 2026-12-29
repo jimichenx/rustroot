@@ -13,4 +13,4 @@ description: 向上掌握以 crate 与 mod 为边界的工程封装、类型驱�
 - [生产级工程基建：数据边界、错误追踪与服务治理](/guide/architecture/error-and-observability/)：用 `serde` 与 `#[serde(try_from)]` 守住外部数据边界，用 `thiserror` 与 `anyhow` 分层治理错误，用 `tracing` 追踪异步上下文，并完成 `Arc<AppState>` 装配、`select!` 超时取消与平滑停机。
 - [unsafe 安全抽象与系统边界](/guide/architecture/unsafe-and-boundaries/)：接回指针家族第三支裸指针 `*const T` / `*mut T`，盘点 `unsafe` 五项特权与未定义行为（UB）红线，复刻 `split_at_mut` 安全抽象，经 FFI（`#[repr(C)]` / `extern "C"`）跨越语言边界。
 
-走完本篇后，进入[结语：从物理内存到类型系统](/guide/epilogue/)，回望全书主线并回到困难三角收束。
+走完本篇后，先进入不编号的独立[实战篇：端到端 Webhook 审计派发器](/guide/capstone/)把核心机制串联成一个双包可运行工程，再到[结语：从物理内存到类型系统](/guide/epilogue/)回望主线并回到困难三角收束。

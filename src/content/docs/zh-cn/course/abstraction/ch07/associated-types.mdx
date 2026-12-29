@@ -41,7 +41,7 @@ Rust 提供了两种写法，差别只在待定类型放在哪里：放进 Trait
 
 这段代码虽然能通过编译，但在真实使用中会当场暴露出两处困扰。
 
-### 1. 拦不住重复实现，调用点产生歧义（`E0283`）
+### 拦不住重复实现，调用点产生歧义（`E0283`）
 
 在业务逻辑上，一个计数器 `Counter` 每次推进只该产出唯一一种元素类型。但 `BadIterator<u32>` 与 `BadIterator<String>` 是两个独立的 Trait，编译器拦不住别处再为 `Counter` 补上一份 `impl BadIterator<String> for Counter`。
 
@@ -60,7 +60,7 @@ note: multiple `impl`s satisfying `Counter: BadIterator<_>` found
 
 调用方被迫写成冗长的 `log_first_bad::<_, u32>(&mut c)`，才能指明想调用哪一份实现。
 
-### 2. 下游函数与结构体被迫带着多余的泛型尾巴
+### 下游函数与结构体被迫带着多余的泛型尾巴
 
 退一步看，哪怕全程序约定只给 `Counter` 写一份实现，把 `Item` 放在尖括号里依然会让下游签名变繁琐。试着写一个接收任意计数器 `c` 并打印首个元素的通用函数，每一步都会卡住：
 

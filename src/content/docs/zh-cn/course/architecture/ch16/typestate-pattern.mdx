@@ -8,6 +8,7 @@ sidebar:
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import TypestateTransitionDiagram from '../../../../../../components/diagrams/TypestateTransitionDiagram.astro';
 import typestateSource from '../../../../../../../examples/architecture/type-driven-design/src/bin/typestate-pattern.rs?raw';
 
 前两节的 `Newtype` 与 `Builder` 解决的是对象构造时刻的数据合法性与传参灵活性。而在网络协议、硬件驱动、事务句柄这类组件里，还存在**严格的调用先后顺序**。
@@ -51,6 +52,8 @@ if (this.state != State.AUTHENTICATED) {
 
 - **乱序调用报 `E0599`**：刚 `new` 出的 `raw` 类型是 `DbClient<Disconnected>`，在其上直接写 `raw.execute_query("SELECT 1")` 会报 `no method named execute_query found for struct DbClient<Disconnected>`——这个方法在该类型上根本不存在。
 - **旧状态失效，杜绝 Use-After-Close**：`let connected = raw.connect();` 之后 `raw` 当场失效，无法重复发起连接；`authed.close();` 消费并释放 `authed` 之后，再写 `authed.execute_query(...)` 会直接被 **`E0382`**（移动后使用）拦下。
+
+<TypestateTransitionDiagram />
 
 *(工程延伸：将 `Typestate` 叠加到上一节的 `Builder` 上，让 `Builder<MissingHost>` 只有在 `.host(...)` 转为 `Builder<HasHost>` 后才暴露 `.build()`，即可在编译期检查必填项是否缺失。)*
 

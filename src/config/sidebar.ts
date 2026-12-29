@@ -38,7 +38,7 @@ interface CourseLink {
 
 interface CourseGroup {
 	label: string;
-	items: { slug: string; attrs?: { 'data-chapter-page': true } }[];
+	items: { slug: string; attrs?: { 'data-chapter-page'?: true; 'data-part-group'?: true } }[];
 }
 
 function scanCourse(): Array<CourseLink | CourseGroup> {
@@ -88,7 +88,7 @@ function scanCourse(): Array<CourseLink | CourseGroup> {
 		items.push({
 			label: part.label,
 			items: [
-				{ slug: part.slug, attrs: { 'data-chapter-page': true as const } },
+				{ slug: part.slug, attrs: { 'data-chapter-page': true as const, 'data-part-group': true as const } },
 				...lessons.map(lesson => ({ slug: lesson.slug })),
 			],
 		});

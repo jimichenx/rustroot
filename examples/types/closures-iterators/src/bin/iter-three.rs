@@ -36,6 +36,10 @@ fn main() {
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or_else(|| 3000);
     println!("port = {port}");
+
+    let all_ok: Result<Vec<u16>, _> = ["80", "443"].into_iter().map(str::parse).collect();
+    let short_err: Result<Vec<u16>, _> = ["80", "bad", "443"].into_iter().map(str::parse).collect();
+    println!("all_ok = {all_ok:?}, is_err = {}", short_err.is_err());
     // ANCHOR_END: collect_and_combinator
 
     // println!("run again? {}", pipeline.sum::<i32>());

@@ -1,0 +1,65 @@
+---
+title: "发包规范、语义化版本治理与 build.rs"
+description: "梳理发布开源或内部库前的模块级文档 //! 与 MSRV 声明，识别 Rust 类型系统中易被忽视的 SemVer 破坏性变更与 #[non_exhaustive] 防线，并划清 build.rs 的职责边界。"
+share: "新增公开字段或枚举变体都会破坏下游编译；对外演进的类型用 `#[non_exhaustive]` 预留扩展余地。"
+sidebar:
+  label: "发包、版本治理与 build.rs"
+  order: 5
+---
+
+import { Aside, Code } from '@astrojs/starlight/components';
+import semverNonExhaustive from '../../../../../../examples/appendix/engineering/src/bin/semver-non-exhaustive.rs?raw';
+
+编写内部业务服务时，改一个结构体字段只需顺手修正同一工作空间内的调用处。一旦把库 `crate` 发布到 `crates.io` 或私有注册表供多个独立仓库依赖，文档规范、最低编译器版本与语义化版本（SemVer）兼容性就成为必须主动守住的工程边界。
+
+## 模块级文档 `//!`、MSRV 声明与发包预检
+
+Rust 的文档注释分为两类：`///` 用于修饰**紧随其后**的函数、结构体或字段；**`//!`**（内层文档注释）用于修饰**所在文件本身**——写在 `src/lib.rs` 顶部即成为整个 `crate` 在 `docs.rs` 上的首页说明，常配合简短的快速上手示例一并接受文档测试检验。
+
+正式发布前，在 `Cargo.toml` 的 `[package]` 段补齐关键治理元数据：
+
+```toml
+[package]
+name = "my-codec"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"     # 声明最低支持编译器版本（MSRV）
+license = "MIT OR Apache-2.0"
+include = ["src/**", "README.md", "LICENSE*"]
+```
+
+声明 **`rust-version`（MSRV，Minimum Supported Rust Version）**能让下游依赖方在编译前就明确环境要求，并在 Cargo 解析依赖时规避拉入本机旧编译器编不过的新版包。发包前按顺序执行两条预检命令：`cargo doc --no-deps`（核对文档断链与格式告警）与 `cargo publish --dry-run`（模拟打包上传、核查 `include` 文件列表与完整编译检查）。
+
+## Rust 类型系统中的 SemVer 暗礁与 `#[non_exhaustive]`
+
+按照语义化版本规则，升级次版本号（如 `0.2.0 → 0.3.0` 以外的 `1.2.0 → 1.3.0`）只允许做向后兼容的增量改动。但在 Rust 严格的静态类型与自动推导机制下，三类看似「只加不减」的改动都会直接打断下游编译：
+
+1. **给公开 `enum` 新增变体**：下游可能写了不带 `_` 通配符的穷尽 `match`，新增变体立刻引发 `E0004`。
+2. **给全字段公开的 `struct` 新增字段**：下游可能使用结构体字面量 `Config { host, timeout_ms }` 构造实例，新增字段令所有字面量构造报错。
+3. **内部重构意外丢失 `Send` / `Sync`**：一旦私有字段里混入了 `Rc<T>` 或裸指针，所有把该类型放进 `tokio::spawn` 或 `Arc` 的下游代码都会因 `E0277` 编译失败。
+
+对预期未来仍会扩展的公开枚举和配置结构体，加上 **`#[non_exhaustive]`** 属性即可解除前两项束缚：**在当前定义 `crate` 内部依然允许穷尽匹配（防止自己漏分支），而在任何外部依赖 `crate` 中，编译器强制要求 `match` 补上 `_ => ...` 兜底分支，并禁止在外部使用结构体字面量直接构造**（因此必须配套提供 `new` 或 `Builder` 构造入口）。同时，用零运行时开销的 `const _:` 静态断言锁死 `Send + Sync`：
+
+<small class="code-source">源文件：<code>examples/appendix/engineering/src/bin/semver-non-exhaustive.rs</code></small>
+<Code code={semverNonExhaustive} lang="rust" anchor="non_exhaustive_and_traits" />
+
+人工核对全部兼容细节容易遗漏，发布前建议在 CI 中接入 **`cargo-semver-checks`**（`cargo semver-checks check-release`），自动对比上一发布版本与当前分支的公开 API 签名，直接拦截破坏性变更。
+
+## 构建脚本 `build.rs` 的适用场景与克制原则
+
+如果在包根目录放置一个 **`build.rs`** 文件，Cargo 会在编译业务源码**之前**，先在宿主机上单独编译并运行这个脚本。脚本通过环境变量（如 `OUT_DIR`、`TARGET`）感知目标平台，并通过向标准输出打印 `cargo::...` 指令与 Cargo 通信：
+
+```rust
+// build.rs 最小指令示意
+fn main() {
+    println!("cargo::rerun-if-changed=proto/service.proto");
+    // 仅在确需链接原生库时发出链接指令：
+    // println!("cargo::rustc-link-lib=z");
+}
+```
+
+工程中 `build.rs` 仅适合三类确有必要的工作：编译或链接外部 C/C++ 原生库（配合[跨越语言边界：FFI 与 C ABI](/guide/architecture/ffi-and-c-abi/)与 `cc` / `bindgen`）、根据 `.proto` 等外部协议文件向 `OUT_DIR` 生成 Rust 源码，以及探测当前目标平台的编译特性并输出 `cargo::rustc-cfg=...`。
+
+<Aside type="caution" title="切勿漏写 rerun-if-changed 或在 build.rs 中联网下载">
+一旦缺少 `cargo::rerun-if-changed=...` 指令，Cargo 无法判定何时跳过构建脚本，任何微小改动甚至空构建都会反复重跑 `build.rs`；此外，构建脚本绝不应向仓库 `src/` 目录直接写入生成文件（应一律输出至 `OUT_DIR` 后用 `include!` 引入），也不应在构建期联网下载二进制依赖，以免破坏离线与可复现构建。
+</Aside>

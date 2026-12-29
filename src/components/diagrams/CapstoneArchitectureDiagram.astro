@@ -1,0 +1,151 @@
+---
+/**
+ * 实战篇架构图：双包 Cargo 工作空间边界。
+ * 左侧为纯同步领域内核 audit-core（无 tokio / anyhow），右侧为异步 CLI 外壳 audit-cli，
+ * 两者通过 mpsc 通道以拥有所有权的 AuditRecord 完成借用生命周期到 Send + 'static 的交接。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+const copy = {
+	zh: {
+		caption:
+			'双包工作空间把纯同步领域逻辑（audit-core）与异步 I/O 外壳（audit-cli）彻底分层：借用切片在入口完成校验与清洗，仅在跨通道移交后台任务时升级为拥有所有权的 AuditRecord。',
+		title: 'audit-core 与 audit-cli 双包工作空间架构图',
+		desc: '左侧面板是纯同步库 audit-core，包含 GatewayConfig（EndpointUrl 与 ConcurrencyLimit 受检 Newtype）、零复制流水线 Envelope<\'a, Unverified> 到 Verified 到 Sanitized，以及升级所有权的 into_record()；中间箭头经 mpsc::channel 传递 Send + \'static 的 AuditRecord；右侧面板是异步二进制 audit-cli，包含 clap 与 anyhow 入口、Arc<AppState> 与 Semaphore、cancel-safe 的 tokio::select!、timeout 与 .instrument(Span)，以及停机排空 JoinHandle。',
+		leftTitle: 'audit-core（纯同步领域库）',
+		leftSub: '仅依赖 serde / serde_json / thiserror',
+		cfgTitle: 'GatewayConfig + DomainError',
+		cfgSub: 'EndpointUrl / ConcurrencyLimit (try_from)',
+		s1: "Envelope<'a, Unverified>",
+		s1Sub: 'parse(line) · 借用输入行 &\'a str',
+		s2: "Envelope<'a, Verified>",
+		s2Sub: 'verify(prefix) · 拦截无签名事件',
+		s3: "Envelope<'a, Sanitized>",
+		s3Sub: "sanitize() · Cow<'a, str> 零复制清洗",
+		ownTitle: 'into_record(self) -> AuditRecord',
+		ownSub: "升级为 String（满足 Send + 'static）",
+		chanLabel: 'mpsc::channel',
+		chanSub: 'AuditRecord',
+		rightTitle: 'audit-cli（异步 CLI 外壳）',
+		rightSub: 'clap / anyhow / tokio / tracing',
+		cliTitle: 'Cli::parse() + load_config()',
+		cliSub: 'anyhow::Context 挂载路径线索',
+		stateTitle: 'Arc<AppState> + Semaphore',
+		stateSub: '共享配置、并发许可与原子指标',
+		loopTitle: 'tokio::select!（拆步法）',
+		loopSub: 'rx.recv()  vs  stop_rx.changed()',
+		workTitle: 'deliver_record().instrument(Span)',
+		workSub: 'timeout 取消 + 排空在途 JoinHandle',
+	},
+	en: {
+		caption:
+			'The two-crate workspace isolates the synchronous domain core (audit-core) from the async shell (audit-cli). Borrowed slices stay zero-copy during validation and sanitization, converting to owned AuditRecord values only when crossing the channel boundary.',
+		title: 'Two-crate workspace architecture: audit-core and audit-cli',
+		desc: 'Left panel is the synchronous library audit-core with GatewayConfig guarded newtypes, the Envelope<\'a, Unverified> to Verified to Sanitized pipeline, and into_record(). An mpsc::channel arrow sends owned Send + \'static AuditRecord values to the right panel audit-cli containing clap/anyhow config loading, Arc<AppState> with Semaphore, cancellation-safe tokio::select!, timeout with .instrument(Span), and graceful JoinHandle draining.',
+		leftTitle: 'audit-core (sync domain lib)',
+		leftSub: 'serde / serde_json / thiserror only',
+		cfgTitle: 'GatewayConfig + DomainError',
+		cfgSub: 'EndpointUrl / ConcurrencyLimit (try_from)',
+		s1: "Envelope<'a, Unverified>",
+		s1Sub: "parse(line) · borrows &'a str",
+		s2: "Envelope<'a, Verified>",
+		s2Sub: 'verify(prefix) · rejects bad signature',
+		s3: "Envelope<'a, Sanitized>",
+		s3Sub: "sanitize() · Cow<'a, str> zero-copy",
+		ownTitle: 'into_record(self) -> AuditRecord',
+		ownSub: "upgrades to owned (Send + 'static)",
+		chanLabel: 'mpsc::channel',
+		chanSub: 'AuditRecord',
+		rightTitle: 'audit-cli (async binary shell)',
+		rightSub: 'clap / anyhow / tokio / tracing',
+		cliTitle: 'Cli::parse() + load_config()',
+		cliSub: 'anyhow::Context adds file path',
+		stateTitle: 'Arc<AppState> + Semaphore',
+		stateSub: 'config, permits, atomic counters',
+		loopTitle: 'tokio::select! (split step)',
+		loopSub: 'rx.recv()  vs  stop_rx.changed()',
+		workTitle: 'deliver_record().instrument(Span)',
+		workSub: 'timeout drop + drain JoinHandles',
+	},
+} as const;
+
+const locale = SITE_LOCALE === 'en' ? 'en' : 'zh';
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 760 404" role="img" aria-labelledby="cap-arch-title cap-arch-desc">
+		<title id="cap-arch-title">{t.title}</title>
+		<desc id="cap-arch-desc">{t.desc}</desc>
+
+		<!-- Left crate: audit-core -->
+		<rect class="panel" x="18" y="18" width="308" height="368" rx="10"></rect>
+		<text class="name" x="172" y="44" text-anchor="middle">{t.leftTitle}</text>
+		<text class="label" x="172" y="62" text-anchor="middle">{t.leftSub}</text>
+
+		<rect class="panel" x="36" y="78" width="272" height="52" rx="7"></rect>
+		<text class="code" x="172" y="100" text-anchor="middle">{t.cfgTitle}</text>
+		<text class="edge-sub" x="172" y="119" text-anchor="middle">{t.cfgSub}</text>
+
+		<rect class="panel" x="36" y="144" width="272" height="44" rx="7"></rect>
+		<text class="code" x="172" y="163" text-anchor="middle">{t.s1}</text>
+		<text class="edge-sub" x="172" y="180" text-anchor="middle">{t.s1Sub}</text>
+
+		<path class="arrow" d="M 172 190 V 202" marker-end="url(#cap-head)"></path>
+
+		<rect class="panel" x="36" y="205" width="272" height="44" rx="7"></rect>
+		<text class="code" x="172" y="224" text-anchor="middle">{t.s2}</text>
+		<text class="edge-sub" x="172" y="241" text-anchor="middle">{t.s2Sub}</text>
+
+		<path class="arrow" d="M 172 251 V 263" marker-end="url(#cap-head)"></path>
+
+		<rect class="slot" x="36" y="266" width="272" height="44" rx="7"></rect>
+		<text class="code" x="172" y="285" text-anchor="middle">{t.s3}</text>
+		<text class="edge-sub" x="172" y="302" text-anchor="middle">{t.s3Sub}</text>
+
+		<path class="arrow" d="M 172 312 V 324" marker-end="url(#cap-head)"></path>
+
+		<rect class="panel" x="36" y="327" width="272" height="44" rx="7"></rect>
+		<text class="code" x="172" y="346" text-anchor="middle">{t.ownTitle}</text>
+		<text class="edge-sub" x="172" y="363" text-anchor="middle">{t.ownSub}</text>
+
+		<!-- Channel bridge -->
+		<path class="arrow" d="M 310 349 H 380 V 248 H 446" marker-end="url(#cap-head)"></path>
+		<text class="edge-label" x="380" y="218" text-anchor="middle">{t.chanLabel}</text>
+		<text class="code" x="380" y="236" text-anchor="middle">{t.chanSub}</text>
+
+		<!-- Right crate: audit-cli -->
+		<rect class="panel" x="434" y="18" width="308" height="368" rx="10"></rect>
+		<text class="name" x="588" y="44" text-anchor="middle">{t.rightTitle}</text>
+		<text class="label" x="588" y="62" text-anchor="middle">{t.rightSub}</text>
+
+		<rect class="panel" x="452" y="78" width="272" height="52" rx="7"></rect>
+		<text class="code" x="588" y="100" text-anchor="middle">{t.cliTitle}</text>
+		<text class="edge-sub" x="588" y="119" text-anchor="middle">{t.cliSub}</text>
+
+		<path class="arrow" d="M 588 132 V 146" marker-end="url(#cap-head)"></path>
+
+		<rect class="panel" x="452" y="149" width="272" height="52" rx="7"></rect>
+		<text class="code" x="588" y="171" text-anchor="middle">{t.stateTitle}</text>
+		<text class="edge-sub" x="588" y="190" text-anchor="middle">{t.stateSub}</text>
+
+		<path class="arrow" d="M 588 203 V 219" marker-end="url(#cap-head)"></path>
+
+		<rect class="slot" x="452" y="222" width="272" height="52" rx="7"></rect>
+		<text class="code" x="588" y="244" text-anchor="middle">{t.loopTitle}</text>
+		<text class="edge-sub" x="588" y="263" text-anchor="middle">{t.loopSub}</text>
+
+		<path class="arrow" d="M 588 276 V 296" marker-end="url(#cap-head)"></path>
+
+		<rect class="panel" x="452" y="299" width="272" height="62" rx="7"></rect>
+		<text class="code" x="588" y="325" text-anchor="middle">{t.workTitle}</text>
+		<text class="edge-sub" x="588" y="346" text-anchor="middle">{t.workSub}</text>
+
+		<defs>
+			<marker id="cap-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

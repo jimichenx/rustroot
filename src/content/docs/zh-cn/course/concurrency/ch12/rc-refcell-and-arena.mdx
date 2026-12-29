@@ -109,4 +109,54 @@ Arena: n1 = 10, n1->next = 25, n2->prev = 10
 
 <Code code={rcRefCellAndArenaSource} lang="rust" collapse={14} />
 
+## 实战审查：消除父子组件树中的循环泄漏与守卫重入崩溃
+
+下面这段单线程组件树代码能顺利通过编译，但暗藏两处严重缺陷。先定位出来，再展开重构方案：
+
+```rust
+struct Widget {
+    dirty: bool,
+    parent: Option<Rc<RefCell<Widget>>>,
+    children: Vec<Rc<RefCell<Widget>>>,
+}
+
+fn mark_dirty_up(node: &Rc<RefCell<Widget>>) {
+    let mut cur = node.borrow_mut();
+    cur.dirty = true;
+    if let Some(ref p) = cur.parent {
+        mark_dirty_up(p);
+    }
+}
+```
+
+<details>
+<summary>点击核对问题诊断与重构方案</summary>
+
+1. **父子双向强引用环引发内存泄漏**：`parent` 与 `children` 都是 `Rc`，只要建立父子关联，整棵子树的 `strong` 计数就永远无法归零。
+2. **持 `RefMut` 守卫跨递归调用触发 `BorrowMutError`**：`cur` 在递归调用 `mark_dirty_up(p)` 期间一直存活；一旦节点拓扑意外回指，运行时当场 `panic!`。应将 `parent` 改为 `Weak`，并在局部块结束释放守卫后再递归（若不需要单独悬空持有节点，也可改用 `Vec<Widget>` + `usize` 下标 Arena）。
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+pub struct Widget {
+    dirty: bool,
+    parent: Option<Weak<RefCell<Widget>>>,
+    pub children: Vec<Rc<RefCell<Widget>>>,
+}
+
+pub fn mark_dirty_up(node: &Rc<RefCell<Widget>>) {
+    let next = {
+        let mut cur = node.borrow_mut();
+        cur.dirty = true;
+        cur.parent.as_ref().and_then(Weak::upgrade)
+    };
+    if let Some(p) = next {
+        mark_dirty_up(&p);
+    }
+}
+```
+
+</details>
+
 本章所有机制都依赖同一个前提：**程序只有一个线程在执行**。下一章[多线程与并发](/guide/concurrency/threads-and-concurrency/)会跨出单线程边界，看编译器如何阻止 `Rc` 与 `RefCell` 逃逸到后台线程，并拆解多线程时代的同步工具。
