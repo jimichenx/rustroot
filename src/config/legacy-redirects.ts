@@ -9,6 +9,7 @@ export const GUIDE_CONTENT_PREFIXES = [
 	'pointers',
 	'concurrency',
 	'architecture',
+	'epilogue',
 	'appendix',
 ] as const;
 
@@ -36,6 +37,8 @@ export function exactLegacyRedirects(locale: SiteLocale): Record<string, string>
 		'/appendix/comparisons/function-overloading/': '/guide/architecture/api-design-and-builder/',
 		'/appendix/engineering/cargo-and-features/': '/guide/architecture/cargo-and-features/',
 		'/architecture/builder-and-typestate/': '/guide/architecture/typestate-pattern/',
+		'/guide/architecture/from-memory-to-types/': '/guide/epilogue/',
+		'/architecture/from-memory-to-types/': '/guide/epilogue/',
 	};
 }
 

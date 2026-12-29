@@ -4,7 +4,6 @@
 //!   cargo run -p engineering-tools --bin cargo-features --all-features
 //!   cargo run -p engineering-tools --bin cargo-features --no-default-features
 
-// ANCHOR: full
 #[cfg(feature = "json")]
 fn encode_json(payload: &str) -> String {
     format!("{{\"data\":\"{payload}\"}}")
@@ -35,4 +34,3 @@ fn main() {
     #[cfg(feature = "compression")]
     println!("encoding header: {}", compress_tag());
 }
-// ANCHOR_END: full

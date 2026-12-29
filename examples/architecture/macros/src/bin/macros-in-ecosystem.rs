@@ -1,4 +1,3 @@
-// ANCHOR: full
 // ANCHOR: mini_json_dsl
 #[derive(Debug, PartialEq)]
 enum MiniJson {
@@ -19,7 +18,6 @@ impl From<&str> for MiniJson {
 }
 
 macro_rules! mini_json {
-    // Match JSON-like `{ "key": value, ... }` object literal syntax at compile time
     ({ $($key:literal : $val:expr),* $(,)? }) => {
         MiniJson::Object(vec![
             $(
@@ -37,6 +35,5 @@ fn main() {
         "gateway": "stripe",
     });
 
-    println!("[内嵌 JSON DSL 展开结果] {event:?}");
+    println!("[mini_json!] {event:?}");
 }
-// ANCHOR_END: full

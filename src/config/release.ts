@@ -75,7 +75,7 @@ function holdChapter(chapter: ChapterNode, held: Set<string>, listed: string[]):
 }
 
 function holdPart(part: PartNode, held: Set<string>, listed: string[]): void {
-	let live = false;
+	let live = part.unnumbered && !part.draft && part.lessons.length === 0 && part.chapters.length === 0;
 	if (part.draft) held.add(part.slug);
 	for (const lesson of part.lessons) {
 		if (part.draft || lesson.draft) {

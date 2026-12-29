@@ -77,6 +77,14 @@ function scanCourse(): Array<CourseLink | CourseGroup> {
 	for (const part of course.parts.filter(part => part.unnumbered)) {
 		if (!part.hasIndex || !part.label || !part.entry || !isListed(part.draft, part.slug)) continue;
 		const lessons = part.lessons.filter(lesson => isListed(lesson.draft, lesson.slug)).sort(compareLessons);
+		if (lessons.length === 0) {
+			items.push({
+				label: part.label,
+				slug: part.slug,
+				attrs: { 'data-part-page': true as const },
+			});
+			continue;
+		}
 		items.push({
 			label: part.label,
 			items: [

@@ -1,4 +1,3 @@
-// ANCHOR: full
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -84,4 +83,3 @@ async fn main() {
     shutdown_tx.send(true).unwrap();
     worker.await.unwrap();
 }
-// ANCHOR_END: full

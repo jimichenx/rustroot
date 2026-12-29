@@ -1,13 +1,10 @@
-// ANCHOR: full
 use std::fmt;
 
 // ANCHOR: my_vec_macro
 macro_rules! my_vec {
-    // Arm 1: empty call `my_vec![]`
     () => {
         Vec::new()
     };
-    // Arm 2: one or more expressions separated by commas (with optional trailing comma)
     ($($elem:expr),+ $(,)?) => {{
         let mut temp_vec = Vec::new();
         $(
@@ -40,7 +37,6 @@ macro_rules! define_id_newtypes {
     };
 }
 
-// One line generates three distinct newtypes and six Trait impls
 define_id_newtypes!(UserId, OrderId, SkuId);
 // ANCHOR_END: newtype_macro
 
@@ -52,6 +48,5 @@ fn main() {
     let uid = UserId::from(1001);
     let oid = OrderId::from(9527);
     let sku = SkuId::from(42);
-    println!("[批量 Newtype] {uid}, {oid}, {sku}");
+    println!("[newtypes] {uid}, {oid}, {sku}");
 }
-// ANCHOR_END: full

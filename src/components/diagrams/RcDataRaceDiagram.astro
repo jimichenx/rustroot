@@ -1,0 +1,145 @@
+---
+/**
+ * 13.2「Rc<T> 跨线程非原子计数的数据竞争时间线」。
+ * 顶栏标注初始 strong = 2；中部三列按 T1–T4 展示核心 1 执行 Rc::clone 与核心 2 执行 Drop
+ * 的读-改-写指令交错；底栏标出最终计数少算导致的提前释放风险。
+ * 样式复用 src/styles/diagrams.css，组件内不写 <style>。
+ */
+import { SITE_LOCALE } from '../../config/site';
+
+interface Props {
+	lang?: 'zh' | 'en';
+}
+
+const copy = {
+	zh: {
+		caption:
+			'两个 CPU 核心同时对非原子整数 strong 执行「读—改—写」三步指令。核心 2 的写回覆盖了核心 1 的增量，导致 2 个存活持有者对应 strong = 1，后续提前释放。',
+		title: '非原子引用计数在多线程交错下丢失增量',
+		desc: '初始时堆上 RcBox.strong 为 2。T1 拍核心 1 和核心 2 同时读到 2。T2 拍核心 1 计算 2+1=3，核心 2 计算 2-1=1。T3 拍核心 1 写回 3。T4 拍核心 2 用旧值覆盖写回 1。最终存活持有者仍有 2 个，但 strong 仅剩 1，任意一方退出就会提前释放堆内存。',
+		initKicker: '初始状态：两个核心各持有一枚指向同一 RcBox 的 8 字节指针',
+		initState: 'heap RcBox.strong = 2',
+		col1: 'CPU 核心 1（Rc::clone）',
+		col2: '堆 · RcBox.strong',
+		col3: 'CPU 核心 2（Drop）',
+		t1: 'T1',
+		t2: 'T2',
+		t3: 'T3',
+		t4: 'T4',
+		c1Read: 'reg1 = read(strong) → 2',
+		c1Calc: 'reg1 = reg1 + 1 → 3',
+		c1Write: 'write(strong, 3)',
+		c2Read: 'reg2 = read(strong) → 2',
+		c2Calc: 'reg2 = reg2 - 1 → 1',
+		c2Write: 'write(strong, 1)',
+		hInit: '2',
+		hT3: '3',
+		hT4: '1（覆盖）',
+		footTitle: '结果：核心 1 原指针 + 新克隆指针共 2 个存活持有者，堆上 strong 却只有 1',
+		footSub: '任一持有者退场减为 0 时提前释放 RcBox，另一枚指针变为悬垂引用',
+	},
+	en: {
+		caption:
+			'Two CPU cores run non-atomic read-modify-write steps on strong at the same time. Core 2 overwrites core 1’s increment, leaving 2 live holders with strong = 1 and risking premature free.',
+		title: 'Non-atomic reference counting loses an update across cores',
+		desc: 'RcBox.strong starts at 2. At T1 both cores read 2. At T2 core 1 computes 3 and core 2 computes 1. At T3 core 1 writes 3 back. At T4 core 2 overwrites strong with 1. Two handles remain alive while strong is only 1, so the next drop frees the block too early.',
+		initKicker: 'Initial state: two cores each hold an 8-byte pointer to the same RcBox',
+		initState: 'heap RcBox.strong = 2',
+		col1: 'CPU core 1 (Rc::clone)',
+		col2: 'Heap · RcBox.strong',
+		col3: 'CPU core 2 (Drop)',
+		t1: 'T1',
+		t2: 'T2',
+		t3: 'T3',
+		t4: 'T4',
+		c1Read: 'reg1 = read(strong) → 2',
+		c1Calc: 'reg1 = reg1 + 1 → 3',
+		c1Write: 'write(strong, 3)',
+		c2Read: 'reg2 = read(strong) → 2',
+		c2Calc: 'reg2 = reg2 - 1 → 1',
+		c2Write: 'write(strong, 1)',
+		hInit: '2',
+		hT3: '3',
+		hT4: '1 (lost +1)',
+		footTitle: 'Result: 2 live handles remain on core 1, yet heap strong is only 1',
+		footSub: 'When either handle drops to 0, RcBox is freed while the other pointer dangles',
+	},
+} as const;
+
+const { lang } = Astro.props;
+const locale = lang ?? (SITE_LOCALE === 'en' ? 'en' : 'zh');
+const t = copy[locale];
+---
+
+<figure class="diagram">
+	<figcaption>{t.caption}</figcaption>
+	<svg viewBox="0 0 640 440" role="img" aria-labelledby="rdr-title rdr-desc">
+		<title id="rdr-title">{t.title}</title>
+		<desc id="rdr-desc">{t.desc}</desc>
+
+		<rect class="panel" x="16" y="14" width="608" height="48" rx="8"></rect>
+		<text class="edge-sub" x="32" y="34">{t.initKicker}</text>
+		<text class="code" x="32" y="52">{t.initState}</text>
+
+		<text class="edge-label" x="148" y="88" text-anchor="middle">{t.col1}</text>
+		<text class="edge-label" x="336" y="88" text-anchor="middle">{t.col2}</text>
+		<text class="edge-label" x="520" y="88" text-anchor="middle">{t.col3}</text>
+
+		<rect class="panel" x="52" y="100" width="192" height="244" rx="8"></rect>
+		<rect class="panel" x="260" y="100" width="152" height="244" rx="8"></rect>
+		<rect class="panel" x="428" y="100" width="192" height="244" rx="8"></rect>
+
+		<text class="label" x="28" y="140" text-anchor="middle">{t.t1}</text>
+		<text class="label" x="28" y="196" text-anchor="middle">{t.t2}</text>
+		<text class="label" x="28" y="252" text-anchor="middle">{t.t3}</text>
+		<text class="label" x="28" y="308" text-anchor="middle">{t.t4}</text>
+
+		<rect class="slot" x="64" y="116" width="168" height="38" rx="6"></rect>
+		<text class="code" x="148" y="140" text-anchor="middle">{t.c1Read}</text>
+
+		<rect class="slot" x="282" y="116" width="108" height="38" rx="6"></rect>
+		<text class="name" x="336" y="141" text-anchor="middle">{t.hInit}</text>
+
+		<rect class="slot" x="440" y="116" width="168" height="38" rx="6"></rect>
+		<text class="code" x="524" y="140" text-anchor="middle">{t.c2Read}</text>
+
+		<path class="arrow" d="M 282 135 H 232" marker-end="url(#rdr-head)"></path>
+		<path class="arrow" d="M 390 135 H 440" marker-end="url(#rdr-head)"></path>
+
+		<rect class="slot" x="64" y="172" width="168" height="38" rx="6"></rect>
+		<text class="code" x="148" y="196" text-anchor="middle">{t.c1Calc}</text>
+
+		<rect class="slot" x="440" y="172" width="168" height="38" rx="6"></rect>
+		<text class="code" x="524" y="196" text-anchor="middle">{t.c2Calc}</text>
+
+		<rect class="object" x="64" y="228" width="168" height="38" rx="6"></rect>
+		<text class="code" x="148" y="252" text-anchor="middle">{t.c1Write}</text>
+
+		<rect class="slot" x="282" y="228" width="108" height="38" rx="6"></rect>
+		<text class="name" x="336" y="253" text-anchor="middle">{t.hT3}</text>
+		<path class="arrow" d="M 232 247 H 282" marker-end="url(#rdr-head)"></path>
+
+		<rect class="object" x="440" y="284" width="168" height="38" rx="6"></rect>
+		<text class="code" x="524" y="308" text-anchor="middle">{t.c2Write}</text>
+
+		<rect class="freed" x="282" y="284" width="108" height="38" rx="6"></rect>
+		<text class="code" x="336" y="308" text-anchor="middle">{t.hT4}</text>
+		<path class="arrow danger" d="M 440 303 H 390" marker-end="url(#rdr-danger)"></path>
+
+		<path class="edge" d="M 336 154 V 228"></path>
+		<path class="edge" d="M 336 266 V 284"></path>
+
+		<rect class="freed" x="16" y="360" width="608" height="64" rx="8"></rect>
+		<text class="edge-label" x="320" y="387" text-anchor="middle">{t.footTitle}</text>
+		<text class="edge-sub" x="320" y="409" text-anchor="middle">{t.footSub}</text>
+
+		<defs>
+			<marker id="rdr-head" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line)"></path>
+			</marker>
+			<marker id="rdr-danger" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+				<path d="M0 0 L8 4 L0 8 Z" fill="var(--dg-line-muted)"></path>
+			</marker>
+		</defs>
+	</svg>
+</figure>

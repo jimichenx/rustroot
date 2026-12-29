@@ -1,6 +1,3 @@
-//! Lesson 15.4: Idiomatic API signature design without function overloading or default args.
-
-// ANCHOR: full
 // ANCHOR: lightweight_patterns
 #[derive(Debug)]
 struct RetryPolicy {
@@ -20,7 +17,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    // 1. Named constructors instead of overloaded `new(...)`
     fn new() -> Self {
         Self::default()
     }
@@ -33,12 +29,10 @@ impl RetryPolicy {
     }
 }
 
-// 2. Generic `AsRef<str>` for read-only multi-type input
 fn ping_host<S: AsRef<str>>(target: S) -> usize {
     target.as_ref().len()
 }
 
-// 3. Slice `&[u16]` for variable-length homogeneous arguments
 fn allow_ports(ports: &[u16]) -> usize {
     ports.len()
 }
@@ -71,7 +65,6 @@ pub mod server {
     }
 
     impl ServerConfigBuilder {
-        // Required argument in `new`, safe defaults for optional fields
         pub fn new(host: impl Into<String>) -> Self {
             Self {
                 host: host.into(),
@@ -81,7 +74,6 @@ pub mod server {
             }
         }
 
-        // Consume and return `Self` by value for one-expression chaining
         pub fn port(mut self, port: u16) -> Self {
             self.port = port;
             self
@@ -116,7 +108,12 @@ fn main() {
         backoff_ms: 500,
         ..Default::default()
     };
-    println!("policies: {:?} | {:?} | jitter={}", p1.max_retries, p2.max_retries, p3.jitter && p3.backoff_ms == 500);
+    println!(
+        "policies: {:?} | {:?} | jitter={}",
+        p1.max_retries,
+        p2.max_retries,
+        p3.jitter && p3.backoff_ms == 500
+    );
 
     println!(
         "ping len = {}, ports = {}",
@@ -130,4 +127,3 @@ fn main() {
         .build();
     println!("server = {}", cfg.summary());
 }
-// ANCHOR_END: full

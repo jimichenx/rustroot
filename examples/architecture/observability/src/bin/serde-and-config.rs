@@ -1,4 +1,3 @@
-// ANCHOR: full
 use std::borrow::Cow;
 use serde::Deserialize;
 
@@ -78,4 +77,3 @@ fn main() {
         println!("event refund #{order_id}: reason={reason}");
     }
 }
-// ANCHOR_END: full
